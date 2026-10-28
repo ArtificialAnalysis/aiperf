@@ -169,8 +169,9 @@ class DCGMTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
                         continue
 
                     if gpu_index not in gpu_metadata:
-                        # Exporters write this label either way.
-                        hostname = labels.get("Hostname") or labels.get("hostname")
+                        # dcgm-exporter#655 lowercased this label; the
+                        # legacy form is kept for older exporters.
+                        hostname = labels.get("hostname") or labels.get("Hostname")
                         gpu_metadata[gpu_index] = GpuMetadata(
                             gpu_index=gpu_index,
                             # Not every exporter writes these two labels. Without a stand-in the reading
