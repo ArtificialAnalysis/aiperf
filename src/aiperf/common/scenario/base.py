@@ -41,6 +41,11 @@ class LoopRules(AIPerfBaseModel):
         description="Once this share of lanes has passed its slice, lanes past their slice stop sending, so the server "
         "can go idle during the last lanes' pauses and idle skip can remove them.",
     )
+    replay_past_slices: bool = Field(
+        default=False,
+        description="Keep every lane replaying after the last one passes its slice, until the benchmark duration ends, "
+        "so a measurement window fixed in wall time stays under full load.",
+    )
     snap_slices: bool = Field(
         default=False,
         description="Move each slice boundary to the first request at or after it whose recorded pause is at most the "

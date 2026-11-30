@@ -109,7 +109,7 @@ async def run_phase_with_server_profiler(
 
 def _loop_with_experiment_overrides(loop):
     """Loop rules with AIPERF_LOOP_BURN_IN_SECONDS / AIPERF_LOOP_BURN_IN_WALL_SECONDS / AIPERF_LOOP_LONGEST_PASS_SECONDS /
-    AIPERF_LOOP_SET_HOURS (comma separated) applied, for runtime experiments."""
+    AIPERF_LOOP_SET_HOURS (comma separated) / AIPERF_LOOP_REPLAY_PAST_SLICES (1 or 0) applied, for runtime experiments."""
     if loop is None:
         return None
     overrides: dict = {
@@ -123,6 +123,8 @@ def _loop_with_experiment_overrides(loop):
         )
         if name in os.environ
     }
+    if "AIPERF_LOOP_REPLAY_PAST_SLICES" in os.environ:
+        overrides["replay_past_slices"] = os.environ["AIPERF_LOOP_REPLAY_PAST_SLICES"] == "1"
     if "AIPERF_LOOP_SNAP_SLICES" in os.environ:
         overrides["snap_slices"] = os.environ["AIPERF_LOOP_SNAP_SLICES"] == "1"
     if "AIPERF_LOOP_SET_HOURS" in os.environ:

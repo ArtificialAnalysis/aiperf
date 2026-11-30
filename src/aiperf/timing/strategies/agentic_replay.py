@@ -862,7 +862,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
     def finish_lane_if_done(self, lane: int) -> None:
         """Retire a lane once its replay has reached past its slice and none of its measured requests are in flight.
 
-        Ends the phase when the last lane retires.
+        Ends the phase when the last lane retires, unless the loop replays past the slices until the benchmark duration.
         """
         if (
             lane not in self._lanes_in_slice
@@ -878,6 +878,9 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.info(
                 f"Loop: {self.late_measured_turns} measured turns were sent after their lane passed its slice"
             )
+            if self.conversation_source.replay_past_slices:
+                self.info("Loop: every lane passed its slice; replaying on until the benchmark duration ends")
+                return
             self.lifecycle.finish_loop()
             self.credit_issuer.signal_sending_complete()
 

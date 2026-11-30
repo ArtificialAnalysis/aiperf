@@ -693,6 +693,10 @@ class TrajectorySource(ConversationSource):
         return self._loop.tail_stop_fraction if self._loop is not None else None
 
     @property
+    def replay_past_slices(self) -> bool:
+        return self._loop is not None and self._loop.replay_past_slices
+
+    @property
     def burn_in_wall_seconds(self) -> float | None:
         return self._loop.burn_in_wall_seconds if self._loop is not None else None
 
