@@ -30,10 +30,12 @@ __all__ = [
     "ConfigResolver",
     "ConfigResolverChain",
     "DatasetResolver",
+    "FinalConfigResolver",
     "GpuMetricsResolver",
     "ScenarioResolver",
     "TimingResolver",
     "TokenizerResolver",
+    "build_config_only_resolver_chain",
     "build_default_resolver_chain",
 ]
 
@@ -379,6 +381,41 @@ class TimingResolver:
             )
 
 
+class FinalConfigResolver:
+    """Write the run's final config and store its canonical hash.
+
+    Ordered LAST so it sees ``run.cfg`` after every resolver that changes it
+    (the scenario fill-ins in particular). Writes
+    ``<artifact_dir>/final_config.yaml`` and sets
+    ``run.resolved.final_config_sha256``. See ``aiperf.config.final_config``.
+    """
+
+    def resolve(self, run: BenchmarkRun) -> None:
+        from aiperf.config.final_config import (
+            FINAL_CONFIG_FILENAME,
+            build_final_config,
+            write_final_config,
+        )
+
+        path = run.artifact_dir / FINAL_CONFIG_FILENAME
+        run.resolved.final_config_sha256 = write_final_config(
+            build_final_config(run), path
+        )
+        _logger.info(
+            f"Final config sha256 {run.resolved.final_config_sha256} written to {path}"
+        )
+        expected = run.cfg.expected_final_config_sha256
+        if expected is None:
+            return
+        run.resolved.final_config_match = run.resolved.final_config_sha256 == expected
+        if not run.resolved.final_config_match:
+            _logger.warning(
+                f"Final config sha256 {run.resolved.final_config_sha256} does not "
+                f"match the expected {expected}; the run continues. Compare {path} "
+                "with the reference from 'aiperf config hash' to see what differs."
+            )
+
+
 def build_default_resolver_chain() -> ConfigResolverChain:
     """Build the default resolver chain for pre-bootstrap resolution."""
     return ConfigResolverChain(
@@ -387,6 +424,25 @@ def build_default_resolver_chain() -> ConfigResolverChain:
             TokenizerResolver(),
             GpuMetricsResolver(),
             CommConfigResolver(),
+            DatasetResolver(),
+            ScenarioResolver(),
+            TimingResolver(),
+            FinalConfigResolver(),
+        ]
+    )
+
+
+def build_config_only_resolver_chain() -> ConfigResolverChain:
+    """Build the resolvers of the default chain that can change the final config.
+
+    Used to hash a config without running it (``aiperf config hash``). It
+    leaves out the resolvers that create directories, load tokenizers or only
+    write to ``run.resolved``, and the final-config writer itself. The
+    tokenizer resolver can also fill in ``tokenizer.name``, so
+    ``resolve_run_offline`` requires that name to be set.
+    """
+    return ConfigResolverChain(
+        [
             DatasetResolver(),
             ScenarioResolver(),
             TimingResolver(),

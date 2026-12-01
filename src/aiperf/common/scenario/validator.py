@@ -7,7 +7,9 @@
 ``BenchmarkConfig`` (``run.cfg``) and the resolved runtime state
 (``run.resolved``). Defaults are auto-filled (info log); explicit user
 conflicts raise :class:`ScenarioLockError` unless ``run.cfg.unsafe_override``
-downgrades them to warnings and stamps ``submission_valid=False``.
+downgrades them to warnings and stamps ``submission_valid=False``. A scenario
+with ``violations_block_run=False`` never raises for them: the run goes ahead
+and is stamped ``submission_valid=False`` (reason ``scenario_rules_violated``).
 
 This is the v2 successor to the old ``validate_scenario(user_config)`` model
 validator that mutated a v1 ``UserConfig``. It is invoked from the
@@ -24,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiperf.common.aiperf_logger import AIPerfLogger
 from aiperf.common.scenario.base import (
+    SCENARIO_RULES_VIOLATED_REASON,
     ScenarioLockError,
     ScenarioOutcome,
     ScenarioSpec,
@@ -66,7 +69,9 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
     default and validates each hard invariant, collecting violations. Raises
     :class:`ScenarioLockError` on a hard conflict unless ``run.cfg.unsafe_override``
     is set (which downgrades violations to warnings and stamps
-    ``submission_valid=False``). One exception: a synthetic default dataset
+    ``submission_valid=False``). A scenario with ``violations_block_run=False``
+    never raises for them: the run goes ahead with the user's values and is
+    stamped ``submission_valid=False`` (reason ``scenario_rules_violated``). One exception: a synthetic default dataset
     under ``require_loader`` always raises, even with ``unsafe_override``,
     because continuing would silently build unusable 1-turn sessions.
     The result is stored on ``run.resolved.scenario_outcome`` and also returned.
@@ -105,27 +110,32 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
         raise ScenarioLockError(violations, bypassable=False)
 
     unsafe = bool(getattr(run.cfg, "unsafe_override", False))
-    if violations and not unsafe:
+    if violations and spec.violations_block_run and not unsafe:
         raise ScenarioLockError(violations)
 
-    if violations and unsafe:
-        for v in violations:
-            _logger.warning("Scenario violation (override active): %s", v)
-        outcome = ScenarioOutcome(
-            scenario_name=spec.name,
-            applied_locks=applied,
-            violations=violations,
-            submission_valid=False,
-            submission_invalid_reasons=["unsafe_override"],
+    # From here the run goes ahead; every violation only makes it not a valid
+    # submission.
+    reasons: list[str] = []
+    if violations:
+        prefix = (
+            "Scenario violation (override active)"
+            if spec.violations_block_run
+            else "Not a valid submission"
         )
-        run.resolved.scenario_outcome = outcome
-        return outcome
+        for v in violations:
+            _logger.warning("%s: %s", prefix, v)
+        reasons.append(
+            "unsafe_override"
+            if spec.violations_block_run
+            else SCENARIO_RULES_VIOLATED_REASON
+        )
 
     outcome = ScenarioOutcome(
         scenario_name=spec.name,
         applied_locks=applied,
-        violations=[],
-        submission_valid=True,
+        violations=violations,
+        submission_valid=not reasons,
+        submission_invalid_reasons=reasons,
     )
     run.resolved.scenario_outcome = outcome
     return outcome
@@ -442,8 +452,8 @@ def _apply_require_loader(
             message = (
                 f"scenario {spec.name!r} requires loader={display}; "
                 "got synthetic (CLI default when --public-dataset / "
-                "--input-file is omitted). --unsafe-override cannot bypass "
-                "a missing weka loader"
+                "--input-file is omitted). Agentic replay cannot run without "
+                "a trace dataset, so --unsafe-override cannot bypass this"
             )
         else:
             current = detected

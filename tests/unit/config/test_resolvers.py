@@ -22,6 +22,7 @@ from aiperf.config.resolution.resolvers import (
     ConfigResolver,
     ConfigResolverChain,
     DatasetResolver,
+    FinalConfigResolver,
     GpuMetricsResolver,
     ScenarioResolver,
     TimingResolver,
@@ -830,7 +831,7 @@ class TestBuildDefaultResolverChain:
     def test_returns_chain_with_all_resolvers(self):
         chain = build_default_resolver_chain()
         assert isinstance(chain, ConfigResolverChain)
-        assert len(chain._resolvers) == 7
+        assert len(chain._resolvers) == 8
 
     def test_resolver_order(self):
         chain = build_default_resolver_chain()
@@ -838,6 +839,7 @@ class TestBuildDefaultResolverChain:
         # ScenarioResolver sits AFTER DatasetResolver (needs resolved
         # dataset_types for the loader-identity check) and BEFORE TimingResolver
         # (locks per-phase timing_mode / duration before the duration sum).
+        # FinalConfigResolver is last so it hashes the fully resolved config.
         assert types == [
             ArtifactDirResolver,
             TokenizerResolver,
@@ -846,6 +848,7 @@ class TestBuildDefaultResolverChain:
             DatasetResolver,
             ScenarioResolver,
             TimingResolver,
+            FinalConfigResolver,
         ]
 
     def test_full_chain_integration(self, run_with_config):
@@ -855,6 +858,7 @@ class TestBuildDefaultResolverChain:
 
         assert run_with_config.resolved.artifact_dir_created is True
         assert run_with_config.resolved.total_expected_duration == 60.0
+        assert run_with_config.resolved.final_config_sha256 is not None
 
 
 # ---------------------------------------------------------------------------

@@ -29,6 +29,10 @@ def __getattr__(name: str) -> float:
 
 CONTEXT_OVERFLOW_REASON = "context_overflow_rate_exceeded"
 RUN_CANCELLED_REASON = "run_cancelled"
+FINAL_CONFIG_MISMATCH_REASON = "final_config_mismatch"
+FINAL_CONFIG_UNVERIFIED_REASON = "final_config_unverified"
+ERROR_RATE_REASON = "error_rate_exceeded"
+SLICES_UNFINISHED_REASON = "slices_unfinished"
 
 
 def _build_run_metadata_dict(
@@ -66,6 +70,27 @@ def _build_run_metadata_dict(
     return md
 
 
+def runtime_response_counts(
+    *,
+    request_count: int,
+    error_request_count: int,
+    skipped_overflow_count: int,
+    overflow_count: int,
+) -> tuple[int, int, int]:
+    """Return ``(total responses, context overflows, other errors)`` for one run.
+
+    Metric-path overflows already sit inside ``error_request_count``
+    (``ContextOverflowCountMetric`` is ERROR_ONLY), so only the AGENTIC_REPLAY
+    skip-path overflows are added to the total, and the metric-path ones are
+    taken out of the other errors. ``overflow_count`` is all overflows, both
+    paths.
+    """
+    total = request_count + error_request_count + skipped_overflow_count
+    metric_path_overflows = max(0, overflow_count - skipped_overflow_count)
+    other_errors = max(0, error_request_count - metric_path_overflows)
+    return total, overflow_count, other_errors
+
+
 def compute_submission_outcome(
     *,
     scenario_name: str | None,
@@ -74,14 +99,19 @@ def compute_submission_outcome(
     total_responses: int = 0,
     context_overflow_count: int = 0,
     was_cancelled: bool = False,
+    require_final_config_match: bool = False,
+    final_config_match: bool | None = None,
+    error_count: int = 0,
+    unfinished_slices: int | None = None,
 ) -> tuple[bool | None, list[str]]:
     """Combine validator outcome with runtime threshold checks into a final verdict.
 
     The validator-side outcome covers static config violations (handled at
     UserConfig.model_post_init by ``validate_scenario``). This helper folds
     in runtime-only signals that are only knowable post-run -- the >1%
-    context-overflow rate per spec §7, and early cancellation (Ctrl+C): a
-    cancelled run produces partial metrics and is never a valid submission.
+    context-overflow rate per spec §7, early cancellation (Ctrl+C): a
+    cancelled run produces partial metrics and is never a valid submission,
+    and, when the scenario requires it, the final-config hash check.
 
     Rate semantics: strictly greater than
     ``Environment.AGENTX.CONTEXT_OVERFLOW_RATE_LIMIT`` (default 0.01 per
@@ -99,8 +129,8 @@ def compute_submission_outcome(
     Args:
         scenario_name: Active scenario, or None for a non-scenario run.
         validator_submission_valid: Outcome from ``validate_scenario`` --
-            True if the static lock was satisfied, False under
-            ``--unsafe-override`` with violations, None for non-scenario.
+            True if the static lock was satisfied, False when the run went
+            ahead with violations, None for non-scenario.
         validator_reasons: Reason codes already collected by the validator
             (e.g. ``"unsafe_override"``).
         total_responses: Total responses received during the run
@@ -110,6 +140,22 @@ def compute_submission_outcome(
         was_cancelled: Whether the run was cancelled early (graceful
             Ctrl+C). True flips ``submission_valid`` to False with reason
             ``"run_cancelled"``.
+        require_final_config_match: Whether the scenario requires the run's
+            final config hash to equal the official one.
+        final_config_match: Whether it does; None when the config carries no
+            expected hash. When required, False flips ``submission_valid`` with
+            reason ``"final_config_mismatch"`` and None with
+            ``"final_config_unverified"``.
+        error_count: Error responses other than context overflows, out of
+            ``total_responses``. Judged only when ``require_final_config_match``
+            is set: a rate strictly above
+            ``Environment.AGENTX.ERROR_RATE_LIMIT`` flips ``submission_valid``
+            with reason ``"error_rate_exceeded"``.
+        unfinished_slices: Loop slices the run stopped before replaying to
+            their end; None outside a loop scenario. Judged only when
+            ``require_final_config_match`` is set: more than
+            ``Environment.AGENTX.UNFINISHED_SLICES_LIMIT`` flips
+            ``submission_valid`` with reason ``"slices_unfinished"``.
 
     Returns:
         A ``(submission_valid, reasons)`` tuple suitable for feeding into
@@ -120,24 +166,37 @@ def compute_submission_outcome(
         return None, []
 
     reasons: list[str] = list(validator_reasons or [])
-    valid: bool = (
-        bool(validator_submission_valid)
-        if validator_submission_valid is not None
-        else True
-    )
+    failed: list[str] = []
 
     if total_responses > 0:
         rate = context_overflow_count / total_responses
         if rate > Environment.AGENTX.CONTEXT_OVERFLOW_RATE_LIMIT:
-            valid = False
-            if CONTEXT_OVERFLOW_REASON not in reasons:
-                reasons.append(CONTEXT_OVERFLOW_REASON)
+            failed.append(CONTEXT_OVERFLOW_REASON)
+        if (
+            require_final_config_match
+            and error_count / total_responses > Environment.AGENTX.ERROR_RATE_LIMIT
+        ):
+            failed.append(ERROR_RATE_REASON)
+
+    if (
+        require_final_config_match
+        and unfinished_slices is not None
+        and unfinished_slices > Environment.AGENTX.UNFINISHED_SLICES_LIMIT
+    ):
+        failed.append(SLICES_UNFINISHED_REASON)
 
     if was_cancelled:
-        valid = False
-        if RUN_CANCELLED_REASON not in reasons:
-            reasons.append(RUN_CANCELLED_REASON)
+        failed.append(RUN_CANCELLED_REASON)
 
+    if require_final_config_match and final_config_match is not True:
+        failed.append(
+            FINAL_CONFIG_MISMATCH_REASON
+            if final_config_match is False
+            else FINAL_CONFIG_UNVERIFIED_REASON
+        )
+
+    reasons.extend(reason for reason in failed if reason not in reasons)
+    valid = validator_submission_valid is not False and not failed
     return valid, reasons
 
 

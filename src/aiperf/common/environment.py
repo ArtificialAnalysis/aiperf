@@ -152,7 +152,32 @@ class _AgentXSettings(BaseSettings):
         "'context_overflow_rate_exceeded'. Default 0.01 (1%) matches the "
         "scenario spec RFC 2026-04-26 §7. Comparison is strictly greater-than: "
         "rate exactly equal to the limit is accepted. Has no effect on "
-        "non-scenario runs (no --scenario flag) or runs with zero responses.",
+        "non-scenario runs (no --scenario flag) or runs with zero responses. "
+        "agentperf-v2 uses this value too, and it is part of the final-config "
+        "hash there; the right limit for agentperf-v2 is still to be decided.",
+    )
+    ERROR_RATE_LIMIT: float = Field(
+        ge=0.0,
+        le=1.0,
+        default=0.001,
+        description="Strict upper bound on the per-run rate of error responses "
+        "other than context overflows (errors / total_responses) before a "
+        "submission is flipped to submission_valid=false with reason "
+        "'error_rate_exceeded'. Applies only to scenarios that check runs "
+        "against a submission config (agentperf-v2), where the value is part "
+        "of the final-config hash. Default 0.001 (0.1%) is a placeholder; the "
+        "right limit is still to be decided.",
+    )
+    UNFINISHED_SLICES_LIMIT: int = Field(
+        ge=0,
+        default=0,
+        description="Largest number of loop slices a run may stop before "
+        "replaying to their end and still be a valid submission; above it the "
+        "run is flipped to submission_valid=false with reason "
+        "'slices_unfinished'. Applies only to scenarios that check runs "
+        "against a submission config (agentperf-v2), where the value is part "
+        "of the final-config hash. Default 0 is a placeholder; the right limit "
+        "is still to be decided.",
     )
     RECYCLE_GUARD_MAX_WINDOW: int = Field(
         ge=1,

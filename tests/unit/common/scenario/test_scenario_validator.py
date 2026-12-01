@@ -652,3 +652,38 @@ def test_random_seed_auto_filled_through_resolver_chain() -> None:
     assert run.random_seed is None
     build_default_resolver_chain().resolve_all(run)
     assert run.random_seed is not None
+
+
+_AGENTPERF_V2_DATASET = {"name": "main", "type": "public", "dataset": "agentperf_v2"}
+
+
+def test_agentperf_v2_accepts_recorded_idle_time() -> None:
+    run = _build_run(
+        scenario="agentperf-v2", dataset=dict(_AGENTPERF_V2_DATASET), streaming=True
+    )
+    outcome = apply_scenario(run)
+    assert outcome.violations == []
+    assert outcome.submission_valid is True
+    assert run.cfg.get_profiling_phases()[0].system_idle_gap_cap_seconds is None
+
+
+@pytest.mark.parametrize(
+    "dataset_overrides, profiling_overrides",
+    [
+        param({}, {"system_idle_gap_cap_seconds": 10.0}, id="system_idle_gap_cap"),
+        param({"trace_idle_gap_cap_seconds": 10.0}, {}, id="trace_idle_gap_cap"),
+        param({"inter_turn_delay_cap_seconds": 10.0}, {}, id="inter_turn_delay_cap"),
+    ],
+)  # fmt: skip
+def test_agentperf_v2_leaves_idle_gap_caps_to_the_config_hash(
+    dataset_overrides: dict[str, Any], profiling_overrides: dict[str, Any]
+) -> None:
+    """The scenario has no rule for them; the submission config pins them."""
+    run = _build_run(
+        scenario="agentperf-v2",
+        dataset={**_AGENTPERF_V2_DATASET, **dataset_overrides},
+        streaming=True,
+        profiling_overrides=profiling_overrides,
+    )
+    outcome = apply_scenario(run)
+    assert outcome.violations == []

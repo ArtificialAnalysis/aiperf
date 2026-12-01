@@ -166,6 +166,10 @@ class DatasetResolver:
         if not resolved.exists():
             raise FileNotFoundError(f"Dataset '{name}' file not found: {resolved}")
         acc.paths[name] = resolved
+        if ds.sha256 is not None:  # type: ignore[attr-defined]
+            from aiperf.dataset.provenance import verify_file_sha256
+
+            verify_file_sha256(resolved, ds.sha256)  # type: ignore[attr-defined]
 
         # 2. Detect dataset type from explicit format or via can_load.
         # Pydantic defaults ``format`` to SINGLE_TURN, so a falsy check isn't

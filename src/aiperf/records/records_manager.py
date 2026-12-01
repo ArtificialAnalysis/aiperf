@@ -697,6 +697,10 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         # for non-DAG runs. The top-level profile summary spans every concrete
         # profiling phase, so its branch counters do too.
         self._latest_branch_stats: BranchStats | None = None
+        # Loop slices each phase stopped short of; None until a loop phase reports.
+        self._unfinished_slices_by_phase: dict[CreditPhase, int] = {}
+        # Measured requests per phase counted by reported finish reason.
+        self._finish_reason_counts_by_phase: dict[CreditPhase, dict[str, int]] = {}
 
         # Per-concrete-phase BranchStats snapshots. The index is part of the
         # key because named phase lists may contain several profiling phases.
@@ -1038,6 +1042,11 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         if getattr(message.metadata, "context_overflow_skip", False):
             await self._handle_context_overflow_skip(message, phase)
             return
+
+        finish_reason = message.metadata.finish_reason
+        if finish_reason is not None and not message.metadata.outside_slice:
+            counts = self._finish_reason_counts_by_phase.setdefault(phase, {})
+            counts[finish_reason] = counts.get(finish_reason, 0) + 1
 
         dispatch_errors: list[BaseException] = []
         for record in message.records:
@@ -1438,6 +1447,12 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             self._phase_branch_stats[
                 (message.stats.phase, message.stats.phase_index)
             ] = message.branch_stats
+        if message.unfinished_slices is not None:
+            phase = message.stats.phase
+            self._unfinished_slices_by_phase[phase] = (
+                self._unfinished_slices_by_phase.get(phase, 0)
+                + message.unfinished_slices
+            )
         if message.stats.phase == CreditPhase.PROFILING:
             if message.branch_stats is not None:
                 self._latest_branch_stats = self._aggregate_branch_stats(
@@ -2440,6 +2455,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 context_overflow_count=self._skipped_context_overflow_counts_by_phase.get(
                     phase, 0
                 ),
+                unfinished_slices=self._unfinished_slices_by_phase.get(phase),
+                finish_reason_counts=self._finish_reason_counts_by_phase.get(phase),
                 phase_records=phase_records,
                 pooled_spec_decode_acceptance_histogram=_pooled_spec_decode_histogram(
                     summary_ctx

@@ -115,6 +115,30 @@ def test_stamp_scenario_submission_metadata_clean_weka_marks_valid() -> None:
     assert aggregate.metadata["_context_overflow_count"] == 0
 
 
+@pytest.mark.parametrize(
+    "expected_hash, reason",
+    [
+        param(None, "final_config_unverified", id="no_expected_hash"),
+        param("a" * 64, "final_config_mismatch", id="expected_hash_set"),
+    ],
+)  # fmt: skip
+def test_stamp_scenario_submission_metadata_agentperf_v2_multi_run_is_not_a_submission(
+    expected_hash: str | None, reason: str
+) -> None:
+    """agentperf-v2 requires a final-config hash match, which no multi-run trial can have."""
+    from aiperf.cli_runner._aggregate import _stamp_scenario_submission_metadata
+
+    plan = _make_plan(scenario="agentperf-v2", extra={})
+    plan.configs[0].datasets[0].dataset = "agentperf_v2"
+    plan.configs[0].expected_final_config_sha256 = expected_hash
+    aggregate = _make_aggregate()
+
+    _stamp_scenario_submission_metadata(aggregate, [], plan)
+
+    assert aggregate.metadata["_validator_submission_valid"] is False
+    assert reason in aggregate.metadata["_validator_submission_invalid_reasons"]
+
+
 def test_stamp_scenario_submission_metadata_no_scenario_is_noop() -> None:
     """No ``--scenario`` yields no scenario carrier keys, though public-dataset provenance is still stamped independently."""
     from aiperf.cli_runner._aggregate import _stamp_scenario_submission_metadata

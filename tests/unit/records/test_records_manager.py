@@ -1035,6 +1035,8 @@ def _create_manager_for_timing_dispatch() -> RecordsManager:
     manager._complete_credit_phases = set()
     manager._phase_branch_stats = {}
     manager._latest_branch_stats = None
+    manager._unfinished_slices_by_phase = {}
+    manager._finish_reason_counts_by_phase = {}
     manager._dispatch_record = AsyncMock(return_value=[])
     manager.info = MagicMock()
     manager.notice = MagicMock()
@@ -1644,6 +1646,8 @@ class TestRecordsManagerAnalyzerMetrics:
             CreditPhase.WARMUP: 0,
             CreditPhase.PROFILING: 0,
         }
+        manager._unfinished_slices_by_phase = {}
+        manager._finish_reason_counts_by_phase = {}
 
         manager.run = MagicMock()
         manager.run.cfg.gpu_telemetry_disabled = True
@@ -1889,3 +1893,65 @@ class TestRecordsManagerDatasetConfiguredBarrier:
         assert isinstance(published, BaseServiceErrorMessage)
         # ... and the record is not processed.
         manager._dispatch_record.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_on_credit_phase_complete_records_unfinished_slices() -> None:
+    manager = _create_manager_for_timing_dispatch()
+    manager._records_tracker.check_and_set_all_records_received_for_phase.return_value = False
+    manager._records_tracker.create_stats_for_phase.return_value = MagicMock(
+        total_records=0, final_requests_completed=0
+    )
+
+    await manager._on_credit_phase_complete(
+        CreditPhaseCompleteMessage(
+            service_id="timing-manager",
+            stats=_create_credit_phase_stats(),
+            unfinished_slices=3,
+        )
+    )
+
+    assert manager._unfinished_slices_by_phase == {CreditPhase.PROFILING: 3}
+
+
+@pytest.mark.asyncio
+async def test_on_credit_phase_complete_without_loop_records_nothing() -> None:
+    manager = _create_manager_for_timing_dispatch()
+    manager._records_tracker.check_and_set_all_records_received_for_phase.return_value = False
+    manager._records_tracker.create_stats_for_phase.return_value = MagicMock(
+        total_records=0, final_requests_completed=0
+    )
+
+    await manager._on_credit_phase_complete(
+        CreditPhaseCompleteMessage(
+            service_id="timing-manager", stats=_create_credit_phase_stats()
+        )
+    )
+
+    assert manager._unfinished_slices_by_phase == {}
+
+
+def _with_metadata(message: RecordsMessage, **update: object) -> RecordsMessage:
+    metadata = message.metadata.model_copy(update=update)
+    return message.model_copy(update={"metadata": metadata})
+
+
+@pytest.mark.asyncio
+async def test_on_records_counts_finish_reasons_of_measured_requests() -> None:
+    manager = _create_manager_for_timing_dispatch()
+    manager._maybe_trigger_failed_request_abort = AsyncMock()
+    manager._can_finalize_phase = MagicMock(return_value=False)
+    base = _metric_records_message()
+
+    for update in (
+        {"finish_reason": "stop"},
+        {"finish_reason": "stop"},
+        {"finish_reason": "length"},
+        {"finish_reason": "length", "outside_slice": True},
+        {},
+    ):
+        await manager._on_records(_with_metadata(base, **update))
+
+    assert manager._finish_reason_counts_by_phase == {
+        CreditPhase.PROFILING: {"stop": 2, "length": 1}
+    }

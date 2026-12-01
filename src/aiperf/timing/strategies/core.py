@@ -106,6 +106,16 @@ class FirstTokenAwareStrategyProtocol(Protocol):
         ...
 
 
+@runtime_checkable
+class SliceReportingStrategyProtocol(Protocol):
+    """Optional hook for loop strategies that replay trajectories in slices."""
+
+    @property
+    def unfinished_slices(self) -> int | None:
+        """Slices not yet replayed to their end; None when the phase has none."""
+        ...
+
+
 # =============================================================================
 # RateSettableProtocol - Protocol for strategies that support dynamic rate adjustment
 # =============================================================================

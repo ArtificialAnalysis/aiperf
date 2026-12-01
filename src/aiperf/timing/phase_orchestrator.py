@@ -41,6 +41,7 @@ from aiperf.timing.url_samplers import URLSelectionStrategyProtocol
 
 if TYPE_CHECKING:
     from aiperf.common.models import DatasetMetadata
+    from aiperf.common.scenario.base import LoopRules
     from aiperf.config.resolution.plan import BenchmarkRun
     from aiperf.credit.sticky_router import CreditRouterProtocol
     from aiperf.timing.config import TimingConfig
@@ -103,6 +104,11 @@ async def run_phase_with_server_profiler(
     finally:
         await _stop_server_profiler_warn_only(hooks, headers, stop_fn, warn_fn)
     return False
+
+
+# Scenario violations after which the dataset has no loop timeline: another
+# loader, or trace delays dropped.
+_OFF_LOOP_FLAGS = frozenset({"--input-file (loader)", "--ignore-trace-delays"})
 
 
 class PhaseOrchestrator(AIPerfLifecycleMixin):
@@ -240,15 +246,13 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
                 dataset_metadata=self._dataset_metadata,
                 dataset_sampler=self._dataset_sampler,
                 concurrency=config.concurrency,
-                loop=(
-                    get_scenario(run.cfg.scenario).loop
-                    if run is not None and run.cfg.scenario is not None
-                    else None
-                ),
+                loop=self._scenario_loop(run),
                 random_seed=config.random_seed if config.random_seed is not None else 0,
                 start_min_ratio=config.trajectory_start_min_ratio,
                 start_max_ratio=config.trajectory_start_max_ratio,
-                allow_dataset_wrap=config.allow_dataset_wrap,
+                allow_dataset_wrap=(
+                    config.allow_dataset_wrap or self._scenario_flagged(run)
+                ),
                 cache_bust_enabled=config.cache_bust_enabled,
                 expected_num_sessions=(
                     profiling.expected_num_sessions if profiling is not None else None
@@ -340,6 +344,56 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
     def conversation_source(self) -> ConversationSource:
         """Conversation source for dataset access."""
         return self._conversation_source
+
+    @staticmethod
+    def _scenario_violation_flags(run: BenchmarkRun | None) -> set[str]:
+        """Return the flags of the scenario violations the run went ahead with."""
+        outcome = run.resolved.scenario_outcome if run is not None else None
+        violations = (
+            outcome.get("violations", [])
+            if isinstance(outcome, dict)
+            else getattr(outcome, "violations", None) or []
+        )
+        return {
+            v.get("flag") if isinstance(v, dict) else getattr(v, "flag", None)
+            for v in violations
+        } - {None}
+
+    def _scenario_flagged(self, run: BenchmarkRun | None) -> bool:
+        """Whether a scenario whose violations do not stop the run already flagged it.
+
+        Such a run is not a valid submission, so dataset wrapping is allowed
+        rather than stopping it.
+        """
+        if run is None or run.cfg.scenario is None:
+            return False
+        spec = get_scenario(run.cfg.scenario)
+        return not spec.violations_block_run and bool(
+            self._scenario_violation_flags(run)
+        )
+
+    def _scenario_loop(self, run: BenchmarkRun | None) -> LoopRules | None:
+        """Return the scenario's loop rules, or None to replay without the loop.
+
+        The loop needs the turn timestamps of the scenario's own loaders. When the
+        scenario check already flagged another loader or ignored trace delays,
+        the run is not a valid submission; it replays without the loop instead
+        of stopping.
+        """
+        if run is None or run.cfg.scenario is None:
+            return None
+        loop = get_scenario(run.cfg.scenario).loop
+        if loop is None:
+            return None
+        off_loop = self._scenario_violation_flags(run) & _OFF_LOOP_FLAGS
+        if off_loop:
+            self.warning(
+                "The dataset does not meet the scenario's loader and timing rules "
+                f"({', '.join(sorted(off_loop))}); replaying without the loop. "
+                "The run is not a valid submission."
+            )
+            return None
+        return loop
 
     @on_init
     async def _init_orchestrator(self) -> None:

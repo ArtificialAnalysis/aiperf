@@ -131,6 +131,10 @@ def _make_manager_mock(
     mgr._latest_branch_stats = None
     # No stall-watchdog degradation by default.
     mgr._incomplete_reason = None
+    # Per-phase runtime counters read by _process_results.
+    mgr._skipped_context_overflow_counts_by_phase = {}
+    mgr._unfinished_slices_by_phase = {}
+    mgr._finish_reason_counts_by_phase = {}
 
     # Records tracker — drives the time window via PROFILING phase stats.
     phase_stats = PhaseRecordsStats(

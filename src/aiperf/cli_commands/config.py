@@ -16,6 +16,9 @@ aiperf config expand sweep.yaml --index 2 --full         # Inspect a single vari
 aiperf config expand sweep.yaml --format json            # Machine-readable output
 
 aiperf config validate benchmark.yaml                    # Lint a config and surface warnings
+
+aiperf config hash submission.yaml \\
+    --url localhost:8000 --model my-model --concurrency 64  # Final-config hash, no run
 """
 
 from __future__ import annotations
@@ -145,3 +148,56 @@ def validate(
     from aiperf.config.cli_runner import run_validate
 
     run_validate(config_file=config_file)
+
+
+@app.command(name="hash")
+def hash_config(
+    config_file: Annotated[
+        Path,
+        Parameter(help="Path to an AIPerf YAML config to resolve and hash."),
+    ],
+    *,
+    url: Annotated[
+        list[str] | None,
+        Parameter(
+            name=["--url", "-u"],
+            negative=False,
+            help="Endpoint URL, as passed to profile.",
+        ),
+    ] = None,
+    model: Annotated[
+        list[str] | None,
+        Parameter(
+            name=["--model", "-m"],
+            negative=False,
+            help="Model name, as passed to profile.",
+        ),
+    ] = None,
+    concurrency: Annotated[
+        int | None,
+        Parameter(name="--concurrency", help="Concurrency, as passed to profile."),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        Parameter(
+            name=["--output", "-o"],
+            help="Also write the final config YAML to this path.",
+        ),
+    ] = None,
+) -> None:
+    """Print the final-config sha256 that `aiperf profile` would record.
+
+    Resolves the config like `aiperf profile --config` with the same flags,
+    without contacting the server or loading the dataset, and prints the
+    canonical hash it would write to `final_config.yaml`. URL, model name and
+    concurrency are free fields, so they do not change the hash.
+    """
+    from aiperf.config.cli_runner import run_hash
+
+    run_hash(
+        config_file=config_file,
+        url=url,
+        model=model,
+        concurrency=concurrency,
+        output=output,
+    )

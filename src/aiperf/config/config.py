@@ -412,6 +412,18 @@ class BenchmarkConfig(BaseConfig, BenchmarkHelpersMixin):
         ),
     ]
 
+    expected_final_config_sha256: Annotated[
+        str | None,
+        Field(
+            default=None,
+            pattern=r"^[0-9a-f]{64}$",
+            description="Reference final-config hash published with a submission "
+            "config. The run is not changed by it: profile_export_aiperf.json "
+            "records whether the run's final_config_sha256 matches it. Not part "
+            "of the hash itself.",
+        ),
+    ]
+
     # ==========================================================================
     # VALIDATORS
     # ==========================================================================
@@ -689,6 +701,19 @@ class BenchmarkConfig(BaseConfig, BenchmarkHelpersMixin):
         else:
             is_agentic = _is_agentic_replay(profiling_phases)
 
+        if (
+            is_agentic
+            and self.scenario is not None
+            and not get_scenario(self.scenario).violations_block_run
+        ):
+            # The scenario check flags the cache-bust target, so the run is
+            # not a valid submission; let it run.
+            _logger.warning(
+                "Not a valid submission: cache_bust target %s carries its warmup "
+                "marker into profiling under agentic_replay.",
+                target,
+            )
+            return self
         if is_agentic:
             raise ValueError(
                 "cache_bust targets warmup_isolation_system and "
@@ -1026,6 +1051,18 @@ class AIPerfConfig(BaseConfig):
         )
         if self.benchmark.unsafe_override:
             _logger.warning("Scenario violation (override active): %s", message)
+            return self
+        from aiperf.common.scenario import get_scenario
+        from aiperf.common.scenario.base import UnknownScenarioError
+
+        try:
+            spec = get_scenario(self.benchmark.scenario)
+        except UnknownScenarioError:
+            spec = None
+        if spec is not None and not spec.violations_block_run:
+            # Every run of a sweep is marked single_run=false in its final
+            # config, so none of them is a valid submission.
+            _logger.warning("Not a valid submission: %s", message)
             return self
         raise ValueError(message)
 

@@ -458,3 +458,59 @@ class TestChatEndpointParseResponse:
             responses=[TextResponse(perf_ns=1, text=orjson.dumps(body).decode())],
         )
         assert endpoint.build_assistant_turn(record) is None
+
+
+class TestChatEndpointFinishReason:
+    """finish_reason is captured per response and per request."""
+
+    @pytest.fixture
+    def endpoint(self):
+        model_endpoint = create_model_endpoint(EndpointType.CHAT)
+        return create_endpoint_with_mock_transport(ChatEndpoint, model_endpoint)
+
+    @pytest.mark.parametrize(
+        "body, expected",
+        [
+            param({"object": "chat.completion", "choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}]}, "stop", id="non_streaming"),
+            param({"object": "chat.completion.chunk", "choices": [{"delta": {}, "finish_reason": "length"}]}, "length", id="final_chunk_without_content"),
+            param({"object": "chat.completion.chunk", "choices": [{"delta": {"content": "x"}, "finish_reason": "tool_calls"}]}, "tool_calls", id="final_chunk_with_content"),
+            param({"object": "chat.completion.chunk", "choices": [{"delta": {"content": "x"}, "finish_reason": None}]}, None, id="mid_stream_chunk"),
+        ],
+    )  # fmt: skip
+    def test_parse_response_records_finish_reason(self, endpoint, body, expected):
+        parsed = endpoint.parse_response(create_mock_response(1, body))
+
+        assert parsed is not None
+        assert parsed.finish_reason == expected
+
+    def test_parse_response_chunk_without_content_or_finish_reason_is_skipped(
+        self, endpoint
+    ):
+        body = {"object": "chat.completion.chunk", "choices": [{"delta": {}}]}
+        assert endpoint.parse_response(create_mock_response(1, body)) is None
+
+    def test_process_responses_stream_record_reports_final_finish_reason(
+        self, endpoint
+    ):
+        chunks = [
+            {"object": "chat.completion.chunk", "choices": [{"delta": {"content": "a"}, "finish_reason": None}]},
+            {"object": "chat.completion.chunk", "choices": [{"delta": {}, "finish_reason": "stop"}]},
+            {"object": "chat.completion.chunk", "choices": [], "usage": {"completion_tokens": 1}},
+        ]  # fmt: skip
+        record = RequestRecord(
+            responses=[
+                TextResponse(perf_ns=index, text=orjson.dumps(chunk).decode())
+                for index, chunk in enumerate(chunks, start=1)
+            ]
+        )
+
+        parsed_responses, _ = endpoint.process_responses(
+            record, capture_assistant_turn=False
+        )
+        parsed_record = record_models.ParsedResponseRecord(
+            request=record, responses=parsed_responses
+        )
+
+        assert [r.finish_reason for r in parsed_responses] == [None, "stop", None]
+        assert len(parsed_record.content_responses) == 1
+        assert parsed_record.finish_reason == "stop"
