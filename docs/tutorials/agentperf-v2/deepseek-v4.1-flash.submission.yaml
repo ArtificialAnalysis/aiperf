@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../../src/aiperf/config/schema/aiperf-config.schema.json
+#
+# AgentPerf v2 submission config: DeepSeek-V4.1-Flash
+#
+#   aiperf profile --config deepseek-v4.1-flash.submission.yaml \
+#       --url <endpoint> --model <served model name> --concurrency <users>
+#
+# The endpoint URL, the served model name and the concurrency come from the
+# command line and do not change the hash, and neither do the client-side
+# free fields listed in the AgentPerf v2 tutorial (worker counts, network and
+# session-affinity settings). Any other change still runs, but the resolved
+# config no longer matches expectedFinalConfigSha256 and the run is reported
+# as not a valid submission. Comments and key order do not matter, and
+# numbers are compared by value (1 and 1.0 are the same).
+#
+# Values marked "AA sets" are placeholders for the publisher of the official
+# config (proposed: Artificial Analysis); values marked "proposed" are ours,
+# for AA to confirm.
+#
+# Each value below that could make a server look faster is pinned here rather
+# than by a rule in aiperf, so changing one later is an edit to this file and
+# its hash. Defaults that are not written out are part of the hash too, for
+# example the dataset osl and the hashed AIPERF_AGENTX_* limits on context
+# overflows, other errors and unfinished slices.
+#
+# AA sets: the aiperf release this file's hash is for (a hash is valid for
+# one aiperf build).
+
+schemaVersion: "2.0"
+randomSeed: 42
+
+benchmark:
+  scenario: agentperf-v2
+  # AA sets: the output of `aiperf config hash` on this file.
+  expectedFinalConfigSha256: null
+  model: served-model-name # replaced by --model
+
+  endpoint:
+    url: http://localhost:8000 # replaced by --url
+    type: chat
+    streaming: true
+    # Long enough not to cut long replies; a request that hits it is an error.
+    timeout: 14400
+    useServerTokenCount: true
+    # No output-length field (max_tokens, max_completion_tokens, min_tokens,
+    # stop, stop_token_ids, ignore_eos, ...): the model decides where each
+    # reply ends. Adding one changes the hash.
+    # Every sampling field is sent, so no server-side default can change
+    # decoding (a server default of top_k: 1, for example, would make it
+    # greedy). top_k -1 means all tokens.
+    extra:
+      # Proposed: the sampling values, reasoning effort and thinking mode of
+      # the recordings.
+      temperature: 1.0
+      top_p: 1.0
+      top_k: -1
+      min_p: 0.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      repetition_penalty: 1.0
+      reasoning_effort: high
+      chat_template_kwargs:
+        thinking: true
+
+  dataset:
+    type: public
+    dataset: agentperf_v2
+    hfSubset: deepseek-v4.1-flash/public
+    # AA sets both before the hash is published. Until then runs load the
+    # current main branch, and `aiperf config hash` warns that the dataset is
+    # not pinned.
+    revision: main # AA sets: the dataset commit (40 hex characters)
+    sha256: null # AA sets: the sha256 of the subset file
+    # Replay the recorded idle time between turns: no caps.
+    traceIdleGapCapSeconds: null
+    interTurnDelayCapSeconds: null
+
+  tokenizer:
+    name: builtin
+
+  profiling:
+    type: concurrency
+    concurrency: 1 # replaced by --concurrency
+    duration: 43200
+    systemIdleGapCapSeconds: null # replay globally idle time as recorded
