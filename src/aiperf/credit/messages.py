@@ -61,6 +61,14 @@ class CreditPhaseCompleteMessage(BaseServiceMessage):
         "RecordsManager forwards this to ProfileResults so the JSON "
         "exporter can splice it into profile_export_aiperf.json.",
     )
+    unfinished_slices: int | None = Field(
+        default=None,
+        ge=0,
+        description="Loop slices the phase stopped before replaying to their "
+        "end, usually because the benchmark duration ran out. None outside a "
+        "loop scenario's profiling phase. RecordsManager forwards it to "
+        "ProfileResults for the submission check.",
+    )
 
 
 class CreditsCompleteMessage(BaseServiceMessage):

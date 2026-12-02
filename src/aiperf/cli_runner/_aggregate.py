@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from aiperf.common.aiperf_logger import AIPerfLogger
     from aiperf.config import BenchmarkPlan
     from aiperf.orchestrator.aggregation.base import AggregateResult
+    from aiperf.orchestrator.models import RunResult
     from aiperf.orchestrator.strategies import ExecutionStrategy
 
 
@@ -87,37 +88,62 @@ async def aggregate_and_export(
     print_aggregate_summary(aggregate_result, logger)
 
 
-def _sum_runtime_response_counts(results: list) -> tuple[int, int]:
-    """Sum (total_responses, context_overflow_count) across successful runs.
+def _run_response_counts(run: RunResult) -> tuple[int, int, int]:
+    """Return (total, context overflows, other errors) for one run's summary.
 
-    Reads per-run averaged summary metrics. Total responses is
-    ``request_count + error_request_count + skipped_context_overflow_count``:
-    metric-path overflows are already inside ``error_request_count``
-    (``ContextOverflowCountMetric`` is ERROR_ONLY), while AGENTIC_REPLAY
-    skip-path overflows are only in the ``skipped_context_overflow_count``
-    side channel. The overflow numerator is the (possibly merged)
-    ``context_overflow_count`` metric. Missing metrics contribute 0.
+    The exported ``context_overflow_count`` already merges the skip-path
+    ``skipped_context_overflow_count``. Missing or non-finite metrics count
+    as 0.
     """
     from aiperf.common.finite import is_finite_value
+    from aiperf.exporters.aggregate.aggregate_base_exporter import (
+        runtime_response_counts,
+    )
 
-    def _avg(run, tag: str) -> int:
+    def _avg(tag: str) -> int:
         m = run.summary_metrics.get(tag)
         if m is None or not is_finite_value(m.avg):
             return 0
         return int(m.avg)
 
-    total_responses = 0
-    context_overflow_count = 0
-    for run in results:
-        if not run.success:
-            continue
-        overflow = _avg(run, "context_overflow_count")
-        skipped = _avg(run, "skipped_context_overflow_count")
-        context_overflow_count += overflow
-        total_responses += (
-            _avg(run, "request_count") + _avg(run, "error_request_count") + skipped
+    return runtime_response_counts(
+        request_count=_avg("request_count"),
+        error_request_count=_avg("error_request_count"),
+        skipped_overflow_count=_avg("skipped_context_overflow_count"),
+        overflow_count=_avg("context_overflow_count"),
+    )
+
+
+def _sum_runtime_response_counts(results: list) -> tuple[int, int]:
+    """Sum (total_responses, context_overflow_count) across successful runs."""
+    counts = [_run_response_counts(run) for run in results if run.success]
+    return sum(c[0] for c in counts), sum(c[1] for c in counts)
+
+
+def _reresolved_outcome(base_config: object) -> tuple[bool, list[str]]:
+    """Re-run the scenario check on the base config; fail closed on error."""
+    try:
+        from aiperf.cli_runner import _make_benchmark_run
+        from aiperf.common.scenario import apply_scenario
+
+        run = _make_benchmark_run(base_config)
+        apply_scenario(run)
+        outcome = getattr(run.resolved, "scenario_outcome", None)
+    except Exception as exc:
+        # Fail closed: do not stamp submission_valid=True when the invariant
+        # lock could not be re-checked. Aggregation/export must still proceed.
+        from aiperf.common.aiperf_logger import AIPerfLogger
+
+        AIPerfLogger(__name__).warning(
+            f"Scenario re-resolution failed during aggregate stamp; "
+            f"marking submission_valid=False: {exc}"
         )
-    return total_responses, context_overflow_count
+        return False, ["scenario_reresolve_failed"]
+    if outcome is None:
+        return True, []
+    return bool(getattr(outcome, "submission_valid", True)), list(
+        getattr(outcome, "submission_invalid_reasons", []) or []
+    )
 
 
 def _stamp_scenario_submission_metadata(
@@ -151,39 +177,10 @@ def _stamp_scenario_submission_metadata(
     if scenario_name is None:
         return
 
-    outcome = None
-    reresolve_failed = False
-    try:
-        from aiperf.cli_runner import _make_benchmark_run
-        from aiperf.common.scenario import apply_scenario
+    submission_valid, submission_invalid_reasons = _reresolved_outcome(base_config)
 
-        run = _make_benchmark_run(base_config)
-        apply_scenario(run)
-        outcome = getattr(run.resolved, "scenario_outcome", None)
-    except Exception as exc:
-        # Fail closed: do not stamp submission_valid=True when the invariant
-        # lock could not be re-checked. Aggregation/export must still proceed.
-        from aiperf.common.aiperf_logger import AIPerfLogger
-
-        AIPerfLogger(__name__).warning(
-            f"Scenario re-resolution failed during aggregate stamp; "
-            f"marking submission_valid=False: {exc}"
-        )
-        reresolve_failed = True
-
-    if reresolve_failed:
-        submission_valid = False
-        submission_invalid_reasons: list[str] = ["scenario_reresolve_failed"]
-    elif outcome is None:
-        submission_valid = True
-        submission_invalid_reasons = []
-    else:
-        submission_valid = bool(getattr(outcome, "submission_valid", True))
-        submission_invalid_reasons = list(
-            getattr(outcome, "submission_invalid_reasons", []) or []
-        )
-
-    # Scenario + sweep only reaches aggregation under --unsafe-override: the
+    # Scenario + sweep reaches aggregation under --unsafe-override, or under a
+    # scenario whose violations do not block the run (agentperf-v2); the
     # envelope validator (_reject_scenario_with_sweep) hard-errors otherwise.
     # apply_scenario above re-resolves a SINGLE expanded variation and cannot
     # see the sweep, so it returns a clean per-variation outcome. Carry the
@@ -193,6 +190,24 @@ def _stamp_scenario_submission_metadata(
         submission_valid = False
         if "scenario_with_sweep" not in submission_invalid_reasons:
             submission_invalid_reasons.append("scenario_with_sweep")
+
+    # Every trial of a sweep or multi-run records single_run=false, so none
+    # can match the official single-run final-config hash.
+    from aiperf.common.scenario import get_scenario
+    from aiperf.exporters.aggregate.aggregate_base_exporter import (
+        FINAL_CONFIG_MISMATCH_REASON,
+        FINAL_CONFIG_UNVERIFIED_REASON,
+    )
+
+    if get_scenario(scenario_name).require_final_config_match:
+        submission_valid = False
+        reason = (
+            FINAL_CONFIG_UNVERIFIED_REASON
+            if getattr(base_config, "expected_final_config_sha256", None) is None
+            else FINAL_CONFIG_MISMATCH_REASON
+        )
+        if reason not in submission_invalid_reasons:
+            submission_invalid_reasons.append(reason)
 
     total_responses, context_overflow_count = _sum_runtime_response_counts(results)
 

@@ -42,6 +42,16 @@ class ScenarioSpec(AIPerfBaseModel):
     require_ignore_eos: bool = Field(
         description="Inject ignore_eos=true into extra_inputs; error on explicit false."
     )
+    violations_block_run: bool = Field(
+        default=True,
+        description=(
+            "When True, a config that breaks a scenario rule stops the run "
+            "unless --unsafe-override is set (reason unsafe_override). When "
+            "False, the run always goes ahead with the user's values and is "
+            "reported as not a valid submission (reason "
+            "scenario_rules_violated)."
+        ),
+    )
     require_use_think_time_only: bool = Field(
         default=False,
         description="Force --use-think-time-only=true to exclude response time from inter-turn delays.",
@@ -82,6 +92,15 @@ class ScenarioSpec(AIPerfBaseModel):
     )
     min_benchmark_duration_seconds: int = Field(
         gt=0, description="Floor on --benchmark-duration in seconds."
+    )
+    require_final_config_match: bool = Field(
+        default=False,
+        description=(
+            "A run is a valid submission only when its final_config_sha256 "
+            "equals the config's expected_final_config_sha256 (the hash "
+            "published with the official submission config). A missing or "
+            "different hash marks the run submission_valid=false."
+        ),
     )
     default_benchmark_duration_seconds: int | None = Field(
         default=None,
@@ -164,6 +183,9 @@ class ScenarioSpec(AIPerfBaseModel):
     )
 
 
+SCENARIO_RULES_VIOLATED_REASON = "scenario_rules_violated"
+
+
 class ScenarioViolation(AIPerfBaseModel):
     """A single conflict between user config and a locked scenario invariant."""
 
@@ -206,13 +228,13 @@ class ScenarioOutcome(AIPerfBaseModel):
     violations: list[ScenarioViolation] = Field(
         default_factory=list,
         description="All scenario invariant conflicts collected in one pass. "
-        "Non-empty only under --unsafe-override (otherwise a ScenarioLockError "
-        "is raised).",
+        "Non-empty only when the run went ahead anyway: under --unsafe-override, "
+        "or under a scenario whose violations do not block the run.",
     )
     submission_valid: bool | None = Field(
         default=None,
-        description="True when the scenario lock is satisfied, False under "
-        "--unsafe-override with violations, None when no scenario is set.",
+        description="True when the scenario lock is satisfied, False when the "
+        "run went ahead with violations, None when no scenario is set.",
     )
     submission_invalid_reasons: list[str] = Field(
         default_factory=list,

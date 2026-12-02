@@ -1437,6 +1437,13 @@ console_exporter:
       actual output length differs significantly from requested --osl value.
       Typically indicates ignore_eos is not set or not supported by the server.
 
+  submission_check:
+    class: aiperf.exporters.console_submission_exporter:ConsoleSubmissionExporter
+    description: |
+      Console exporter for scenario runs. Shows whether the run is a valid
+      submission and why not, including whether its final-config hash matches
+      the official submission config. Does nothing without a scenario.
+
   accuracy:
     class: aiperf.accuracy.accuracy_console_exporter:AccuracyConsoleExporter
     description: |

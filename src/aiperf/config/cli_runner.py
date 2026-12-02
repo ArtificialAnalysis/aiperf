@@ -97,6 +97,67 @@ def run_validate(*, config_file: Path) -> None:
         print(f"Configuration valid: {config_file}")
 
 
+def run_hash(
+    *,
+    config_file: Path,
+    url: list[str] | None,
+    model: list[str] | None,
+    concurrency: int | None,
+    output: Path | None,
+) -> None:
+    """Implement ``aiperf config hash``: print a config's final-config sha256."""
+    from aiperf.config.final_config import (
+        build_final_config,
+        canonical_sha256,
+        resolve_run_offline,
+        write_final_config,
+    )
+    from aiperf.config.flags import CLIConfig
+
+    flags: dict[str, object] = {"config_file": config_file}
+    if url:
+        flags["urls"] = url
+    if model:
+        flags["model_names"] = model
+    if concurrency is not None:
+        flags["concurrency"] = concurrency
+
+    try:
+        run = resolve_run_offline(CLIConfig(**flags))
+    except Exception as e:  # report any resolution failure as a config error
+        print(f"Error: {e}", file=sys.stderr)
+        raise SystemExit(1) from e
+
+    from aiperf.dataset.provenance import unpinned_datasets
+
+    unpinned = unpinned_datasets(run.cfg)
+    if unpinned:
+        print(
+            f"Warning: dataset {', '.join(unpinned)} is not pinned, so its content "
+            "can change under the same hash. Set a 40-hex commit revision and "
+            "sha256 (public dataset) or sha256 (file dataset).",
+            file=sys.stderr,
+        )
+
+    outcome = run.resolved.scenario_outcome
+    if outcome is not None and outcome.violations:
+        print(
+            "Warning: the config breaks the "
+            f"{outcome.scenario_name} scenario rules "
+            f"({', '.join(v.flag for v in outcome.violations)}). A run with it "
+            "is not a valid submission "
+            f"({', '.join(outcome.submission_invalid_reasons)}).",
+            file=sys.stderr,
+        )
+
+    final_config = build_final_config(run)
+    if output is None:
+        print(canonical_sha256(final_config))
+        return
+    print(write_final_config(final_config, output))
+    print(f"Wrote final config to {output}", file=sys.stderr)
+
+
 def run_expand(
     *,
     config_file: Path,

@@ -282,16 +282,20 @@ class TrajectorySource(ConversationSource):
             for conv in dataset_metadata.conversations
             if getattr(conv, "is_root", True) is not False
         )
-        validate_dataset_wrap_policy(
-            distinct=pool_size,
-            concurrency=concurrency,
-            allow_dataset_wrap=allow_dataset_wrap,
-            expected_num_sessions=expected_num_sessions,
-            total_expected_requests=total_expected_requests,
-            expected_duration_sec=expected_duration_sec,
-            cache_bust_enabled=cache_bust_enabled,
-        )
+        # The loop wraps roots by design (lanes pass the end of the loop), so
+        # the wrap policy applies only to random-start trajectories.
+        if loop is None:
+            validate_dataset_wrap_policy(
+                distinct=pool_size,
+                concurrency=concurrency,
+                allow_dataset_wrap=allow_dataset_wrap,
+                expected_num_sessions=expected_num_sessions,
+                total_expected_requests=total_expected_requests,
+                expected_duration_sec=expected_duration_sec,
+                cache_bust_enabled=cache_bust_enabled,
+            )
         self._concurrency = concurrency
+        self._expected_duration_sec = expected_duration_sec
         self._pool_size = pool_size
         self._allow_dataset_wrap = allow_dataset_wrap
         self._children_by_parent: dict[str, set[str]] = self._build_child_index()
@@ -503,7 +507,8 @@ class TrajectorySource(ConversationSource):
         replays one equal slice of the loop, so the lanes together replay every
         request once, and a long session is reached by as many lanes as its length
         calls for. Low concurrencies use a shorter loop of the first sessions, so a
-        lane's slice still fits ``longest_pass_seconds``.
+        lane's slice fits ``longest_pass_seconds`` when one of the sets allows it;
+        below that concurrency the shortest set is used and slices are longer.
         """
         roots = [
             conversation.conversation_id
@@ -574,6 +579,22 @@ class TrajectorySource(ConversationSource):
             self._concurrency,
             self.loop_slice_ms / 60_000,
         )
+        # The ramp is the warmup phase, outside the benchmark duration.
+        needed_sec = self._loop.burn_in_seconds + self.loop_slice_ms / MILLIS_PER_SECOND
+        if (
+            self._expected_duration_sec is not None
+            and needed_sec > self._expected_duration_sec
+        ):
+            _logger.warning(
+                "Loop: burn-in and one slice span %.0f s of recorded time, more "
+                "than the %.0f s benchmark duration. Recorded idle time is "
+                "replayed as is and each request takes as long as the server "
+                "needs, so the slices may not finish unless the server is faster "
+                "than the recording. Unfinished slices make the run not a valid "
+                "submission.",
+                needed_sec,
+                self._expected_duration_sec,
+            )
         return trajectories
 
     @property

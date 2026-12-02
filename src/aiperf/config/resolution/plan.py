@@ -404,6 +404,18 @@ class ResolvedConfig(BaseModel):
         "the import cycle aiperf.common.scenario.base -> common.models -> "
         "config.config -> config.resolution.plan.",
     )
+    final_config_sha256: str | None = Field(
+        default=None,
+        description="Canonical sha256 of the run's final config (set by "
+        "FinalConfigResolver, which also writes final_config.yaml to the "
+        "artifact dir). Free fields such as the URL, served model name and "
+        "concurrency do not change it. None before the resolver runs.",
+    )
+    final_config_match: bool | None = Field(
+        default=None,
+        description="Whether final_config_sha256 equals the config's "
+        "expected_final_config_sha256. None when no expected hash is set.",
+    )
 
 
 class BenchmarkRun(BaseModel):

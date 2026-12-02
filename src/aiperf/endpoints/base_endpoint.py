@@ -114,6 +114,21 @@ class BaseEndpoint(AIPerfLoggerMixin, ABC):
         return parsed_responses, assistant_turn
 
     @staticmethod
+    def extract_finish_reason(json_obj: dict[str, Any]) -> str | None:
+        """Return ``choices[0].finish_reason`` of an OpenAI-style response, if set.
+
+        Streaming servers send it on the final content chunk (null before), and
+        a non-streaming body carries it on its single choice.
+        """
+        choices = json_obj.get("choices")
+        if not isinstance(choices, list) or not choices:
+            return None
+        if not isinstance(choices[0], dict):
+            return None
+        reason = choices[0].get("finish_reason")
+        return reason if isinstance(reason, str) else None
+
+    @staticmethod
     def extract_spec_decode_stats(json_obj: dict[str, Any]) -> dict[str, Any] | None:
         """Capture the raw speculative-decoding payload from the response root.
 

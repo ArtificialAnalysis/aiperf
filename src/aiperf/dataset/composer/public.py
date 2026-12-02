@@ -128,6 +128,8 @@ class PublicDatasetComposer(BaseDatasetComposer):
         if loader_metadata.is_trace:
             self._inject_trace_kwargs(loader_metadata, kwargs)
 
+        kwargs.update(self._content_pin_kwargs(dataset_type, loader_class))
+
         if self._public_dataset.filters:
             if not self._loader_accepts_kwarg(loader_class, "filters"):
                 raise ValueError(
@@ -136,6 +138,27 @@ class PublicDatasetComposer(BaseDatasetComposer):
             kwargs["filters"] = self._public_dataset.filters
 
         return kwargs
+
+    def _content_pin_kwargs(
+        self, dataset_type: PublicDatasetType, loader_class: type
+    ) -> dict[str, str]:
+        """Return the set ``revision`` / ``sha256`` pins for the loader.
+
+        Raises when the loader cannot honor a pin, so a pinned config never
+        runs against unpinned data.
+        """
+        pins: dict[str, str] = {}
+        for name in ("revision", "sha256"):
+            value = getattr(self._public_dataset, name)
+            if value is None:
+                continue
+            if not self._loader_accepts_kwarg(loader_class, name):
+                raise ValueError(
+                    f"Public dataset {dataset_type!r} does not support a pinned "
+                    f"dataset `{name}`"
+                )
+            pins[name] = value
+        return pins
 
     def _inject_trace_kwargs(
         self, loader_metadata: Any, kwargs: dict[str, Any]

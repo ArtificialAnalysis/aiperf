@@ -812,6 +812,12 @@ spec:
                     description: Convert scenario lock errors to warnings; stamps submission_valid=false in the resolved scenario
                       outcome. No-op without ``scenario``. Plain data; consumed by the ScenarioResolver.
                     default: false
+                  expectedFinalConfigSha256:
+                    type: string
+                    pattern: ^[0-9a-f]{64}$
+                    description: 'Reference final-config hash published with a submission config. The run is not changed by
+                      it: profile_export_aiperf.json records whether the run''s final_config_sha256 matches it. Not part of
+                      the hash itself.'
                 required:
                 - endpoint
                 x-kubernetes-validations: []

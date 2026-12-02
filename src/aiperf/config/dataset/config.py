@@ -75,6 +75,18 @@ __all__ = [
 
 # Shared name field for all DatasetConfig subclasses — extracted to keep each
 # class definition compact (file-size budget under tools/ergonomics_baseline).
+_ContentSha256 = Annotated[
+    str | None,
+    Field(
+        default=None,
+        pattern=r"^[0-9a-f]{64}$",
+        description="Expected sha256 (lowercase hex) of the dataset file's bytes. "
+        "When set, the file is hashed before use and a mismatch fails the run "
+        "(a Kubernetes run does not re-check a local file dataset). Pins the "
+        "dataset content so the final-config hash covers it.",
+    ),
+]
+
 _DatasetName = Annotated[
     str,
     Field(
@@ -632,6 +644,8 @@ class FileDataset(SystemPromptMixin):
         ),
     ]
 
+    sha256: _ContentSha256
+
     _use_think_time_only_explicitly_set: bool = False
 
     @model_validator(mode="after")
@@ -703,6 +717,11 @@ class FileDataset(SystemPromptMixin):
                 "FileDataset requires exactly one source: set either `path:` "
                 "(load from disk) or `records:` (embed in YAML), not both. "
                 f"Got path={self.path!r}, records={'<set>' if records_set else None}."
+            )
+        if records_set and self.sha256 is not None:
+            raise ValueError(
+                "`sha256:` pins the bytes of a dataset file; it cannot be used "
+                "with inline `records:`."
             )
 
         if records_set and isinstance(self.records, dict):
@@ -848,6 +867,19 @@ class PublicDataset(SystemPromptMixin):
             "Takes priority over the subset defined in the plugin registry.",
         ),
     ]
+
+    revision: Annotated[
+        str | None,
+        Field(
+            default=None,
+            description="Hugging Face git revision (branch, tag or commit sha) of "
+            "the dataset file to download. None uses the repo's default branch. "
+            "Pin a commit sha for reproducible runs. Only loaders that download a "
+            "single pinned file support it (agentperf_v2); others reject it.",
+        ),
+    ]
+
+    sha256: _ContentSha256
 
     filters: Annotated[
         dict[str, str],

@@ -3,6 +3,7 @@
 
 from collections.abc import Iterable
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 import orjson
 
@@ -17,6 +18,9 @@ from aiperf.common.models.export_models import (
 )
 from aiperf.exporters.exporter_config import ExporterConfig, FileExportInfo
 from aiperf.exporters.metrics_base_exporter import MetricsBaseExporter
+
+if TYPE_CHECKING:
+    from aiperf.config.resolution.plan import BenchmarkRun
 
 
 class MetricsJsonExporter(MetricsBaseExporter):
@@ -42,6 +46,25 @@ class MetricsJsonExporter(MetricsBaseExporter):
             export_type="JSON Export",
             file_path=self._file_path,
         )
+
+    def _run_metadata(self) -> dict[str, object]:
+        """Return the dataset, final-config and run-outcome metadata entries."""
+        from aiperf.dataset.provenance import public_dataset_provenance
+
+        run_metadata: dict[str, object] = {}
+        dataset = public_dataset_provenance(self._cfg)
+        if dataset is not None:
+            run_metadata["dataset"] = dataset
+        run_metadata.update(_final_config_metadata(self._run))
+        unfinished_slices = getattr(self._results, "unfinished_slices", None)
+        if unfinished_slices is not None:
+            run_metadata["unfinished_slices"] = unfinished_slices
+        finish_reason_counts = getattr(self._results, "finish_reason_counts", None)
+        if finish_reason_counts:
+            run_metadata["finish_reason_counts"] = dict(
+                sorted(finish_reason_counts.items())
+            )
+        return run_metadata
 
     def _generate_content(self) -> str:
         """Generate JSON content string from inference and telemetry data.
@@ -87,12 +110,7 @@ class MetricsJsonExporter(MetricsBaseExporter):
             warmup_metrics=prepared_warmup_metrics or None,
         )
 
-        from aiperf.dataset.provenance import public_dataset_provenance
-
-        run_metadata: dict[str, object] = {}
-        dataset = public_dataset_provenance(self._cfg)
-        if dataset is not None:
-            run_metadata["dataset"] = dataset
+        run_metadata = self._run_metadata()
 
         # ProfileResults.context_overflow_count is the AGENTIC_REPLAY skip-path
         # side channel only (not in error_request_count / ContextOverflowCountMetric).
@@ -148,6 +166,7 @@ class MetricsJsonExporter(MetricsBaseExporter):
             from aiperf.exporters.aggregate.aggregate_base_exporter import (
                 _build_run_metadata_dict,
                 compute_submission_outcome,
+                runtime_response_counts,
             )
 
             validator_submission_valid = outcome.submission_valid
@@ -159,16 +178,15 @@ class MetricsJsonExporter(MetricsBaseExporter):
                     return 0
                 return int(m.avg)
 
-            # Numerator: all overflows (metric-path + skip-path, after merge above).
-            # Denominator: successes + errors + skip-path-only overflows.
-            # Metric-path overflows are already inside error_request_count
-            # (ContextOverflowCountMetric is ERROR_ONLY); adding the merged
-            # context_overflow_count again would double-count them.
-            context_overflow_count = _metric_avg("context_overflow_count")
-            total_responses = (
-                _metric_avg("request_count")
-                + _metric_avg("error_request_count")
-                + skipped_context_overflow_count
+            # context_overflow_count already holds both paths after the merge
+            # above.
+            total_responses, context_overflow_count, error_count = (
+                runtime_response_counts(
+                    request_count=_metric_avg("request_count"),
+                    error_request_count=_metric_avg("error_request_count"),
+                    skipped_overflow_count=skipped_context_overflow_count,
+                    overflow_count=_metric_avg("context_overflow_count"),
+                )
             )
 
             submission_valid, submission_invalid_reasons = compute_submission_outcome(
@@ -178,6 +196,10 @@ class MetricsJsonExporter(MetricsBaseExporter):
                 total_responses=total_responses,
                 context_overflow_count=context_overflow_count,
                 was_cancelled=bool(self._results.was_cancelled),
+                require_final_config_match=_requires_final_config_match(scenario_name),
+                final_config_match=getattr(resolved, "final_config_match", None),
+                error_count=error_count,
+                unfinished_slices=getattr(self._results, "unfinished_slices", None),
             )
             run_metadata.update(
                 _build_run_metadata_dict(
@@ -237,3 +259,25 @@ class MetricsJsonExporter(MetricsBaseExporter):
         """
         prepared = self._prepare_metrics(metric_results)
         return {tag: result.to_json_result() for tag, result in prepared.items()}
+
+
+def _final_config_metadata(run: "BenchmarkRun | None") -> dict[str, object]:
+    """Return the final-config hash fields for the run metadata, if resolved."""
+    resolved = getattr(run, "resolved", None)
+    sha256 = getattr(resolved, "final_config_sha256", None)
+    if not isinstance(sha256, str):
+        return {}
+    from aiperf.config.final_config import CANON_VERSION
+
+    return {
+        "final_config_sha256": sha256,
+        "final_config_canon_version": CANON_VERSION,
+        "final_config_expected_sha256": run.cfg.expected_final_config_sha256,
+        "final_config_match": resolved.final_config_match,
+    }
+
+
+def _requires_final_config_match(scenario_name: str) -> bool:
+    from aiperf.common.scenario import get_scenario
+
+    return get_scenario(scenario_name).require_final_config_match

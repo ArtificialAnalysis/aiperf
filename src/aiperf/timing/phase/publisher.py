@@ -102,6 +102,7 @@ class PhasePublisher:
         self,
         phase_stats: CreditPhaseStats,
         branch_stats: BranchStats | None = None,
+        unfinished_slices: int | None = None,
     ) -> None:
         """Publish phase complete event.
 
@@ -109,11 +110,14 @@ class PhasePublisher:
             phase_stats: Phase counters at completion.
             branch_stats: Optional DAG branch orchestration counters
                 (BranchOrchestrator snapshot). None for non-DAG runs.
+            unfinished_slices: Loop slices the phase stopped before replaying
+                to their end. None outside a loop profiling phase.
         """
         msg = CreditPhaseCompleteMessage(
             service_id=self._service_id,
             stats=phase_stats,
             branch_stats=branch_stats,
+            unfinished_slices=unfinished_slices,
         )
         await self._pub_client.publish(msg)
 

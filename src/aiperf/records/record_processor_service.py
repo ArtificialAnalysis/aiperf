@@ -451,6 +451,8 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
         record: RequestRecord,
         worker_id: str,
         last_response_perf_ns: int | None = None,
+        *,
+        finish_reason: str | None = None,
     ) -> MetricRecordMetadata:
         """Create a metric record metadata based on a parsed response record."""
 
@@ -506,6 +508,7 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             agent_depth=record.request_info.agent_depth,
             parent_correlation_id=record.request_info.parent_correlation_id,
             root_correlation_id=record.request_info.root_correlation_id,
+            finish_reason=finish_reason,
         )
 
     @on_pull_message(MessageType.INFERENCE_RESULTS)
@@ -574,7 +577,10 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             record.responses = None
 
         metadata = self._create_metric_record_metadata(
-            record, message.service_id, last_response_perf_ns
+            record,
+            message.service_id,
+            last_response_perf_ns,
+            finish_reason=parsed_record.finish_reason,
         )
 
         # Flag context-overflow records for the records-side "skip" path when

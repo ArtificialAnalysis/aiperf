@@ -278,6 +278,13 @@ class MetricRecordMetadata(AIPerfBaseModel):
         default=None,
         description="The loop lane whose slice holds this request; None outside a slice.",
     )
+    finish_reason: str | None = Field(
+        default=None,
+        description="The finish reason the server reported for the request "
+        "(choices[0].finish_reason of the final chunk or response, e.g. 'stop', "
+        "'length', 'tool_calls'). None when the endpoint or server reports none. "
+        "Recorded only; it does not affect any metric or the submission check.",
+    )
     context_overflow_skip: bool = Field(
         default=False,
         description="True iff the record was classified as a context-overflow event "
@@ -505,6 +512,19 @@ class ProfileResults(AIPerfBaseModel):
         description="Count of AGENTIC_REPLAY context-overflow records skipped from "
         "normal metric accumulation and stream export, retained only for "
         "aggregate runtime submission validation.",
+    )
+    finish_reason_counts: dict[str, NonNegativeInt] | None = Field(
+        default=None,
+        description="Measured requests of the phase counted by the finish reason "
+        "the server reported (e.g. {'stop': 950, 'length': 3}). None when no "
+        "request reported one. Exported as metadata.finish_reason_counts.",
+    )
+    unfinished_slices: int | None = Field(
+        default=None,
+        ge=0,
+        description="Loop slices the profiling phase stopped before replaying "
+        "to their end. None outside a loop scenario. Exported as "
+        "metadata.unfinished_slices.",
     )
     phase_records: list[PhaseProfileResults] | None = Field(
         default=None,
@@ -1552,6 +1572,11 @@ class ParsedResponse:
     uninterpreted here; a ``SpecDecodeAdapterProtocol`` converts it into the
     engine-neutral ``SpecDecodeAcceptanceRecord`` at record-assembly time."""
 
+    finish_reason: str | None = None
+    """``choices[0].finish_reason`` of this response or stream chunk (e.g.
+    ``stop``, ``length``, ``tool_calls``), or None when the response carries
+    none. Recorded as reported; nothing is judged on it."""
+
     def __post_init__(self) -> None:
         # Coerce raw dicts to Usage, since dataclass __init__ doesn't run
         # Pydantic validation like BaseModel did.
@@ -1630,6 +1655,14 @@ class ParsedResponseRecord:
     (no payload); the request produced multiple sequences (``n > 1``, which is
     suppressed); no registered adapter recognized the payload; or the payload
     was malformed and the adapter rejected it."""
+
+    @cached_property
+    def finish_reason(self) -> str | None:
+        """The last finish reason the server reported for this request, if any."""
+        for response in reversed(self.responses):
+            if response.finish_reason is not None:
+                return response.finish_reason
+        return None
 
     @cached_property
     def final_usage(self) -> Usage | None:

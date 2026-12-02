@@ -70,6 +70,18 @@ _SENSITIVE_HEADER_SUBSTRINGS: tuple[str, ...] = (
 )
 
 
+def is_credential_header_name(name: str) -> bool:
+    """Return True if a header name is one of the well-known credential headers.
+
+    Unlike :func:`is_sensitive_header_name`, this matches exact names only, so
+    it never covers a header that merely contains ``token`` or ``session``.
+
+    Args:
+        name: Header name, any casing.
+    """
+    return name.lower() in _SENSITIVE_HEADER_NAMES
+
+
 def is_sensitive_header_name(name: str) -> bool:
     """Return True if a header name is treated as credential-bearing.
 

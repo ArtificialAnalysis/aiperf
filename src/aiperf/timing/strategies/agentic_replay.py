@@ -293,6 +293,13 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         )
 
     @property
+    def unfinished_slices(self) -> int | None:
+        """Loop slices not yet replayed to their end; None outside a loop profile."""
+        if not self._is_loop or self.config.phase != CreditPhase.PROFILING:
+            return None
+        return len(self._lanes_in_slice)
+
+    @property
     def wants_returns_after_sending_complete(self) -> bool:
         """Pressure warmup returns must be observed to build the handoff state."""
         return (
