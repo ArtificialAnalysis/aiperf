@@ -591,6 +591,10 @@ class TrajectorySource(ConversationSource):
         return self._loop is not None
 
     @property
+    def loop_rules(self) -> LoopRules | None:
+        return self._loop
+
+    @property
     def loop_ramp_ms(self) -> float:
         return self._loop.ramp_seconds * MILLIS_PER_SECOND
 

@@ -403,16 +403,21 @@ class MetricsAccumulator(BaseMetricsProcessor):
                         initial=0.0,
                     )
                 )
+                skipped_ns = lambda start, end: (
+                    skipped_before_ns[bisect.bisect_right(skip_walls_ns, end)]
+                    - skipped_before_ns[bisect.bisect_left(skip_walls_ns, start)]
+                )
                 lane_slices_ns = [
                     edge_ms * NANOS_PER_MILLIS for edge_ms in times.edge_ms
                 ]
                 for lane, (start, end) in spans.items():
-                    lane_slices_ns[lane] += (
-                        end
-                        - start
-                        + skipped_before_ns[bisect.bisect_right(skip_walls_ns, end)]
-                        - skipped_before_ns[bisect.bisect_left(skip_walls_ns, start)]
-                    )
+                    lane_slices_ns[lane] += end - start + skipped_ns(start, end)
+                # Measuring stopped on time: a lane still in its slice then counts the window, to its last reply
+                if times.measured_window_ns is not None:
+                    start, stop = times.measured_window_ns
+                    for lane in times.window_lanes:
+                        end = max(stop, spans[lane][1]) if lane in spans else stop
+                        lane_slices_ns[lane] = end - start + skipped_ns(start, end)
             scalar_dict.window_start_ns = 0
             scalar_dict.window_end_ns = int(sum(lane_slices_ns) / len(lane_slices_ns))
         self._resolve_derived_metrics(scalar_dict, is_timeslice=is_timeslice)
