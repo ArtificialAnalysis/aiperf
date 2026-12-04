@@ -22,5 +22,7 @@ AGENTPERF_V2 = ScenarioSpec(
         ramp_seconds=300,
         set_hours=(16, 32, 64),
         longest_pass_seconds=4500,
+        measure_after_first_replies=True,
+        measure_for_seconds=3600,
     ),
 )

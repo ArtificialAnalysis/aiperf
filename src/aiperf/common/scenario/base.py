@@ -28,6 +28,17 @@ class LoopRules(AIPerfBaseModel):
     longest_pass_seconds: float = Field(
         gt=0, description="Longest loop time one lane may have to replay."
     )
+    measure_after_first_replies: bool = Field(
+        default=False,
+        description="Start measuring once every lane's first request of the phase has come back, so the uncached "
+        "first requests have cleared the server before anything is measured.",
+    )
+    measure_for_seconds: float | None = Field(
+        default=None,
+        gt=0,
+        description="When set, measuring stops this long after it starts: no new requests go out, and the requests in "
+        "flight finish and count.",
+    )
 
 
 class ScenarioSpec(AIPerfBaseModel):
