@@ -17,3 +17,12 @@ class LoopSliceTimes(AIPerfBaseModel):
         default_factory=list,
         description="Each global idle skip as (wall clock time.time_ns(), seconds skipped).",
     )
+    measured_window_ns: tuple[int, int] | None = Field(
+        default=None,
+        description="When measuring stopped on time, its start and stop as wall clock time.time_ns().",
+    )
+    window_lanes: list[int] = Field(
+        default_factory=list,
+        description="The lanes still in their slices when measuring stopped on time. Each counts the measuring "
+        "window, to its last measured reply, in place of its slice.",
+    )

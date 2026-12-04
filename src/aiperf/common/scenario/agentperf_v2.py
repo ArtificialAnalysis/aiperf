@@ -20,6 +20,8 @@ AGENTPERF_V2 = ScenarioSpec(
     prime_sessions=False,
     loop=LoopRules(
         burn_in_seconds=900,
+        measure_after_first_replies=True,
+        measure_for_seconds=3600,
         set_hours=(16, 32, 64),
         longest_pass_seconds=4500,
     ),

@@ -316,6 +316,8 @@ class TrajectorySource(ConversationSource):
         self._loop_origin_ms = 0.0
         self._slice_starts_ms: list[float] = []
         self._lane_burn_in_ms: list[float] = []
+        # First request of each stream a lane joins part-way, as (correlation id, turn index): sent, not measured
+        self.part_way_joins: set[tuple[str, int]] = set()
         self.trajectories: list[Trajectory] = (
             self._build_loop_trajectories()
             if loop is not None
@@ -571,6 +573,7 @@ class TrajectorySource(ConversationSource):
             self._lane_burn_in_ms = [start - entry for start, entry in zip(self._slice_starts_ms, entries, strict=True)]
 
         trajectories = []
+        joined, joined_far, slices_moved, lanes_left = 0, 0, 0, []
         for lane in range(self._concurrency):
             entry_ms = (self._slice_starts_ms[lane] - self._lane_burn_in_ms[lane]) % self._loop_ms
             root_index = max(bisect.bisect_right(starts[:size], entry_ms) - 1, 0)
@@ -591,6 +594,37 @@ class TrajectorySource(ConversationSource):
                 (state for state in snapshot.states if state.conversation_id == root),
                 None,
             )
+            # A lane placed in a pause or behind its subagents starts at its root's next request, unless that
+            # request lies past its slice
+            if (
+                self._loop.join_at_request
+                and root_state is not None
+                and (root_state.waiting_on_children or root_state.next_dispatch_offset_ms > 0)
+                and (send_ms := _turn_timestamp_ms(self._metadata_lookup[root], root_state.next_turn_index)) is not None
+            ):
+                send_place_ms = send_ms - origin_ms
+                progress_ms = send_place_ms + laps * self._loop_ms - entry_ms
+                if progress_ms >= self._lane_burn_in_ms[lane] + self._slice_ms_of(lane):
+                    lanes_left.append(lane)
+                else:
+                    joined += 1
+                    joined_far += root_state.waiting_on_children or root_state.next_dispatch_offset_ms > 60_000
+                    snapshot = self._snapshot_for(root, send_ms)
+                    root_state = next(state for state in snapshot.states if state.conversation_id == root)
+                    if self._loop.burn_in_wall_seconds is None and progress_ms >= self._lane_burn_in_ms[lane] - 1:
+                        # It lands in its slice, so the slice starts just after its first request and the lane
+                        # before measures the stretch it skipped
+                        start_ms = send_place_ms + 2
+                        if lane > 0 and self._slice_starts_ms[lane] <= start_ms:
+                            self._lane_burn_in_ms[lane] += start_ms - self._slice_starts_ms[lane]
+                            self._slice_starts_ms[lane] = start_ms
+                            slices_moved += 1
+            if self._loop.join_at_request:
+                self.part_way_joins.update(
+                    (state.x_correlation_id, state.next_turn_index)
+                    for state in snapshot.states
+                    if state.next_turn_index > 0
+                )
             self._loop_lanes.append(LoopLane(entry_ms, root_index, laps))
             trajectories.append(
                 Trajectory(
@@ -607,6 +641,17 @@ class TrajectorySource(ConversationSource):
             self._concurrency,
             self.loop_slice_ms / 60_000,
         )
+        if self._loop.join_at_request:
+            _logger.info(
+                "Loop: %d lanes start at their root's next request, %d of them over a minute away or behind subagents; "
+                "%d slices start just after that request; lanes %s stay put as that request lies past their slice. "
+                "%d part-way joins are sent but not measured.",
+                joined,
+                joined_far,
+                slices_moved,
+                lanes_left,
+                len(self.part_way_joins),
+            )
         return trajectories
 
     def _replay_clock(self, roots: list[str], origin_ms: float):
@@ -695,6 +740,22 @@ class TrajectorySource(ConversationSource):
     @property
     def replay_past_slices(self) -> bool:
         return self._loop is not None and self._loop.replay_past_slices
+
+    @property
+    def measure_from_seconds(self) -> float:
+        return self._loop.measure_from_seconds if self._loop is not None else 0.0
+
+    @property
+    def measure_after_first_replies(self) -> bool:
+        return self._loop is not None and self._loop.measure_after_first_replies
+
+    @property
+    def measure_for_seconds(self) -> float | None:
+        return self._loop.measure_for_seconds if self._loop is not None else None
+
+    @property
+    def measure_wait_cap_seconds(self) -> float | None:
+        return self._loop.measure_wait_cap_seconds if self._loop is not None else None
 
     @property
     def burn_in_wall_seconds(self) -> float | None:

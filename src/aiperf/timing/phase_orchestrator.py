@@ -108,8 +108,10 @@ async def run_phase_with_server_profiler(
 
 
 def _loop_with_experiment_overrides(loop):
-    """Loop rules with AIPERF_LOOP_BURN_IN_SECONDS / AIPERF_LOOP_BURN_IN_WALL_SECONDS / AIPERF_LOOP_LONGEST_PASS_SECONDS /
-    AIPERF_LOOP_SET_HOURS (comma separated) / AIPERF_LOOP_REPLAY_PAST_SLICES (1 or 0) applied, for runtime experiments."""
+    """Loop rules with AIPERF_LOOP_BURN_IN_SECONDS / AIPERF_LOOP_BURN_IN_WALL_SECONDS / AIPERF_LOOP_MEASURE_FROM_SECONDS /
+    AIPERF_LOOP_MEASURE_FOR_SECONDS / AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS (or none) / AIPERF_LOOP_LONGEST_PASS_SECONDS /
+    AIPERF_LOOP_SET_HOURS (comma separated) / AIPERF_LOOP_REPLAY_PAST_SLICES / AIPERF_LOOP_SNAP_SLICES /
+    AIPERF_LOOP_JOIN_AT_REQUEST / AIPERF_LOOP_MEASURE_AFTER_FIRST_REPLIES (1 or 0) applied, for runtime experiments."""
     if loop is None:
         return None
     overrides: dict = {
@@ -117,6 +119,7 @@ def _loop_with_experiment_overrides(loop):
         for field, name in (
             ("burn_in_seconds", "AIPERF_LOOP_BURN_IN_SECONDS"),
             ("burn_in_wall_seconds", "AIPERF_LOOP_BURN_IN_WALL_SECONDS"),
+            ("measure_from_seconds", "AIPERF_LOOP_MEASURE_FROM_SECONDS"),
             ("longest_pass_seconds", "AIPERF_LOOP_LONGEST_PASS_SECONDS"),
             ("replay_clock_busy_weight", "AIPERF_LOOP_REPLAY_CLOCK_BUSY_WEIGHT"),
             ("tail_stop_fraction", "AIPERF_LOOP_TAIL_STOP_FRACTION"),
@@ -127,6 +130,16 @@ def _loop_with_experiment_overrides(loop):
         overrides["replay_past_slices"] = os.environ["AIPERF_LOOP_REPLAY_PAST_SLICES"] == "1"
     if "AIPERF_LOOP_SNAP_SLICES" in os.environ:
         overrides["snap_slices"] = os.environ["AIPERF_LOOP_SNAP_SLICES"] == "1"
+    if "AIPERF_LOOP_JOIN_AT_REQUEST" in os.environ:
+        overrides["join_at_request"] = os.environ["AIPERF_LOOP_JOIN_AT_REQUEST"] == "1"
+    if "AIPERF_LOOP_MEASURE_AFTER_FIRST_REPLIES" in os.environ:
+        overrides["measure_after_first_replies"] = os.environ["AIPERF_LOOP_MEASURE_AFTER_FIRST_REPLIES"] == "1"
+    for field, name in (
+        ("measure_wait_cap_seconds", "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS"),
+        ("measure_for_seconds", "AIPERF_LOOP_MEASURE_FOR_SECONDS"),
+    ):
+        if name in os.environ:
+            overrides[field] = None if os.environ[name].lower() == "none" else float(os.environ[name])
     if "AIPERF_LOOP_SET_HOURS" in os.environ:
         overrides["set_hours"] = tuple(float(h) for h in os.environ["AIPERF_LOOP_SET_HOURS"].split(","))
     return loop.model_copy(update=overrides)

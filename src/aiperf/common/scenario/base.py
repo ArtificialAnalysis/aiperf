@@ -51,6 +51,36 @@ class LoopRules(AIPerfBaseModel):
         description="Move each slice boundary to the first request at or after it whose recorded pause is at most the "
         "loop's median pause, so no lane's measured span leaves out a long pause at its edges.",
     )
+    measure_from_seconds: float = Field(
+        default=0,
+        ge=0,
+        description="Wall time from the phase's first request before which requests are sent but not measured, so the "
+        "server's start-up does not reach the metrics.",
+    )
+    measure_after_first_replies: bool = Field(
+        default=False,
+        description="Also hold measuring back until every lane's first request of the phase has come back, so the "
+        "uncached first requests have cleared the server before anything is measured.",
+    )
+    measure_for_seconds: float | None = Field(
+        default=None,
+        gt=0,
+        description="When set, measuring stops this long after it starts: no new requests go out, and the requests in "
+        "flight finish and count.",
+    )
+    measure_wait_cap_seconds: float | None = Field(
+        default=None,
+        gt=0,
+        description="When set, the longest wall time from the phase's first request to wait for the first replies. Past "
+        "it, the run ends as failed, not settled. None waits as long as it takes.",
+    )
+    join_at_request: bool = Field(
+        default=False,
+        description="Start a lane at its root's next request when its place on the loop falls in a recorded pause or "
+        "while the root waits on subagents, unless that request lies past the lane's slice, so uncached first requests "
+        "go out at the start of the run. When that request lands in the lane's slice, the slice starts just after it. "
+        "The first request of every stream a lane joins part-way is sent but not measured.",
+    )
     set_hours: tuple[float, ...] = Field(
         description="Loop lengths, in hours, of the nested sets low concurrencies use."
     )
