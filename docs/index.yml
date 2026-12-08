@@ -110,6 +110,8 @@ navigation:
       path: tutorials/tracelab-trace.md
     - page: InferenceX AgentX MVP Benchmark
       path: tutorials/agentx-mvp.md
+    - page: AgentPerf v2 Benchmark
+      path: tutorials/agentperf-v2.md
   - section: Load Patterns & Scheduling
     collapsed: true
     contents:
