@@ -403,10 +403,13 @@ class MetricsAccumulator(BaseMetricsProcessor):
                         initial=0.0,
                     )
                 )
-                skipped_ns = lambda start, end: (
-                    skipped_before_ns[bisect.bisect_right(skip_walls_ns, end)]
-                    - skipped_before_ns[bisect.bisect_left(skip_walls_ns, start)]
-                )
+
+                def skipped_ns(start: float, end: float) -> float:
+                    return (
+                        skipped_before_ns[bisect.bisect_right(skip_walls_ns, end)]
+                        - skipped_before_ns[bisect.bisect_left(skip_walls_ns, start)]
+                    )
+
                 lane_slices_ns = [
                     edge_ms * NANOS_PER_MILLIS for edge_ms in times.edge_ms
                 ]
