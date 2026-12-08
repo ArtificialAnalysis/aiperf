@@ -29,7 +29,7 @@ uv run hf download ArtificialAnalysis/agentperf-v2 $model/rungs.json --repo-type
 hours=$(uv run python -c "import json, sys; print(next(r['hours'] for r in json.load(open(sys.argv[1]))['rungs'] if int(sys.argv[2]) in r['points']))" data/$model/rungs.json $users)
 longest=$(uv run python -c "import math, sys; print(math.ceil(float(sys.argv[1]) * 3600 / int(sys.argv[2])) + 1)" $hours $users)
 
-AIPERF_LOOP_SET_HOURS=$hours AIPERF_LOOP_LONGEST_PASS_SECONDS=$longest AIPERF_LOOP_BURN_IN_SECONDS=1200 \
+AIPERF_LOOP_SET_HOURS=$hours AIPERF_LOOP_LONGEST_PASS_SECONDS=$longest \
 AIPERF_HTTP_TCP_USER_TIMEOUT=900000 \
 uv run aiperf profile \
     --scenario agentperf-v2 \
@@ -70,11 +70,10 @@ or 1024. For each point:
 2. Set `AIPERF_LOOP_SET_HOURS` to those hours. This makes the rung the loop.
 3. Set `AIPERF_LOOP_LONGEST_PASS_SECONDS` to `ceil(hours × 3600 ÷ N) + 1`, one user's share of the rung in seconds, plus
    one. No longer stretch of the file fits it, so the run replays the rung and no more.
-4. Set `AIPERF_LOOP_BURN_IN_SECONDS=1200`.
-5. Run `aiperf profile` as in the quick start, with `--concurrency N`.
+4. Run `aiperf profile` as in the quick start, with `--concurrency N`.
 
 For Kimi K3.1 Pro at 16 users, the rung is 21.339 hours, so `AIPERF_LOOP_LONGEST_PASS_SECONDS` is 4803. Without these
-three settings, a run uses the scenario's own loop rules, which these datasets were not tested with.
+two settings, a run uses the scenario's own loop rules, which these datasets were not tested with.
 
 The other settings:
 
@@ -106,7 +105,8 @@ along it, and each replays the stretch up to the next user, which is its slice.
 Measuring starts with the first slice request sent after every user's first request has come back. Slice requests sent
 before then are not measured. Measuring stops 60 minutes later, or sooner if every user has finished its slice. No new
 requests go out after that, and the requests in flight finish and count. If a slice is longer than the measuring time,
-only its first part is measured.
+only its first part is measured. If some user's first request has still not come back 30 minutes into the run, the run
+ends as failed; `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` raises that limit.
 
 A run lasts up to about 2 hours: burn-in until measuring starts, 60 minutes of measuring, then the last replies.
 
