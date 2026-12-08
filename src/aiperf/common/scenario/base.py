@@ -19,48 +19,10 @@ class LoopRules(AIPerfBaseModel):
     burn_in_seconds: float = Field(
         ge=0, description="Loop time each lane replays, unmeasured, before its slice."
     )
-    burn_in_wall_seconds: float | None = Field(
-        default=None,
-        ge=0,
-        description="Wall time every lane replays, unmeasured, from its slice's place before measuring one slice "
-        "from wherever it then stands. Replaces burn_in_seconds when set.",
-    )
-    replay_clock_busy_weight: float | None = Field(
-        default=None,
-        ge=0,
-        le=1,
-        description="When set, lanes and slice boundaries sit at equal steps of a replay clock instead of recorded "
-        "time: recorded time with a request of the trajectory in flight counts at this weight, other time in full, "
-        "since replay serves requests much faster than the recording while pauses replay as recorded. burn_in_seconds "
-        "then counts on that clock.",
-    )
-    tail_stop_fraction: float | None = Field(
-        default=None,
-        gt=0,
-        le=1,
-        description="Once this share of lanes has passed its slice, lanes past their slice stop sending, so the server "
-        "can go idle during the last lanes' pauses and idle skip can remove them.",
-    )
-    replay_past_slices: bool = Field(
-        default=False,
-        description="Keep every lane replaying after the last one passes its slice, until the benchmark duration ends, "
-        "so a measurement window fixed in wall time stays under full load.",
-    )
-    snap_slices: bool = Field(
-        default=False,
-        description="Move each slice boundary to the first request at or after it whose recorded pause is at most the "
-        "loop's median pause, so no lane's measured span leaves out a long pause at its edges.",
-    )
-    measure_from_seconds: float = Field(
-        default=0,
-        ge=0,
-        description="Wall time from the phase's first request before which requests are sent but not measured, so the "
-        "server's start-up does not reach the metrics.",
-    )
     measure_after_first_replies: bool = Field(
         default=False,
-        description="Also hold measuring back until every lane's first request of the phase has come back, so the "
-        "uncached first requests have cleared the server before anything is measured.",
+        description="Start measuring once every lane's first request of the phase has come back, so the uncached "
+        "first requests have cleared the server before anything is measured.",
     )
     measure_for_seconds: float | None = Field(
         default=None,
@@ -72,14 +34,8 @@ class LoopRules(AIPerfBaseModel):
         default=None,
         gt=0,
         description="When set, the longest wall time from the phase's first request to wait for the first replies. Past "
-        "it, the run ends as failed, not settled. None waits as long as it takes.",
-    )
-    join_at_request: bool = Field(
-        default=False,
-        description="Start a lane at its root's next request when its place on the loop falls in a recorded pause or "
-        "while the root waits on subagents, unless that request lies past the lane's slice, so uncached first requests "
-        "go out at the start of the run. When that request lands in the lane's slice, the slice starts just after it. "
-        "The first request of every stream a lane joins part-way is sent but not measured.",
+        "it, the run ends as failed, not settled. AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS overrides it; none waits as "
+        "long as it takes.",
     )
     set_hours: tuple[float, ...] = Field(
         description="Loop lengths, in hours, of the nested sets low concurrencies use."
@@ -122,13 +78,6 @@ class ScenarioSpec(AIPerfBaseModel):
             "in the loader, dispatching all turns back-to-back and falsifying the "
             "workload while the run would otherwise still report "
             "submission_valid=true."
-        ),
-    )
-    prime_sessions: bool = Field(
-        default=True,
-        description=(
-            "Send each session's history as a 1-token request before profiling, "
-            "so its first profiled request finds it cached. False skips priming."
         ),
     )
     forbid_input_truncation: bool = Field(

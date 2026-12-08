@@ -15,7 +15,6 @@ Progress reporting is delegated to PhaseRunner.
 from __future__ import annotations
 
 import asyncio
-import os
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
@@ -26,6 +25,7 @@ from aiperf.common.control_hooks import (
 )
 from aiperf.common.control_plane_http import ControlPlaneHttpError
 from aiperf.common.enums import CacheBustTarget, CreditPhase
+from aiperf.common.environment import Environment
 from aiperf.common.hooks import on_init, on_start, on_stop
 from aiperf.common.mixins import AIPerfLifecycleMixin
 from aiperf.common.scenario.registry import get_scenario
@@ -105,44 +105,6 @@ async def run_phase_with_server_profiler(
         await _stop_server_profiler_warn_only(hooks, headers, stop_fn, warn_fn)
     return False
 
-
-
-def _loop_with_experiment_overrides(loop):
-    """Loop rules with AIPERF_LOOP_BURN_IN_SECONDS / AIPERF_LOOP_BURN_IN_WALL_SECONDS / AIPERF_LOOP_MEASURE_FROM_SECONDS /
-    AIPERF_LOOP_MEASURE_FOR_SECONDS / AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS (or none) / AIPERF_LOOP_LONGEST_PASS_SECONDS /
-    AIPERF_LOOP_SET_HOURS (comma separated) / AIPERF_LOOP_REPLAY_PAST_SLICES / AIPERF_LOOP_SNAP_SLICES /
-    AIPERF_LOOP_JOIN_AT_REQUEST / AIPERF_LOOP_MEASURE_AFTER_FIRST_REPLIES (1 or 0) applied, for runtime experiments."""
-    if loop is None:
-        return None
-    overrides: dict = {
-        field: float(os.environ[name])
-        for field, name in (
-            ("burn_in_seconds", "AIPERF_LOOP_BURN_IN_SECONDS"),
-            ("burn_in_wall_seconds", "AIPERF_LOOP_BURN_IN_WALL_SECONDS"),
-            ("measure_from_seconds", "AIPERF_LOOP_MEASURE_FROM_SECONDS"),
-            ("longest_pass_seconds", "AIPERF_LOOP_LONGEST_PASS_SECONDS"),
-            ("replay_clock_busy_weight", "AIPERF_LOOP_REPLAY_CLOCK_BUSY_WEIGHT"),
-            ("tail_stop_fraction", "AIPERF_LOOP_TAIL_STOP_FRACTION"),
-        )
-        if name in os.environ
-    }
-    if "AIPERF_LOOP_REPLAY_PAST_SLICES" in os.environ:
-        overrides["replay_past_slices"] = os.environ["AIPERF_LOOP_REPLAY_PAST_SLICES"] == "1"
-    if "AIPERF_LOOP_SNAP_SLICES" in os.environ:
-        overrides["snap_slices"] = os.environ["AIPERF_LOOP_SNAP_SLICES"] == "1"
-    if "AIPERF_LOOP_JOIN_AT_REQUEST" in os.environ:
-        overrides["join_at_request"] = os.environ["AIPERF_LOOP_JOIN_AT_REQUEST"] == "1"
-    if "AIPERF_LOOP_MEASURE_AFTER_FIRST_REPLIES" in os.environ:
-        overrides["measure_after_first_replies"] = os.environ["AIPERF_LOOP_MEASURE_AFTER_FIRST_REPLIES"] == "1"
-    for field, name in (
-        ("measure_wait_cap_seconds", "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS"),
-        ("measure_for_seconds", "AIPERF_LOOP_MEASURE_FOR_SECONDS"),
-    ):
-        if name in os.environ:
-            overrides[field] = None if os.environ[name].lower() == "none" else float(os.environ[name])
-    if "AIPERF_LOOP_SET_HOURS" in os.environ:
-        overrides["set_hours"] = tuple(float(h) for h in os.environ["AIPERF_LOOP_SET_HOURS"].split(","))
-    return loop.model_copy(update=overrides)
 
 class PhaseOrchestrator(AIPerfLifecycleMixin):
     """Orchestrates credit phase execution (warmup → profiling).
@@ -275,15 +237,33 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
                 ),
                 None,
             )
+            loop = (
+                get_scenario(run.cfg.scenario).loop
+                if run is not None and run.cfg.scenario is not None
+                else None
+            )
+            # The dataset rung and the wait for first replies are set per run
+            if loop is not None:
+                settings = Environment.LOOP
+                overrides = {
+                    "set_hours": None
+                    if settings.SET_HOURS is None
+                    else (settings.SET_HOURS,),
+                    "longest_pass_seconds": settings.LONGEST_PASS_SECONDS,
+                    "measure_wait_cap_seconds": settings.MEASURE_WAIT_CAP_SECONDS,
+                }
+                loop = loop.model_copy(
+                    update={
+                        field: value
+                        for field, value in overrides.items()
+                        if value is not None
+                    }
+                )
             self._conversation_source = TrajectorySource(
                 dataset_metadata=self._dataset_metadata,
                 dataset_sampler=self._dataset_sampler,
                 concurrency=config.concurrency,
-                loop=(
-                    _loop_with_experiment_overrides(get_scenario(run.cfg.scenario).loop)
-                    if run is not None and run.cfg.scenario is not None
-                    else None
-                ),
+                loop=loop,
                 random_seed=config.random_seed if config.random_seed is not None else 0,
                 start_min_ratio=config.trajectory_start_min_ratio,
                 start_max_ratio=config.trajectory_start_max_ratio,

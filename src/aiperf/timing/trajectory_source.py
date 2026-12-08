@@ -50,8 +50,6 @@ class LoopLane:
     """Position in the loop of the root this lane is replaying."""
     laps: int = 0
     """Times this lane has passed the end of the loop."""
-    slice_start_ms: float | None = None
-    """Progress where this lane's slice starts, once wall-time burn-in is over."""
 
 
 @dataclass(slots=True, frozen=True)
@@ -314,10 +312,6 @@ class TrajectorySource(ConversationSource):
         self._loop_turns: list[tuple[float, float]] = []
         self._loop_ms = 0.0
         self._loop_origin_ms = 0.0
-        self._slice_starts_ms: list[float] = []
-        self._lane_burn_in_ms: list[float] = []
-        # First request of each stream a lane joins part-way, as (correlation id, turn index): sent, not measured
-        self.part_way_joins: set[tuple[str, int]] = set()
         self.trajectories: list[Trajectory] = (
             self._build_loop_trajectories()
             if loop is not None
@@ -550,32 +544,12 @@ class TrajectorySource(ConversationSource):
             if (timestamp_ms := _as_timestamp_ms(turn.timestamp_ms)) is not None
         )
 
-        recorded_burn_in_ms = (
-            0.0
-            if self._loop.burn_in_wall_seconds is not None
-            else self._loop.burn_in_seconds * MILLIS_PER_SECOND
-        )
-        if self._loop.replay_clock_busy_weight is None:
-            self._slice_starts_ms = [lane * self.loop_slice_ms for lane in range(self._concurrency)]
-            self._lane_burn_in_ms = [recorded_burn_in_ms] * self._concurrency
-        else:
-            clock, recorded_at = self._replay_clock(self._loop_roots, origin_ms)
-            step = clock(self._loop_ms) / self._concurrency
-            self._slice_starts_ms = [recorded_at(lane * step) for lane in range(self._concurrency)]
-            self._lane_burn_in_ms = [
-                (start - recorded_at((lane * step - recorded_burn_in_ms) % clock(self._loop_ms))) % self._loop_ms
-                for lane, start in enumerate(self._slice_starts_ms)
-            ]
-
-        if self._loop.snap_slices:
-            entries = [entry - burn_in for entry, burn_in in zip(self._slice_starts_ms, self._lane_burn_in_ms, strict=True)]
-            self._slice_starts_ms = self._snapped(self._slice_starts_ms, origin_ms)
-            self._lane_burn_in_ms = [start - entry for start, entry in zip(self._slice_starts_ms, entries, strict=True)]
-
         trajectories = []
-        joined, joined_far, slices_moved, lanes_left = 0, 0, 0, []
         for lane in range(self._concurrency):
-            entry_ms = (self._slice_starts_ms[lane] - self._lane_burn_in_ms[lane]) % self._loop_ms
+            entry_ms = (
+                lane * self.loop_slice_ms
+                - self._loop.burn_in_seconds * MILLIS_PER_SECOND
+            ) % self._loop_ms
             root_index = max(bisect.bisect_right(starts[:size], entry_ms) - 1, 0)
             snapshot = self._snapshot_for(
                 self._loop_roots[root_index], entry_ms + origin_ms
@@ -594,37 +568,6 @@ class TrajectorySource(ConversationSource):
                 (state for state in snapshot.states if state.conversation_id == root),
                 None,
             )
-            # A lane placed in a pause or behind its subagents starts at its root's next request, unless that
-            # request lies past its slice
-            if (
-                self._loop.join_at_request
-                and root_state is not None
-                and (root_state.waiting_on_children or root_state.next_dispatch_offset_ms > 0)
-                and (send_ms := _turn_timestamp_ms(self._metadata_lookup[root], root_state.next_turn_index)) is not None
-            ):
-                send_place_ms = send_ms - origin_ms
-                progress_ms = send_place_ms + laps * self._loop_ms - entry_ms
-                if progress_ms >= self._lane_burn_in_ms[lane] + self._slice_ms_of(lane):
-                    lanes_left.append(lane)
-                else:
-                    joined += 1
-                    joined_far += root_state.waiting_on_children or root_state.next_dispatch_offset_ms > 60_000
-                    snapshot = self._snapshot_for(root, send_ms)
-                    root_state = next(state for state in snapshot.states if state.conversation_id == root)
-                    if self._loop.burn_in_wall_seconds is None and progress_ms >= self._lane_burn_in_ms[lane] - 1:
-                        # It lands in its slice, so the slice starts just after its first request and the lane
-                        # before measures the stretch it skipped
-                        start_ms = send_place_ms + 2
-                        if lane > 0 and self._slice_starts_ms[lane] <= start_ms:
-                            self._lane_burn_in_ms[lane] += start_ms - self._slice_starts_ms[lane]
-                            self._slice_starts_ms[lane] = start_ms
-                            slices_moved += 1
-            if self._loop.join_at_request:
-                self.part_way_joins.update(
-                    (state.x_correlation_id, state.next_turn_index)
-                    for state in snapshot.states
-                    if state.next_turn_index > 0
-                )
             self._loop_lanes.append(LoopLane(entry_ms, root_index, laps))
             trajectories.append(
                 Trajectory(
@@ -641,88 +584,15 @@ class TrajectorySource(ConversationSource):
             self._concurrency,
             self.loop_slice_ms / 60_000,
         )
-        if self._loop.join_at_request:
-            _logger.info(
-                "Loop: %d lanes start at their root's next request, %d of them over a minute away or behind subagents; "
-                "%d slices start just after that request; lanes %s stay put as that request lies past their slice. "
-                "%d part-way joins are sent but not measured.",
-                joined,
-                joined_far,
-                slices_moved,
-                lanes_left,
-                len(self.part_way_joins),
-            )
         return trajectories
-
-    def _replay_clock(self, roots: list[str], origin_ms: float):
-        """Replay clock over the loop, and its inverse: recorded time counts in full, except at the busy weight while
-        a request of the trajectory is in flight in the recording (from its send to the next turn's send less that
-        turn's recorded pause)."""
-        busy = []
-        for root in roots:
-            for cid in self._collect_trace_conversation_ids(root):
-                meta = self._metadata_lookup.get(cid)
-                turns = meta.turns if meta is not None else []
-                for turn, following in zip(turns, turns[1:], strict=False):
-                    sent = _as_timestamp_ms(getattr(turn, "timestamp_ms", None))
-                    next_sent = _as_timestamp_ms(getattr(following, "timestamp_ms", None))
-                    if sent is None or next_sent is None:
-                        continue
-                    done = next_sent - (getattr(following, "delay_ms", None) or 0.0)
-                    if done > sent:
-                        busy.append((sent - origin_ms, done - origin_ms))
-        merged: list[list[float]] = []
-        for start, end in sorted(busy):
-            if merged and start <= merged[-1][1]:
-                merged[-1][1] = max(merged[-1][1], end)
-            else:
-                merged.append([start, end])
-        starts = [start for start, _ in merged]
-        busy_before = np.concatenate([[0.0], np.cumsum([end - start for start, end in merged])])
-        weight = self._loop.replay_clock_busy_weight
-
-        def clock(recorded_ms: float) -> float:
-            j = bisect.bisect_right(starts, recorded_ms) - 1
-            busy_ms = 0.0 if j < 0 else busy_before[j] + min(recorded_ms - merged[j][0], merged[j][1] - merged[j][0])
-            return recorded_ms - (1 - weight) * busy_ms
-
-        def recorded_at(clock_ms: float) -> float:
-            lo, hi = 0.0, self._loop_ms
-            for _ in range(60):
-                mid = (lo + hi) / 2
-                lo, hi = (mid, hi) if clock(mid) < clock_ms else (lo, mid)
-            return hi
-
-        return clock, recorded_at
-
-    def _snapped(self, slice_starts_ms: list[float], origin_ms: float) -> list[float]:
-        """Slice starts moved to the first request at or after each whose recorded pause is at most the median."""
-        sends = []
-        for root in self._loop_roots:
-            for cid in self._collect_trace_conversation_ids(root):
-                meta = self._metadata_lookup.get(cid)
-                for turn in meta.turns if meta is not None else []:
-                    sent = _as_timestamp_ms(getattr(turn, "timestamp_ms", None))
-                    if sent is not None:
-                        sends.append((sent - origin_ms, getattr(turn, "delay_ms", None) or 0.0))
-        median_pause_ms = float(np.median([pause for _, pause in sends]))
-        quick = sorted(sent for sent, pause in sends if pause <= median_pause_ms)
-        snapped = [slice_starts_ms[0]]
-        for start in slice_starts_ms[1:]:
-            i = bisect.bisect_left(quick, start)
-            snapped.append(max(snapped[-1], quick[i] if i < len(quick) else start))
-        return snapped
-
-    def _slice_of_place(self, place_ms: float) -> int:
-        return min(max(bisect.bisect_right(self._slice_starts_ms, place_ms) - 1, 0), self._concurrency - 1)
-
-    def _slice_ms_of(self, lane: int) -> float:
-        end_ms = self._slice_starts_ms[lane + 1] if lane + 1 < self._concurrency else self._loop_ms
-        return end_ms - self._slice_starts_ms[lane]
 
     @property
     def is_loop(self) -> bool:
         return self._loop is not None
+
+    @property
+    def loop_rules(self) -> LoopRules | None:
+        return self._loop
 
     @property
     def loop_slice_ms(self) -> float:
@@ -733,93 +603,34 @@ class TrajectorySource(ConversationSource):
         loop_ms = timestamp_ms - self._loop_origin_ms
         return loop_ms + place.laps * self._loop_ms - place.entry_ms
 
-    @property
-    def tail_stop_fraction(self) -> float | None:
-        return self._loop.tail_stop_fraction if self._loop is not None else None
-
-    @property
-    def replay_past_slices(self) -> bool:
-        return self._loop is not None and self._loop.replay_past_slices
-
-    @property
-    def measure_from_seconds(self) -> float:
-        return self._loop.measure_from_seconds if self._loop is not None else 0.0
-
-    @property
-    def measure_after_first_replies(self) -> bool:
-        return self._loop is not None and self._loop.measure_after_first_replies
-
-    @property
-    def measure_for_seconds(self) -> float | None:
-        return self._loop.measure_for_seconds if self._loop is not None else None
-
-    @property
-    def measure_wait_cap_seconds(self) -> float | None:
-        return self._loop.measure_wait_cap_seconds if self._loop is not None else None
-
-    @property
-    def burn_in_wall_seconds(self) -> float | None:
-        return self._loop.burn_in_wall_seconds if self._loop is not None else None
-
-    def start_slice(self, lane: int, timestamp_ms: float) -> float | None:
-        """Starts this lane's slice at the progress of ``timestamp_ms`` unless it has started.
-
-        Returns that progress when the slice starts now, else None.
-        """
-        place = self._loop_lanes[lane]
-        if place.slice_start_ms is not None:
-            return None
-        place.slice_start_ms = self._loop_progress_ms(lane, timestamp_ms)
-        return place.slice_start_ms
-
     def in_slice(self, lane: int, timestamp_ms: float) -> bool:
         """True when a request at ``timestamp_ms`` is in this lane's measured slice.
 
         Each place on the loop belongs to one slice, so a request can't be measured
         twice at the seam where the loop's end meets its start. The progress check
         rules out burn-in and later laps, which reach the same places when one lane
-        covers the whole loop. After wall-time burn-in, a slice is one slice length
-        of progress from where the lane stood.
+        covers the whole loop.
         """
-        if self._loop.burn_in_wall_seconds is not None:
-            start_ms = self._loop_lanes[lane].slice_start_ms
-            progress_ms = self._loop_progress_ms(lane, timestamp_ms)
-            return start_ms is not None and start_ms <= progress_ms < start_ms + self.loop_slice_ms
+        slice_ms = self.loop_slice_ms
         place_ms = (timestamp_ms - self._loop_origin_ms) % self._loop_ms
-        if self._slice_of_place(place_ms) != lane:
+        if min(int(place_ms / slice_ms), self._concurrency - 1) != lane:
             return False
-        burn_in_ms = self._lane_burn_in_ms[lane]
+        burn_in_ms = self._loop.burn_in_seconds * MILLIS_PER_SECOND
         progress_ms = self._loop_progress_ms(lane, timestamp_ms)
-        return burn_in_ms - 1 <= progress_ms < burn_in_ms + self._slice_ms_of(lane)
+        return burn_in_ms - 1 <= progress_ms < burn_in_ms + slice_ms
 
     def past_slice(self, lane: int, timestamp_ms: float) -> bool:
         """True when a request at ``timestamp_ms`` is beyond this lane's slice."""
-        if self._loop.burn_in_wall_seconds is not None:
-            start_ms = self._loop_lanes[lane].slice_start_ms
-            return (
-                start_ms is not None
-                and self._loop_progress_ms(lane, timestamp_ms) >= start_ms + self.loop_slice_ms
-            )
+        burn_in_ms = self._loop.burn_in_seconds * MILLIS_PER_SECOND
         return (
             self._loop_progress_ms(lane, timestamp_ms)
-            >= self._lane_burn_in_ms[lane] + self._slice_ms_of(lane)
+            >= burn_in_ms + self.loop_slice_ms
         )
 
     def turn_timestamp_ms(self, conversation_id: str, turn_index: int) -> float | None:
         """Timeline position of a turn, or None if it has none."""
         meta = self._metadata_lookup.get(conversation_id)
         return None if meta is None else _turn_timestamp_ms(meta, turn_index)
-
-    def _slice_place_bounds_ms(self, lane: int) -> tuple[float, float]:
-        """A lane's slice as places on the loop, as laid out; the end may pass the loop's end."""
-        if self._loop.burn_in_wall_seconds is not None:
-            start_ms = self._loop_lanes[lane].slice_start_ms
-            if start_ms is None:
-                return 0.0, 0.0
-            place_ms = (start_ms + self._loop_lanes[lane].entry_ms) % self._loop_ms
-            return place_ms, place_ms + self.loop_slice_ms
-        start_ms = self._slice_starts_ms[lane]
-        return start_ms, start_ms + self._slice_ms_of(lane)
 
     def loop_slice_edge_ms(
         self, lane: int, first_measured: tuple[str, int] | None
@@ -831,11 +642,13 @@ class TrajectorySource(ConversationSource):
         first turn at or after the slice end. A slice with no measured request counts
         the pause inside it, once where sessions pause together.
         """
-        slice_start_ms, slice_end_ms = self._slice_place_bounds_ms(lane)
-        # Two laps of turns, for slices that run past the loop's end
-        turns = self._loop_turns + [
-            (place_ms + self._loop_ms, pause_ms) for place_ms, pause_ms in self._loop_turns
-        ]
+        slice_start_ms = lane * self.loop_slice_ms
+        slice_end_ms = (
+            self._loop_ms
+            if lane == self._concurrency - 1
+            else (lane + 1) * self.loop_slice_ms
+        )
+        turns = self._loop_turns
         # Pauses are never negative, so (place, -1) sorts before every turn at that place
         after_end = bisect.bisect_left(turns, (slice_end_ms, -1.0))
         if first_measured is None:
@@ -854,8 +667,6 @@ class TrajectorySource(ConversationSource):
         conversation_id, turn_index = first_measured
         turn = self._metadata_lookup[conversation_id].turns[turn_index]
         place_ms = (turn.timestamp_ms - self._loop_origin_ms) % self._loop_ms
-        if place_ms < slice_start_ms:
-            place_ms += self._loop_ms
         pause_ms = _replayed_pause_ms(turn)
         lead_ms = max(0.0, place_ms - max(slice_start_ms, place_ms - pause_ms))
         trail_ms = 0.0
