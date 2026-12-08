@@ -25,6 +25,7 @@ from aiperf.common.control_hooks import (
 )
 from aiperf.common.control_plane_http import ControlPlaneHttpError
 from aiperf.common.enums import CacheBustTarget, CreditPhase
+from aiperf.common.environment import Environment
 from aiperf.common.hooks import on_init, on_start, on_stop
 from aiperf.common.mixins import AIPerfLifecycleMixin
 from aiperf.common.scenario.registry import get_scenario
@@ -236,15 +237,33 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
                 ),
                 None,
             )
+            loop = (
+                get_scenario(run.cfg.scenario).loop
+                if run is not None and run.cfg.scenario is not None
+                else None
+            )
+            # The dataset rung and the wait for first replies are set per run
+            if loop is not None:
+                settings = Environment.LOOP
+                overrides = {
+                    "set_hours": None
+                    if settings.SET_HOURS is None
+                    else (settings.SET_HOURS,),
+                    "longest_pass_seconds": settings.LONGEST_PASS_SECONDS,
+                    "measure_wait_cap_seconds": settings.MEASURE_WAIT_CAP_SECONDS,
+                }
+                loop = loop.model_copy(
+                    update={
+                        field: value
+                        for field, value in overrides.items()
+                        if value is not None
+                    }
+                )
             self._conversation_source = TrajectorySource(
                 dataset_metadata=self._dataset_metadata,
                 dataset_sampler=self._dataset_sampler,
                 concurrency=config.concurrency,
-                loop=(
-                    get_scenario(run.cfg.scenario).loop
-                    if run is not None and run.cfg.scenario is not None
-                    else None
-                ),
+                loop=loop,
                 random_seed=config.random_seed if config.random_seed is not None else 0,
                 start_min_ratio=config.trajectory_start_min_ratio,
                 start_max_ratio=config.trajectory_start_max_ratio,

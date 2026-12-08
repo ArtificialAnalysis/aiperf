@@ -10,6 +10,7 @@ from pydantic import ConfigDict, Field, model_validator
 
 from aiperf.common.enums import CacheBustTarget, CreditPhase
 from aiperf.common.models.base_models import AIPerfBaseModel
+from aiperf.common.scenario.registry import get_scenario
 from aiperf.common.types import PhaseKind
 from aiperf.config.dataset.defaults import InputDefaults
 from aiperf.config.rate_series import RateSeriesConfig
@@ -174,7 +175,11 @@ class TimingConfig(AIPerfBaseModel):
         warmup_default_cancellation = RequestCancellationConfig()
 
         configs: list[CreditPhaseConfig] = []
-        if agentic:
+        # Loop scenarios start without priming
+        replays_loop = (
+            cfg.scenario is not None and get_scenario(cfg.scenario).loop is not None
+        )
+        if agentic and not replays_loop:
             agentic_warmup = _build_agentic_warmup_config(profiling_phases[0])
             if agentic_warmup is not None:
                 configs.append(agentic_warmup)

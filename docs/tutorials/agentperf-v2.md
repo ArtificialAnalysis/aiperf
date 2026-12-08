@@ -50,8 +50,7 @@ replays the stretch up to the next user. Together they replay every request once
 
 | Stage | What happens | Measured |
 | --- | --- | --- |
-| Priming | Each user sends its history as one request with `max_tokens: 1`, over 5 minutes. Subagents running at that moment are primed too. | No |
-| Burn-in | Each user replays the 15 minutes of the loop before its slice, so the server's cache fills as it would on a running system. | No |
+| Start | Every user sends the first request of its slice at once. It carries the user's whole history, so the server has to read it all. Nothing else goes out until every first request has come back. | No |
 | Slice | Each user replays its slice. | Yes |
 | Overrun | A user that finishes early keeps replaying, so load stays at `N` until the last slice is done. | No |
 
@@ -63,8 +62,10 @@ that gives each user at most 75 minutes, and the 16-hour set if none does. Each 
 ## Reading the results
 
 - Latency and token figures count slice requests only.
-- Rates, such as output tokens per second, divide by the average length of one slice, because slices overlap without lining
-  up exactly.
+- Rates, such as output tokens per second, divide by the average wall time of one user's whole slice, because slices
+  overlap without lining up exactly. That is the time from its first slice request to its last, plus the parts of the
+  pauses at either end that lie inside the slice (pauses replay in real time), plus any idle time skipped in between.
+  The scenario skips any time when no request is in flight or ready.
 - `profile_export.jsonl` keeps every request. Requests with `outside_slice: true` were sent for load and are not in the
   results. Slice requests carry `slice_lane`.
 

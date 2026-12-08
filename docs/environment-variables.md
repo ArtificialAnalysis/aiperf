@@ -515,6 +515,16 @@ Logging system configuration. Controls multiprocessing log queue size and other 
 |----------------------|---------|-------------|-------------|
 | `AIPERF_LOGGING_QUEUE_MAXSIZE` | `1000` | ≥ 1, ≤ 1000000 | Maximum size of the multiprocessing logging queue |
 
+## LOOP
+
+Per-run settings for scenarios that replay a loop of sessions, such as agentperf-v2.
+
+| Environment Variable | Default | Constraints | Description |
+|----------------------|---------|-------------|-------------|
+| `AIPERF_LOOP_SET_HOURS` | `None` | > 0 | Hours of the dataset rung to replay, from the dataset's rungs.json. Replaces the scenario's set sizes. |
+| `AIPERF_LOOP_LONGEST_PASS_SECONDS` | `None` | > 0 | Longest loop time one lane may have to replay. Replaces the scenario's. |
+| `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` | `None` | > 0 | Longest wait for every lane's first reply before the run ends as failed. Replaces the scenario's. |
+
 ## METRICS
 
 Metrics collection and storage configuration. Controls metrics storage allocation and collection behavior.

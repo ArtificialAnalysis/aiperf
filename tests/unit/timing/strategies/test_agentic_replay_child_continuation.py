@@ -38,6 +38,7 @@ def _make_strategy(
     strategy.credit_issuer = credit_issuer
     strategy.scheduler = scheduler
     strategy.branch_orchestrator = branch_orchestrator
+    strategy._lanes_in_slice = set()
     return strategy, credit_issuer, scheduler
 
 

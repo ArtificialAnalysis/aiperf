@@ -997,6 +997,32 @@ class _LoggingSettings(BaseSettings):
     )
 
 
+class _LoopSettings(BaseSettings):
+    """Per-run settings for scenarios that replay a loop of sessions, such as agentperf-v2."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="AIPERF_LOOP_",
+    )
+
+    SET_HOURS: float | None = Field(
+        default=None,
+        gt=0,
+        description="Hours of the dataset rung to replay, from the dataset's rungs.json. Replaces the scenario's set "
+        "sizes.",
+    )
+    LONGEST_PASS_SECONDS: float | None = Field(
+        default=None,
+        gt=0,
+        description="Longest loop time one lane may have to replay. Replaces the scenario's.",
+    )
+    MEASURE_WAIT_CAP_SECONDS: float | None = Field(
+        default=None,
+        gt=0,
+        description="Longest wait for every lane's first reply before the run ends as failed. Replaces the "
+        "scenario's.",
+    )
+
+
 class _MetricsSettings(BaseSettings):
     """Metrics collection and storage configuration.
 
@@ -2515,6 +2541,10 @@ class _Environment(BaseSettings):
     LOGGING: _LoggingSettings = Field(
         default_factory=_LoggingSettings,
         description="Logging system settings",
+    )
+    LOOP: _LoopSettings = Field(
+        default_factory=_LoopSettings,
+        description="Loop replay settings",
     )
     METRICS: _MetricsSettings = Field(
         default_factory=_MetricsSettings,

@@ -19,8 +19,29 @@ class LoopRules(AIPerfBaseModel):
     burn_in_seconds: float = Field(
         ge=0, description="Loop time each lane replays, unmeasured, before its slice."
     )
-    ramp_seconds: float = Field(
-        ge=0, description="Time over which the priming requests are sent."
+    measure_after_first_replies: bool = Field(
+        default=False,
+        description="Send every lane's first request at once and hold every other request until all have come back, "
+        "then start measuring, so the uncached first requests have cleared the server before anything is measured.",
+    )
+    measure_for_seconds: float | None = Field(
+        default=None,
+        gt=0,
+        description="When set, measuring stops this long after it starts: no new requests go out, and the requests in "
+        "flight finish and count.",
+    )
+    measure_for_from_users: int | None = Field(
+        default=None,
+        ge=1,
+        description="When set, the measuring time applies only to runs with at least this many users; smaller runs "
+        "measure every slice to its end.",
+    )
+    measure_wait_cap_seconds: float | None = Field(
+        default=None,
+        gt=0,
+        description="When set, the longest wall time from the phase's first request to wait for the first replies. Past "
+        "it, the run ends as failed, not settled. AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS overrides it; none waits as "
+        "long as it takes.",
     )
     set_hours: tuple[float, ...] = Field(
         description="Loop lengths, in hours, of the nested sets low concurrencies use."
