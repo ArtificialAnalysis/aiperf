@@ -64,8 +64,8 @@ that gives each user at most 75 minutes, and the 16-hour set if none does. Each 
 - Latency and token figures count slice requests only.
 - Rates, such as output tokens per second, divide by the average wall time of one user's whole slice, because slices
   overlap without lining up exactly. That is the time from its first slice request to its last, plus the parts of the
-  pauses at either end that lie inside the slice (pauses replay in real time), plus any idle time skipped in between
-  with `--system-idle-gap-cap-seconds`.
+  pauses at either end that lie inside the slice (pauses replay in real time), plus any idle time skipped in between.
+  The scenario skips any time when no request is in flight or ready.
 - `profile_export.jsonl` keeps every request. Requests with `outside_slice: true` were sent for load and are not in the
   results. Slice requests carry `slice_lane`.
 
