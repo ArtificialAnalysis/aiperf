@@ -42,7 +42,6 @@ uv run aiperf profile \
     --use-server-token-count \
     --request-timeout-seconds 3600 \
     --concurrency $users \
-    --system-idle-gap-cap-seconds 0 \
     --benchmark-duration 7200 \
     --artifact-dir results/$model-c$users
 ```
@@ -78,8 +77,6 @@ two settings, a run uses the scenario's own loop rules, which these datasets wer
 The other settings:
 
 - `--benchmark-duration 7200` stops the run after 2 hours at most. It is a time limit, not the length of the run.
-- `--system-idle-gap-cap-seconds 0` skips any time when no request is in flight or ready, so the server is never left idle
-  while every user pauses. Rates count the skipped time.
 - On Linux, aiperf drops a connection when the server has not acknowledged data it sent within 30 seconds.
   `AIPERF_HTTP_TCP_USER_TIMEOUT=900000` raises that to 15 minutes, as prompts reach about a million tokens.
 - At high concurrency, cap aiperf's session cache so finished sessions cannot use up the client's memory: set
