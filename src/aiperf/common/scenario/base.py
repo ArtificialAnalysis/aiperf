@@ -30,6 +30,12 @@ class LoopRules(AIPerfBaseModel):
         description="When set, measuring stops this long after it starts: no new requests go out, and the requests in "
         "flight finish and count.",
     )
+    measure_for_from_users: int | None = Field(
+        default=None,
+        ge=1,
+        description="When set, the measuring time applies only to runs with at least this many users; smaller runs "
+        "measure every slice to its end.",
+    )
     measure_wait_cap_seconds: float | None = Field(
         default=None,
         gt=0,

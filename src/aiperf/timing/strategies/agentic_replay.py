@@ -841,20 +841,31 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
 
     def _measuring(self) -> bool:
         """Whether measuring has started: once every first request has come back, where the loop asks for that.
-        Logs when it starts and, where the loop sets a time, schedules the stop."""
+        Logs when it starts and, where the loop sets a time for a run this size, schedules the stop."""
         if self.measuring_started_at is not None:
             return True
         if self.dispatching_first_requests or self.first_requests_out:
             return False
         self.measuring_started_at = time.monotonic()
         self.measuring_started_wall_ns = time.time_ns()
+        rules = self.conversation_source.loop_rules
+        users = len(self.conversation_source.trajectories)
+        if rules.measure_for_seconds is None:
+            measuring_until = "until every slice is done"
+        elif (
+            rules.measure_for_from_users is not None
+            and users < rules.measure_for_from_users
+        ):
+            measuring_until = f"until every slice is done (fewer than {rules.measure_for_from_users} users)"
+        else:
+            measuring_until = f"for {rules.measure_for_seconds:.0f} s"
+            asyncio.get_running_loop().call_later(
+                rules.measure_for_seconds, self._stop_measuring
+            )
         self.info(
-            f"Loop: measuring starts {self.measuring_started_at - self.phase_started_at:.0f} s into the phase"
+            f"Loop: measuring starts {self.measuring_started_at - self.phase_started_at:.0f} s into the phase, "
+            f"{measuring_until}"
         )
-        if (
-            measure_for := self.conversation_source.loop_rules.measure_for_seconds
-        ) is not None:
-            asyncio.get_running_loop().call_later(measure_for, self._stop_measuring)
         return True
 
     def _stop_measuring(self) -> None:
