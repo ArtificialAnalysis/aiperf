@@ -69,7 +69,8 @@ or 1024. For each point:
 2. Set `AIPERF_LOOP_SET_HOURS` to those hours. This makes the rung the loop.
 3. Set `AIPERF_LOOP_LONGEST_PASS_SECONDS` to `ceil(hours × 3600 ÷ N) + 1`, one user's share of the rung in seconds, plus
    one. No longer stretch of the file fits it, so the run replays the rung and no more.
-4. Run `aiperf profile` as in the quick start, with `--concurrency N`. Below 16 users, leave out `--benchmark-duration`.
+4. Run `aiperf profile` as in the quick start, with `--concurrency N`. Below 16 users, pass `--benchmark-duration 43200`
+   in place of 7200.
 
 For Kimi K3.1 Pro at 16 users, the rung is 21.339 hours, so `AIPERF_LOOP_LONGEST_PASS_SECONDS` is 4803. Without these
 two settings, a run uses the scenario's own loop rules, which these datasets were not tested with.
@@ -77,8 +78,8 @@ two settings, a run uses the scenario's own loop rules, which these datasets wer
 The other settings:
 
 - `--benchmark-duration 7200` stops the run after 2 hours at most. It is a time limit, not the length of the run. Below
-  16 users, leave it out, so the scenario's limit of 12 hours applies: a run that replays the whole rung can take more
-  than 2 hours.
+  16 users, pass `--benchmark-duration 43200`, 12 hours, in its place: a run that replays the whole rung can take more
+  than 2 hours. Do not leave the flag out: without it, aiperf stops the run after 10 requests.
 - On Linux, aiperf drops a connection when the server has not acknowledged data it sent within 30 seconds.
   `AIPERF_HTTP_TCP_USER_TIMEOUT=900000` raises that to 15 minutes, as prompts reach about a million tokens.
 - At high concurrency, cap aiperf's session cache so finished sessions cannot use up the client's memory: set
