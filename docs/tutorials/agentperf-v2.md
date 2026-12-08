@@ -14,63 +14,125 @@ is the server's own.
 You need an OpenAI-compatible server and access to the dataset on Hugging Face, which is granted on request at
 https://huggingface.co/datasets/ArtificialAnalysis/agentperf-v2. Set `HF_TOKEN` to a token of the account that has access.
 
+This runs one point, 16 users against a server of Kimi K3.1 Pro:
+
 ```bash
 git clone https://github.com/ArtificialAnalysis/aiperf.git
 cd aiperf
 git checkout agentperf-v2
 uv sync
 
+model=kimi-k3.1-pro
+users=16
+
+uv run hf download ArtificialAnalysis/agentperf-v2 $model/rungs.json --repo-type dataset --local-dir data
+hours=$(uv run python -c "import json, sys; print(next(r['hours'] for r in json.load(open(sys.argv[1]))['rungs'] if int(sys.argv[2]) in r['points']))" data/$model/rungs.json $users)
+longest=$(uv run python -c "import math, sys; print(math.ceil(float(sys.argv[1]) * 3600 / int(sys.argv[2])) + 1)" $hours $users)
+
+AIPERF_LOOP_SET_HOURS=$hours AIPERF_LOOP_LONGEST_PASS_SECONDS=$longest \
+AIPERF_HTTP_TCP_USER_TIMEOUT=900000 \
 uv run aiperf profile \
     --scenario agentperf-v2 \
     --public-dataset agentperf_v2 \
-    --hf-subset glm-5.3-flash/public \
+    --hf-subset $model/sets \
     --url localhost:8000 \
     --model <served model name> \
     --endpoint-type chat \
     --tokenizer builtin \
     --use-server-token-count \
     --request-timeout-seconds 3600 \
-    --concurrency 128
+    --concurrency $users \
+    --benchmark-duration 7200 \
+    --artifact-dir results/$model-c$users
 ```
 
-`--hf-subset` picks the recordings: `<model>/public`, where model is `deepseek-v4.1-flash`, `glm-5.3-flash` or `kimi-k3`.
-`--concurrency` is the number of users. `--benchmark-duration` is a time limit, not the length of the run, and defaults
-to 12 hours.
+## The dataset
 
-At high concurrency, cap aiperf's session cache so finished sessions cannot use up the client's memory: set
-`AIPERF_WORKER_SESSION_CACHE_MAX_ENTRIES` to about 8 × users ÷ workers. The default was fine at 16 users.
+The dataset has one folder per model: `deepseek-v4.1-flash-1017`, `kimi-k3.1-pro` and `ergo`, with `minimax-m4` to
+follow. Use the recordings of the model your server is serving. Each folder holds three files:
 
-Use the recordings of the model your server is serving. Your server must report cached tokens in its usage figures for the
-cache results to appear: for example, `--enable-cache-report` on SGLang.
+| File | What it holds |
+| --- | --- |
+| `sets.dag.jsonl` | The file runs replay: the model's sessions, ordered as nested rungs. |
+| `rungs.json` | The rungs. Each has `points`, the user counts that replay it, and `hours`, its length on the loop. |
+| `public.dag.jsonl` | Every published session for the model, which the rungs are drawn from. Runs do not need it. |
+
+`--public-dataset agentperf_v2 --hf-subset <model>/sets` downloads `<model>/sets.dag.jsonl` into the Hugging Face cache.
+`uv run hf download ArtificialAnalysis/agentperf-v2 <file> --repo-type dataset --local-dir data` fetches any file.
+
+## Running a point
+
+A point is one number of users, `N`. It must be one of the `points` in `rungs.json`: 1, 4, 8, 16, 32, 64, 128, 256, 512
+or 1024. For each point:
+
+1. Find the rung whose `points` contains `N`, and take its `hours`.
+2. Set `AIPERF_LOOP_SET_HOURS` to those hours. This makes the rung the loop.
+3. Set `AIPERF_LOOP_LONGEST_PASS_SECONDS` to `ceil(hours × 3600 ÷ N) + 1`, one user's share of the rung in seconds, plus
+   one. No longer stretch of the file fits it, so the run replays the rung and no more.
+4. Run `aiperf profile` as in the quick start, with `--concurrency N`. Below 16 users, leave out `--benchmark-duration`.
+
+For Kimi K3.1 Pro at 16 users, the rung is 21.339 hours, so `AIPERF_LOOP_LONGEST_PASS_SECONDS` is 4803. Without these
+two settings, a run uses the scenario's own loop rules, which these datasets were not tested with.
+
+The other settings:
+
+- `--benchmark-duration 7200` stops the run after 2 hours at most. It is a time limit, not the length of the run. Below
+  16 users, leave it out, so the scenario's limit of 12 hours applies: a run that replays the whole rung can take more
+  than 2 hours.
+- On Linux, aiperf drops a connection when the server has not acknowledged data it sent within 30 seconds.
+  `AIPERF_HTTP_TCP_USER_TIMEOUT=900000` raises that to 15 minutes, as prompts reach about a million tokens.
+- At high concurrency, cap aiperf's session cache so finished sessions cannot use up the client's memory: set
+  `AIPERF_WORKER_SESSION_CACHE_MAX_ENTRIES` to about 8 × users ÷ workers. The default was fine at 16 users.
+
+Each request carries the recording's reasoning settings and a `max_tokens` of at most 32,768. Your server must reason as
+the recording did, or replies come out much shorter: if it needs another switch to think, pass it with `--extra-inputs`,
+for example `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. A field the recording also sets keeps the
+recording's value. Your server must also report cached tokens in its usage figures for the cache results to appear: for
+example, `--enable-cache-report` on SGLang.
 
 ## What a run does
 
-The dataset's sessions sit end to end on one timeline, which is the loop. `N` users are spaced evenly along it, and each
-replays the stretch up to the next user. Together they replay every request once.
+The sessions of the rung for `N` users sit end to end on one timeline, which is the loop. The users are spaced evenly
+along it, and each replays the stretch up to the next user, which is its slice.
 
 | Stage | What happens | Measured |
 | --- | --- | --- |
 | Start | Every user sends the first request of its slice at once. It carries the user's whole history, so the server has to read it all. Nothing else goes out until every first request has come back. | No |
-| Slice | Each user replays its slice. | Yes |
-| Overrun | A user that finishes early keeps replaying, so load stays at `N` until the last slice is done. | No |
+| Slice | Each user replays its slice. | Yes, while measuring |
+| Overrun | A user that finishes its slice keeps replaying, so load stays at `N` until the run stops. | No |
 
-The run stops when every user has finished its slice.
+Measuring starts when every user's first request has come back, and the requests held until then go out. From 16 users,
+measuring stops 60 minutes later, or sooner if every user has finished its slice. No new requests go out after that, and
+the requests in flight finish and count. If a slice is longer than the measuring time, only its first part is measured.
+Below 16 users there is no 60-minute stop: every user replays its whole slice, so the run measures the whole rung. If
+some user's first request has still not come back 30 minutes into the run, the run ends as failed;
+`AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` raises that limit.
 
-Short loops serve low concurrency. A run uses the longest of the first 16, 32 and 64 hours of the loop, or the whole loop,
-that gives each user at most 75 minutes, and the 16-hour set if none does. Each set matches the whole dataset closely.
+From 16 users, a run lasts up to about 90 minutes: the first requests, 60 minutes of measuring, then the last replies.
+Below 16 users, a run lasts as long as its slices take, which can be hours.
+
+Fewer users replay a shorter loop. `sets.dag.jsonl` starts with the shortest rung's sessions, and each longer rung adds
+sessions to the one before. The longest rung holds every session, and for some models a second copy of each, whose first
+prompt starts with a line naming the copy so no cache serves one copy from the other. Each rung matches all of the model's
+published sessions closely; `gaps` in `rungs.json` gives the differences.
 
 ## Reading the results
 
-- Latency and token figures count slice requests only.
-- Rates, such as output tokens per second, divide by the average wall time of one user's whole slice, because slices
-  overlap without lining up exactly. That is the time from its first slice request to its last, plus the parts of the
-  pauses at either end that lie inside the slice (pauses replay in real time), plus any idle time skipped in between.
-  The scenario skips any time when no request is in flight or ready.
-- `profile_export.jsonl` keeps every request. Requests with `outside_slice: true` were sent for load and are not in the
-  results. Slice requests carry `slice_lane`.
+- Latency and token figures count measured requests only.
+- Rates, such as output tokens per second, divide by the average wall time over which a user was measured, because slices
+  overlap without lining up exactly. For a user that finished its slice, that is the time from its first measured request
+  to its last reply, plus the parts of the pauses at either end that lie inside the slice (pauses replay in real time),
+  plus any idle time skipped in between. The scenario skips any time when no request is in flight or ready. For a user
+  still in its slice when measuring stopped, it is the time from the start of measuring to the stop, or to its last reply
+  if that came later.
+- `profile_export.jsonl` keeps every request. Requests with `outside_slice: true` were sent for load, or before measuring
+  started, and are not in the results. Measured requests carry `slice_lane`.
 
-If the run reaches its time limit first, the log says how many slices were unfinished. Those results do not cover the whole
-loop, so do not compare them with a finished run.
+The log shows how a run ended. `Loop: measured for 3600 s` means measuring stopped at 60 minutes; the warning
+`Loop: stopped with ... slices unfinished` that follows it is expected. `Loop: lane ... passed its slice, 0 left` means
+every user finished its slice first. Below 16 users, only the second should appear. If neither appears, the run reached
+`--benchmark-duration` first: its results do not cover the whole measuring time, so do not compare them with a
+finished run.
 
 ## Dataset format
 
