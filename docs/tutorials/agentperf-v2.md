@@ -98,17 +98,17 @@ along it, and each replays the stretch up to the next user, which is its slice.
 
 | Stage | What happens | Measured |
 | --- | --- | --- |
-| Burn-in | Each user replays the 20 minutes of the loop before its slice, so the server's cache fills as it would on a running system. A user's first request carries its whole history. | No |
+| Start | Every user sends the first request of its slice at once. It carries the user's whole history, so the server has to read it all. Nothing else goes out until every first request has come back. | No |
 | Slice | Each user replays its slice. | Yes, while measuring |
 | Overrun | A user that finishes its slice keeps replaying, so load stays at `N` until the run stops. | No |
 
-Measuring starts with the first slice request sent after every user's first request has come back. Slice requests sent
-before then are not measured. Measuring stops 60 minutes later, or sooner if every user has finished its slice. No new
+Measuring starts when every user's first request has come back, and the requests held until then go out. Measuring
+stops 60 minutes later, or sooner if every user has finished its slice. No new
 requests go out after that, and the requests in flight finish and count. If a slice is longer than the measuring time,
 only its first part is measured. If some user's first request has still not come back 30 minutes into the run, the run
 ends as failed; `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` raises that limit.
 
-A run lasts up to about 2 hours: burn-in until measuring starts, 60 minutes of measuring, then the last replies.
+A run lasts up to about 90 minutes: the first requests, 60 minutes of measuring, then the last replies.
 
 Fewer users replay a shorter loop. `sets.dag.jsonl` starts with the shortest rung's sessions, and each longer rung adds
 sessions to the one before. The longest rung holds every session, and for some models a second copy of each, whose first
