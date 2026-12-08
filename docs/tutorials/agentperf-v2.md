@@ -50,7 +50,7 @@ replays the stretch up to the next user. Together they replay every request once
 
 | Stage | What happens | Measured |
 | --- | --- | --- |
-| Burn-in | Each user replays the 20 minutes of the loop before its slice, so the server's cache fills as it would on a running system. A user's first request carries its whole history. | No |
+| Start | Every user sends the first request of its slice at once. It carries the user's whole history, so the server has to read it all. Nothing else goes out until every first request has come back. | No |
 | Slice | Each user replays its slice. | Yes |
 | Overrun | A user that finishes early keeps replaying, so load stays at `N` until the last slice is done. | No |
 

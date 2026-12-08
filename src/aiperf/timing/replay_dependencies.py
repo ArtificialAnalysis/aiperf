@@ -355,6 +355,8 @@ class ReplayIssueGate:
         self._coordinator = coordinator
         self._child_refused: Callable[[str], Awaitable[None]] | None = None
         self._credit_issued: Callable[[Credit], Awaitable[None]] | None = None
+        self._held: list[Callable[[], Awaitable[bool]]] | None = None
+        self._let_through: Callable[[TurnToSend], bool] | None = None
 
     @property
     def enabled(self) -> bool:
@@ -371,6 +373,15 @@ class ReplayIssueGate:
         if self._coordinator is not None:
             self._coordinator.pause_releases()
 
+    def hold(self, let_through: Callable[[TurnToSend], bool]) -> None:
+        """Queue, unsent, every turn submitted from now on that ``let_through`` refuses, until ``release``."""
+        self._held, self._let_through = [], let_through
+
+    def release(self) -> list[Callable[[], Awaitable[bool]]]:
+        """Stop holding, and return the sends of the queued turns in the order they were submitted."""
+        held, self._held, self._let_through = self._held or [], None, None
+        return held
+
     async def submit(
         self,
         turn: TurnToSend,
@@ -378,6 +389,13 @@ class ReplayIssueGate:
         *,
         child_refusal_cleanup: bool = False,
     ) -> bool:
+        if self._held is not None and not self._let_through(turn):
+            self._held.append(
+                lambda: self.submit(
+                    turn, issue, child_refusal_cleanup=child_refusal_cleanup
+                )
+            )
+            return True
         if self._coordinator is None:
             return await issue()
         on_refused = None

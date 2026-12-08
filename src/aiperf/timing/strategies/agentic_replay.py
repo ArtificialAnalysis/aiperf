@@ -213,8 +213,10 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self._lanes_in_slice: set[int] = set()
         self._first_measured: dict[int, tuple[str, int]] = {}
         self._idle_skips: list[tuple[int, float]] = []
-        # The measuring window: lanes whose first request is still out, and when measuring started and stopped
-        self.lanes_awaiting_first_reply: set[int] = set()
+        # The measuring window: whether the phase's first requests are still going out, those still out, and when
+        # measuring started and stopped
+        self.dispatching_first_requests = False
+        self.first_requests_out: set[tuple[str, int]] = set()
         self.phase_started_at: float | None = None
         self.measuring_started_at: float | None = None
         self.measuring_started_wall_ns: int | None = None
@@ -229,7 +231,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         if self._is_loop and config.phase == CreditPhase.PROFILING:
             self._lanes_in_slice = set(range(len(conversation_source.trajectories)))
             if conversation_source.loop_rules.measure_after_first_replies:
-                self.lanes_awaiting_first_reply = set(self._lanes_in_slice)
+                self.dispatching_first_requests = True
+                credit_issuer.replay_gate.hold(self._sent_at_start)
             credit_issuer.set_turn_annotator(self._mark_outside_slice)
         self._cache_bust_target: CacheBustTarget = (
             run.cfg.get_cache_bust_target() if run is not None else CacheBustTarget.NONE
@@ -247,8 +250,10 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         if run is not None:
             phases = run.cfg.get_profiling_phases()
             profiling_phase = phases[0] if phases else None
+        # Holding for first replies sends every lane's first request at once
         self._burst_phase_starts: bool = (
             getattr(profiling_phase, "burst_phase_starts", False) is True
+            or self.dispatching_first_requests
         )
         system_idle_cap_s = getattr(
             profiling_phase, "system_idle_gap_cap_seconds", None
@@ -778,6 +783,27 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         lane = self._root_to_lane.get(root_correlation_id)
         return self._correlation_to_lane.get(x_correlation_id) if lane is None else lane
 
+    def _sent_at_start(self, turn: TurnToSend) -> bool:
+        """Let the phase's first requests through the hold, noting each as still out."""
+        if not (self.dispatching_first_requests and turn.is_session_start):
+            return False
+        self.first_requests_out.add((turn.x_correlation_id, turn.turn_index))
+        return True
+
+    def _release_if_first_requests_back(self) -> None:
+        """Once every first request has come back, start measuring and send the turns held until then."""
+        if self.dispatching_first_requests or self.first_requests_out:
+            return
+        held = self.credit_issuer.replay_gate.release()
+        self.info(
+            f"Loop: every first request has come back, "
+            f"{time.monotonic() - self.phase_started_at:.0f} s into the phase; sending the {len(held)} turns held "
+            f"until then"
+        )
+        self._measuring()
+        for send in held:
+            self.scheduler.execute_async(send())
+
     def _mark_outside_slice(self, turn: TurnToSend) -> TurnToSend:
         """Flag a turn outside its lane's slice, so metrics leave it out."""
         source = self.conversation_source
@@ -791,7 +817,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         if self.phase_started_at is None:
             self.phase_started_at = time.monotonic()
             if (
-                self.lanes_awaiting_first_reply
+                self.dispatching_first_requests
                 and (wait_cap := source.loop_rules.measure_wait_cap_seconds) is not None
             ):
                 asyncio.get_running_loop().call_later(
@@ -814,11 +840,11 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         return _struct_replace(turn, outside_slice=True)
 
     def _measuring(self) -> bool:
-        """Whether measuring has started: once every lane's first request has come back, where the loop asks for that.
+        """Whether measuring has started: once every first request has come back, where the loop asks for that.
         Logs when it starts and, where the loop sets a time, schedules the stop."""
         if self.measuring_started_at is not None:
             return True
-        if self.lanes_awaiting_first_reply:
+        if self.dispatching_first_requests or self.first_requests_out:
             return False
         self.measuring_started_at = time.monotonic()
         self.measuring_started_wall_ns = time.time_ns()
@@ -848,11 +874,11 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.credit_issuer.signal_sending_complete()
 
     def _end_if_not_settled(self) -> None:
-        """Fail the run when some lane's first request has still not come back at the loop's wait cap."""
-        if not self.lanes_awaiting_first_reply or self.lifecycle.is_sending_complete:
+        """Fail the run when some first request has still not come back at the loop's wait cap."""
+        if not self.first_requests_out or self.lifecycle.is_sending_complete:
             return
         message = (
-            f"Loop: not settled: {len(self.lanes_awaiting_first_reply)} lanes still waiting on their first reply "
+            f"Loop: not settled: {len(self.first_requests_out)} first requests still out "
             f"{self.conversation_source.loop_rules.measure_wait_cap_seconds:.0f} s into the phase; ending the run "
             f"(raise AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS to wait longer)"
         )
@@ -937,17 +963,11 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
     def observe_credit_return(self, credit: Credit) -> None:
         """Track the next live turn for the warmup-to-profile handoff, and each lane's first reply of the phase."""
         self.credit_issuer.replay_gate.complete(credit)
-        if self.lanes_awaiting_first_reply:
-            self.lanes_awaiting_first_reply.discard(
-                self._lane_of(
-                    credit.effective_root_correlation_id, credit.x_correlation_id
-                )
+        if self.first_requests_out:
+            self.first_requests_out.discard(
+                (credit.x_correlation_id, credit.turn_index)
             )
-            if not self.lanes_awaiting_first_reply:
-                self.info(
-                    f"Loop: every lane's first request has come back, "
-                    f"{time.monotonic() - self.phase_started_at:.0f} s into the phase"
-                )
+            self._release_if_first_requests_back()
         if self._lanes_in_slice:
             self._finish_lane_past_its_slice(credit)
         if not self._accelerated_warmup_started:
@@ -1384,6 +1404,9 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             ),
             return_exceptions=True,
         )
+        if self.dispatching_first_requests:
+            self.dispatching_first_requests = False
+            self._release_if_first_requests_back()
         first_error: BaseException | None = None
         for lane, result in enumerate(results):
             if not isinstance(result, BaseException):
