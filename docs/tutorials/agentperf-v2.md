@@ -69,14 +69,16 @@ or 1024. For each point:
 2. Set `AIPERF_LOOP_SET_HOURS` to those hours. This makes the rung the loop.
 3. Set `AIPERF_LOOP_LONGEST_PASS_SECONDS` to `ceil(hours × 3600 ÷ N) + 1`, one user's share of the rung in seconds, plus
    one. No longer stretch of the file fits it, so the run replays the rung and no more.
-4. Run `aiperf profile` as in the quick start, with `--concurrency N`.
+4. Run `aiperf profile` as in the quick start, with `--concurrency N`. Below 16 users, leave out `--benchmark-duration`.
 
 For Kimi K3.1 Pro at 16 users, the rung is 21.339 hours, so `AIPERF_LOOP_LONGEST_PASS_SECONDS` is 4803. Without these
 two settings, a run uses the scenario's own loop rules, which these datasets were not tested with.
 
 The other settings:
 
-- `--benchmark-duration 7200` stops the run after 2 hours at most. It is a time limit, not the length of the run.
+- `--benchmark-duration 7200` stops the run after 2 hours at most. It is a time limit, not the length of the run. Below
+  16 users, leave it out, so the scenario's limit of 12 hours applies: a run that replays the whole rung can take more
+  than 2 hours.
 - On Linux, aiperf drops a connection when the server has not acknowledged data it sent within 30 seconds.
   `AIPERF_HTTP_TCP_USER_TIMEOUT=900000` raises that to 15 minutes, as prompts reach about a million tokens.
 - At high concurrency, cap aiperf's session cache so finished sessions cannot use up the client's memory: set
@@ -99,13 +101,15 @@ along it, and each replays the stretch up to the next user, which is its slice.
 | Slice | Each user replays its slice. | Yes, while measuring |
 | Overrun | A user that finishes its slice keeps replaying, so load stays at `N` until the run stops. | No |
 
-Measuring starts when every user's first request has come back, and the requests held until then go out. Measuring
-stops 60 minutes later, or sooner if every user has finished its slice. No new
-requests go out after that, and the requests in flight finish and count. If a slice is longer than the measuring time,
-only its first part is measured. If some user's first request has still not come back 30 minutes into the run, the run
-ends as failed; `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` raises that limit.
+Measuring starts when every user's first request has come back, and the requests held until then go out. From 16 users,
+measuring stops 60 minutes later, or sooner if every user has finished its slice. No new requests go out after that, and
+the requests in flight finish and count. If a slice is longer than the measuring time, only its first part is measured.
+Below 16 users there is no 60-minute stop: every user replays its whole slice, so the run measures the whole rung. If
+some user's first request has still not come back 30 minutes into the run, the run ends as failed;
+`AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` raises that limit.
 
-A run lasts up to about 90 minutes: the first requests, 60 minutes of measuring, then the last replies.
+From 16 users, a run lasts up to about 90 minutes: the first requests, 60 minutes of measuring, then the last replies.
+Below 16 users, a run lasts as long as its slices take, which can be hours.
 
 Fewer users replay a shorter loop. `sets.dag.jsonl` starts with the shortest rung's sessions, and each longer rung adds
 sessions to the one before. The longest rung holds every session, and for some models a second copy of each, whose first
@@ -126,8 +130,9 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
 
 The log shows how a run ended. `Loop: measured for 3600 s` means measuring stopped at 60 minutes; the warning
 `Loop: stopped with ... slices unfinished` that follows it is expected. `Loop: lane ... passed its slice, 0 left` means
-every user finished its slice first. If neither appears, the run reached `--benchmark-duration` first: its results do not
-cover the whole measuring time, so do not compare them with a finished run.
+every user finished its slice first. Below 16 users, only the second should appear. If neither appears, the run reached
+`--benchmark-duration` first: its results do not cover the whole measuring time, so do not compare them with a
+finished run.
 
 ## Dataset format
 
