@@ -16,7 +16,12 @@ from aiperf.common.enums import (
 )
 from aiperf.common.models import DatasetMetadata, TurnPrerequisite
 from aiperf.common.models.branch import ConversationBranchInfo
-from aiperf.common.models.dataset_models import Conversation, ThinkTimeSpec, Turn
+from aiperf.common.models.dataset_models import (
+    Conversation,
+    RecordedTokens,
+    ThinkTimeSpec,
+    Turn,
+)
 from aiperf.common.validators.orchestrator_v1 import validate_for_orchestrator_v1
 from aiperf.dataset.loader._dag_jsonl_helpers import (
     DagLoadError,
@@ -399,6 +404,11 @@ class DagJsonlLoader(BaseFileLoader):
             raw_tools=list(t.tools) if t.tools is not None else None,
             model=t.model,
             max_tokens=t.max_tokens,
+            recorded_tokens=None
+            if t.output_tokens is None and t.input_tokens is None
+            else RecordedTokens(
+                output_tokens=t.output_tokens, input_tokens=t.input_tokens
+            ),
             extra_body=dict(t.extra) if t.extra is not None else None,
             delay=self._delay_cap_tracker.clamp(t.delay),
             timestamp=t.timestamp,

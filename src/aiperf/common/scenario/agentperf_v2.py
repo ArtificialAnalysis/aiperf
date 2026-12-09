@@ -17,6 +17,7 @@ AGENTPERF_V2 = ScenarioSpec(
     default_trajectory_start_min_ratio=0.0,
     default_trajectory_start_max_ratio=1.0,
     require_cache_bust=CacheBustTarget.FIRST_TURN_PREFIX,
+    run_checks=True,
     system_idle_gap_cap_seconds=0.0,
     loop=LoopRules(
         burn_in_seconds=0,

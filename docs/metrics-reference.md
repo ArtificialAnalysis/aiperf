@@ -92,6 +92,7 @@ This document provides a comprehensive reference of all metrics available in AIP
   - [OSL Mismatch Metrics](#osl-mismatch-metrics)
     - [OSL Mismatch Diff %](#osl-mismatch-diff-)
     - [OSL Mismatch Count](#osl-mismatch-count)
+    - [Capped Reply Compression](#capped-reply-compression)
   - [Replay Schedule Lag Metrics](#replay-schedule-lag-metrics)
     - [Replay Send Schedule Offset](#replay-send-schedule-offset)
     - [Replay Schedule Lag p50 / p90 / p99](#replay-schedule-lag-p50--p90--p99)
@@ -1437,6 +1438,19 @@ osl_mismatch_count = sum(1 for r in records if diff_tokens > threshold_tokens)
 - When this count is non-zero, a warning panel is displayed at the end of the benchmark.
 - To ensure servers honor `--osl`, use `--extra-inputs ignore_eos:true` or `--extra-inputs min_tokens:<value>`.
 - If discrepancy is due to tokenizer mismatch between client and server, use `--use-server-token-count`.
+
+---
+
+### Capped Reply Compression
+
+**Type:** [Record Metric](#record-metrics)
+
+For a reply that reached `max_tokens`, the share of its text (reasoning, content and tool calls together) that zlib compression removes. A degenerate loop repeats itself, so it compresses far more than ordinary text: runaway replies seen in practice compressed by 86–100%. Replies that stopped before `max_tokens` get no value. It is internal: not shown or exported, but read by the `looping_replies` run check, which counts a capped reply as a loop above 80%.
+
+**Formula:**
+```python
+capped_reply_compression = 100 * (1 - len(zlib.compress(text)) / len(text))
+```
 
 **Server support for `min_tokens`:**
 

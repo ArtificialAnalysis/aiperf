@@ -810,6 +810,16 @@ class ExportFormat(CaseInsensitiveStrEnum):
     CSV = "csv"
 
 
+class RunCheckStatus(CaseInsensitiveStrEnum):
+    """Outcome of one end-of-run check on whether a run's results can be trusted."""
+
+    OK = "ok"
+    WARN = "warn"
+    FAIL = "fail"
+    UNAVAILABLE = "unavailable"
+    """The run lacks the data the check needs."""
+
+
 class RandomCorpusStyle(CaseInsensitiveStrEnum):
     """Benchmark style for RANDOM corpus generation.
 

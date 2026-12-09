@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+import zlib
+
+from aiperf.common.enums import GenericMetricUnit, MetricConsoleGroup, MetricFlags
+from aiperf.common.exceptions import NoMetricValue
+from aiperf.common.models import ParsedResponseRecord
+from aiperf.metrics import BaseRecordMetric
+from aiperf.metrics.metric_dicts import MetricRecordDict
+from aiperf.metrics.types.osl_mismatch_metrics import RequestedOSLMetric
+from aiperf.metrics.types.output_sequence_length_metric import (
+    OutputSequenceLengthMetric,
+)
+
+
+class CappedReplyCompressionMetric(BaseRecordMetric[float]):
+    """Share of a capped reply's text that zlib removes; a degenerate loop compresses by 80% or more.
+
+    Only replies that reached ``max_tokens`` get a value. The text is the reply's
+    reasoning, content and tool calls together.
+    """
+
+    tag = "capped_reply_compression"
+    header = "Capped Reply Compression"
+    short_header = "Capped Compression"
+    unit = GenericMetricUnit.PERCENT
+    flags = MetricFlags.PRODUCES_TOKENS_ONLY | MetricFlags.INTERNAL
+    console_group = MetricConsoleGroup.NONE
+    required_metrics = {RequestedOSLMetric.tag, OutputSequenceLengthMetric.tag}
+
+    def _parse_record(
+        self,
+        record: ParsedResponseRecord,
+        record_metrics: MetricRecordDict,
+    ) -> float:
+        if record_metrics.get_or_raise(
+            OutputSequenceLengthMetric
+        ) < record_metrics.get_or_raise(RequestedOSLMetric):
+            raise NoMetricValue("Reply stopped before max_tokens.")
+        text = "".join(
+            response.data.get_text()
+            for response in record.responses
+            if response.data is not None
+        ).encode()
+        if not text:
+            raise NoMetricValue("Capped reply has no text.")
+        return 100.0 * (1.0 - len(zlib.compress(text)) / len(text))

@@ -29,6 +29,7 @@ def __getattr__(name: str) -> float:
 
 CONTEXT_OVERFLOW_REASON = "context_overflow_rate_exceeded"
 RUN_CANCELLED_REASON = "run_cancelled"
+RUN_CHECK_FAILED_REASON_PREFIX = "run_check_failed:"
 
 
 def _build_run_metadata_dict(
@@ -74,6 +75,7 @@ def compute_submission_outcome(
     total_responses: int = 0,
     context_overflow_count: int = 0,
     was_cancelled: bool = False,
+    failed_run_checks: list[str] | None = None,
 ) -> tuple[bool | None, list[str]]:
     """Combine validator outcome with runtime threshold checks into a final verdict.
 
@@ -110,6 +112,8 @@ def compute_submission_outcome(
         was_cancelled: Whether the run was cancelled early (graceful
             Ctrl+C). True flips ``submission_valid`` to False with reason
             ``"run_cancelled"``.
+        failed_run_checks: Names of run checks that failed. Each flips
+            ``submission_valid`` to False with reason ``"run_check_failed:<name>"``.
 
     Returns:
         A ``(submission_valid, reasons)`` tuple suitable for feeding into
@@ -137,6 +141,12 @@ def compute_submission_outcome(
         valid = False
         if RUN_CANCELLED_REASON not in reasons:
             reasons.append(RUN_CANCELLED_REASON)
+
+    for name in failed_run_checks or []:
+        valid = False
+        reason = f"{RUN_CHECK_FAILED_REASON_PREFIX}{name}"
+        if reason not in reasons:
+            reasons.append(reason)
 
     return valid, reasons
 

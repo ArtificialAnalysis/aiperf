@@ -183,6 +183,11 @@ class ScenarioSpec(AIPerfBaseModel):
             "(which stamps submission_valid=false)."
         ),
     )
+    run_checks: bool = Field(
+        default=False,
+        description="Run the end-of-run checks on reply lengths, loops, stalls, "
+        "timing, prompt size and failures; a failed check stamps submission_valid=false.",
+    )
 
 
 class ScenarioViolation(AIPerfBaseModel):

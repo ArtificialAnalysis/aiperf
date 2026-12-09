@@ -1,9 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import orjson
 import pytest
 from pydantic import ValidationError
 
+from aiperf.common.models.dataset_models import RecordedTokens
+from aiperf.dataset.loader.dag_jsonl import DagJsonlLoader
 from aiperf.dataset.loader.dag_jsonl_models import (
     DagConversation,
     DagSpawn,
@@ -159,3 +162,23 @@ class TestDagSchedulingValidation:
                 orchestrator=True,
                 rounds=[{"spawns": ["a"]}, {"spawns": ["a", "b"]}],
             )
+
+
+def test_load_recorded_token_counts_reach_turn_metadata(tmp_path) -> None:
+    path = tmp_path / "recorded.dag.jsonl"
+    turns = [
+        {
+            "messages": [{"role": "user", "content": "u"}],
+            "output_tokens": 412,
+            "input_tokens": 9031,
+        },
+        {"messages": [{"role": "user", "content": "u1"}]},
+    ]
+    path.write_text(orjson.dumps({"session_id": "s", "turns": turns}).decode())
+
+    [conversation] = DagJsonlLoader(filename=path).load()
+    first, second = conversation.metadata().turns
+
+    assert first.recorded_tokens == RecordedTokens(output_tokens=412, input_tokens=9031)
+    assert second.recorded_tokens is None
+    assert "output_tokens" not in (conversation.turns[0].extra_body or {})
