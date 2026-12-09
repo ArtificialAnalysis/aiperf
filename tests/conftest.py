@@ -10,6 +10,7 @@ DO NOT ADD FIXTURES THAT ARE ONLY USED IN A SPECIFIC TEST TYPE.
 
 import math
 import os
+import sys
 from contextlib import suppress
 from pathlib import Path
 
@@ -236,3 +237,17 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
         _detect_pytest_cpu_capacity(),
         _get_pytest_auto_worker_cpu_fraction(),
     )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Stop xdist renaming each macOS worker process before and after every test.
+
+    setproctitle renames through LaunchServices, which tells every open app about
+    each rename, so a parallel run of thousands of tests slows the whole machine.
+    """
+    if sys.platform != "darwin" or not hasattr(config, "workerinput"):
+        return
+    for plugin in config.pluginmanager.get_plugins():
+        if type(plugin).__name__ == "WorkerInteractor":
+            # xdist runs its worker module unimported, so patch its namespace
+            plugin.run_one_test.__globals__["setproctitle"] = lambda title: None
