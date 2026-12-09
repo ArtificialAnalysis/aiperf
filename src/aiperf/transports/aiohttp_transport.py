@@ -197,8 +197,8 @@ class AioHttpTransport(BaseTransport):
             )
         return headers
 
-    def get_url(self, request_info: RequestInfo) -> str:
-        """Build HTTP URL from base_url and endpoint path.
+    def get_url(self, request_info: RequestInfo, path: str | None = None) -> str:
+        """Build HTTP URL from base_url and endpoint path, or ``path`` in place of the endpoint path.
 
         Constructs the full URL by combining the base URL with the endpoint path
         from metadata or custom endpoint. Adds http:// scheme if missing.
@@ -232,7 +232,9 @@ class AioHttpTransport(BaseTransport):
         # Determine the endpoint path component to append.
         # custom_endpoint is checked with `is not None` so that the empty string
         # is distinguishable from "unset" — empty-string means "no path append".
-        if endpoint_info.custom_endpoint is not None:
+        if path is not None:
+            sub_path = path.lstrip("/")
+        elif endpoint_info.custom_endpoint is not None:
             sub_path = endpoint_info.custom_endpoint.lstrip("/")
         else:
             endpoint_metadata = plugins.get_endpoint_metadata(endpoint_info.type)
@@ -274,6 +276,24 @@ class AioHttpTransport(BaseTransport):
         if base_path.endswith("/v1") and sub_path.startswith("v1/"):
             sub_path = sub_path.removeprefix("v1/")
         return f"{base_path}/{sub_path}"
+
+    async def post_json(
+        self, request_info: RequestInfo, path: str, payload: dict[str, Any]
+    ) -> bytes:
+        """POST ``payload`` to ``path`` on the endpoint's server, with the request's headers and params, and return
+        the reply body. Raises on an error status."""
+        if self.aiohttp_client is None:
+            raise NotInitializedError(
+                "AioHttpTransport not initialized. Call initialize() before post_json()."
+            )
+        record = await self.aiohttp_client.post_request(
+            self.build_url(request_info, path=path),
+            orjson.dumps(payload),
+            self.build_headers(request_info),
+        )
+        if record.error is not None:
+            raise RuntimeError(f"POST {path} failed: {record.error}")
+        return record.responses[-1].text.encode()
 
     async def send_request(
         self,

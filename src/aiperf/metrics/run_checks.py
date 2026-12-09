@@ -63,10 +63,11 @@ class RunChecksAccumulator(BaseMetricsProcessor):
     """
 
     def __init__(self, run: BenchmarkRun, **kwargs: Any) -> None:
-        scenario = run.cfg.scenario
-        if scenario is None or not get_scenario(scenario).run_checks:
+        spec = None if run.cfg.scenario is None else get_scenario(run.cfg.scenario)
+        if spec is None or not spec.run_checks:
             raise PostProcessorDisabled("The scenario runs no checks.")
         super().__init__(run=run, **kwargs)
+        self.fixed_replay = spec.reply_length == "fixed"
         self.recorded_tokens: dict[tuple[str, int], tuple[int | None, int | None]] = {}
         self.measured_window_ns: tuple[int, int] | None = None
         self.totals: Counter[str] = Counter()
@@ -193,8 +194,25 @@ class RunChecksAccumulator(BaseMetricsProcessor):
             ("failed_requests", failed, requests, 0.5, 1, f"{failed:,.0f} of {requests:,.0f} requests failed, {context_overflow_count:,.0f} on context overflow."),
         ]
         # fmt: on
+        # Every fixed-replay reply reaches max_tokens
+        skipped = (
+            ("replies_at_cap", "output_in_capped_replies", "looping_replies")
+            if self.fixed_replay
+            else ()
+        )
         checks = [
-            grade(name, 100 * part / whole if whole else None, warn, fail, "%", detail)
+            grade(
+                name,
+                None,
+                warn,
+                fail,
+                "%",
+                "Fixed replay runs every reply to max_tokens.",
+            )
+            if name in skipped
+            else grade(
+                name, 100 * part / whole if whole else None, warn, fail, "%", detail
+            )
             for name, part, whole, warn, fail, detail in shares
         ]
         checks.insert(

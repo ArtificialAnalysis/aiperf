@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ConfigDict, Field
 
@@ -62,6 +62,16 @@ class ScenarioSpec(AIPerfBaseModel):
     )
     require_ignore_eos: bool = Field(
         description="Inject ignore_eos=true into extra_inputs; error on explicit false."
+    )
+    reply_length: Literal["free", "fixed"] | None = Field(
+        default=None,
+        description="free: reject ignore_eos and min_tokens, so every reply ends where the model stops. fixed: send "
+        "each turn's recorded reply length as its max_tokens with ignore_eos, and fail the run on any reply of "
+        "another length.",
+    )
+    allowed_endpoint_types: tuple[str, ...] | None = Field(
+        default=None,
+        description="When set, the endpoint types the scenario runs on.",
     )
     require_use_think_time_only: bool = Field(
         default=False,

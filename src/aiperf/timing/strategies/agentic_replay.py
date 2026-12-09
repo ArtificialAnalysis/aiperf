@@ -71,7 +71,9 @@ from aiperf.common.mixins import AIPerfLoggerMixin
 from aiperf.common.models.loop_slice_times import LoopSliceTimes
 from aiperf.common.scenario.base import TrajectoryWarmupFailedError
 from aiperf.common.scenario.context_overflow import is_context_overflow_response
+from aiperf.common.scenario.registry import get_scenario
 from aiperf.credit.structs import TurnToSend
+from aiperf.plugin.enums import EndpointType
 from aiperf.timing.conversation_source import SampledSession
 from aiperf.timing.replay_dependencies import ReplayResumeBoundary
 from aiperf.timing.trajectory_source import (
@@ -88,6 +90,7 @@ if TYPE_CHECKING:
     from aiperf.common.loop_scheduler import LoopScheduler
     from aiperf.config.resolution.plan import BenchmarkRun
     from aiperf.credit.issuer import CreditIssuer
+    from aiperf.credit.messages import CreditReturn
     from aiperf.credit.structs import Credit
     from aiperf.timing.branch_orchestrator import BranchOrchestrator
     from aiperf.timing.config import CreditPhaseConfig
@@ -142,6 +145,12 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.credit_issuer = credit_issuer
         self.lifecycle = lifecycle
         self.branch_orchestrator = branch_orchestrator
+        self.fixed_replay = (
+            run is not None
+            and run.cfg.scenario is not None
+            and get_scenario(run.cfg.scenario).reply_length == "fixed"
+        )
+        self.endpoint_type = run.cfg.endpoint.type if run is not None else None
         self._progress = progress
         # Per-tree session-slot ledger (agentic replay PROFILING only). When
         # present, a lane's session slot is held until its whole TREE drains
@@ -888,14 +897,10 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         """Fail the run when some first request has still not come back at the loop's wait cap."""
         if not self.first_requests_out or self.lifecycle.is_sending_complete:
             return
-        message = (
+        self.fail_run(
             f"Loop: not settled: {len(self.first_requests_out)} first requests still out "
             f"{self.conversation_source.loop_rules.measure_wait_cap_seconds:.0f} s into the phase; ending the run "
             f"(raise AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS to wait longer)"
-        )
-        self.error(message)
-        self._fail_task = asyncio.get_running_loop().create_task(
-            self.credit_issuer.fail_phase(RuntimeError(message))
         )
 
     def loop_slice_times(self) -> LoopSliceTimes | None:
@@ -1499,6 +1504,33 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
 
         turn = self._build_turn_for_session(session, resume_index)
         await self.credit_issuer.issue_credit(turn)
+
+    async def handle_credit_result(self, credit_return: CreditReturn) -> None:
+        """Fail a fixed-replay run on the first reply of the wrong length. Also sees returns gated on a subagent."""
+        if not self.fixed_replay or credit_return.cancelled or credit_return.error:
+            return
+        sent = credit_return.output_sequence_length
+        asked = credit_return.requested_output_tokens
+        if sent == asked:
+            return
+        hint = (
+            " On SGLang, whose chat endpoint ends a reply at a tool call, use --endpoint-type rendered_chat."
+            if self.endpoint_type == EndpointType.CHAT
+            else ""
+        )
+        self.fail_run(
+            f"Fixed replay asked for a {asked}-token reply and the server sent "
+            f"{'no token count' if sent is None else sent}.{hint}"
+        )
+
+    def fail_run(self, message: str) -> None:
+        """Log ``message`` and end the phase as failed, once."""
+        if self._fail_task is not None:
+            return
+        self.error(message)
+        self._fail_task = asyncio.get_running_loop().create_task(
+            self.credit_issuer.fail_phase(RuntimeError(message))
+        )
 
     async def handle_credit_return(
         self, credit: Credit, *, error: str | None = None

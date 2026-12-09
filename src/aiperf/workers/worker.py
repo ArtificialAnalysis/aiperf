@@ -1380,6 +1380,7 @@ class Worker(BaseComponentService, ProcessHealthMixin):
             request_latency_ns=credit_context.request_latency_ns,
             inter_token_latency_ns=credit_context.inter_token_latency_ns,
             output_sequence_length=credit_context.output_sequence_length,
+            requested_output_tokens=credit_context.requested_output_tokens,
             worker_id=self.service_id,
         )
         self.execute_async(self.credit_return_push_client.send(credit_return))
@@ -1480,6 +1481,7 @@ class Worker(BaseComponentService, ProcessHealthMixin):
                 request_latency_ns=credit_context.request_latency_ns,
                 inter_token_latency_ns=credit_context.inter_token_latency_ns,
                 output_sequence_length=credit_context.output_sequence_length,
+                requested_output_tokens=credit_context.requested_output_tokens,
                 worker_id=self.service_id,
             )
             await self.credit_return_push_client.send(credit_return)
@@ -1828,6 +1830,9 @@ class Worker(BaseComponentService, ProcessHealthMixin):
             content_perf_ns,
             parsed_responses,
             credit_context.output_sequence_length,
+        )
+        credit_context.requested_output_tokens = (
+            record.request_info.max_tokens if record.request_info else None
         )
 
     def _content_response_perf_ns_for_record(

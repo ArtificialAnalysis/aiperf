@@ -175,8 +175,8 @@ class BaseTransport(AIPerfLifecycleMixin, ABC):
 
         return headers
 
-    def build_url(self, request_info: RequestInfo) -> str:
-        """Build complete URL with query parameters from the request context.
+    def build_url(self, request_info: RequestInfo, path: str | None = None) -> str:
+        """Build complete URL with query parameters from the request context, at ``path`` if given.
 
         Preserves existing query params from base URL and merges with
         endpoint-specific params (endpoint params take precedence).
@@ -187,7 +187,11 @@ class BaseTransport(AIPerfLifecycleMixin, ABC):
         Returns:
             Complete URL with merged query parameters
         """
-        base_url = self.get_url(request_info)
+        base_url = (
+            self.get_url(request_info)
+            if path is None
+            else self.get_url(request_info, path=path)
+        )
         parsed = urlparse(base_url)
 
         # Parse existing query params from URL

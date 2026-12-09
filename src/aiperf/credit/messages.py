@@ -142,6 +142,7 @@ class CreditReturn(
             output sequence length.
         output_sequence_length: Output sequence length in tokens from usage
             data, when available.
+        requested_output_tokens: The request's max_tokens, when it set one.
         worker_id: Returning worker's id. Only stamped on the PUSH/PULL return
             channel (CommAddress.CREDIT_RETURN), where there is no ZMQ envelope
             identity; None on the ROUTER/DEALER path (identity comes from the
@@ -155,6 +156,7 @@ class CreditReturn(
     request_latency_ns: int | None = None
     inter_token_latency_ns: float | None = None
     output_sequence_length: int | None = None
+    requested_output_tokens: int | None = None
     worker_id: str | None = None
 
 

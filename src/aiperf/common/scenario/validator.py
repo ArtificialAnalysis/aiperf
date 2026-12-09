@@ -84,6 +84,8 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
     _apply_timing_mode(run, spec, violations, applied)
     _apply_require_streaming(run, spec, violations, applied)
     _apply_require_ignore_eos(run, spec, violations, applied)
+    apply_forbid_ignore_eos(run, spec, violations, applied)
+    apply_allowed_endpoint_types(run, spec, violations, applied)
     _apply_forbid_ignore_trace_delays(run, spec, violations, applied)
     _apply_use_think_time_only(run, spec, violations, applied)
     _apply_forbid_input_truncation(run, spec, violations, applied)
@@ -276,7 +278,7 @@ def _apply_require_ignore_eos(
     endpoint formatters). Auto-injects when absent; raises when explicitly
     falsy.
     """
-    if not spec.require_ignore_eos:
+    if not (spec.require_ignore_eos or spec.reply_length == "fixed"):
         return
     extra = run.cfg.endpoint.extra
     ignore_eos = extra.get("ignore_eos")
@@ -298,6 +300,63 @@ def _apply_require_ignore_eos(
         )
     else:
         applied.append("ignore_eos")
+
+
+def apply_forbid_ignore_eos(
+    run: BenchmarkRun,
+    spec: ScenarioSpec,
+    violations: list[ScenarioViolation],
+    applied: list[str],
+) -> None:
+    if spec.reply_length != "free":
+        return
+    violations_before = len(violations)
+    extra = run.cfg.endpoint.extra
+    ignore_eos = extra.get("ignore_eos")
+    if ignore_eos is not None and not _is_falsy_extra_input(ignore_eos):
+        violations.append(
+            ScenarioViolation(
+                flag="extra_inputs.ignore_eos",
+                current_value=ignore_eos,
+                required_value=None,
+                message=f"scenario {spec.name!r} lets every reply end where the model stops; "
+                "use agentperf-v2-fixed-replay to replay recorded reply lengths",
+            )
+        )
+    if extra.get("min_tokens") is not None:
+        violations.append(
+            ScenarioViolation(
+                flag="extra_inputs.min_tokens",
+                current_value=extra["min_tokens"],
+                required_value=None,
+                message=f"scenario {spec.name!r} lets every reply end where the model stops",
+            )
+        )
+    if len(violations) == violations_before:
+        applied.append("forbid_ignore_eos")
+
+
+def apply_allowed_endpoint_types(
+    run: BenchmarkRun,
+    spec: ScenarioSpec,
+    violations: list[ScenarioViolation],
+    applied: list[str],
+) -> None:
+    if spec.allowed_endpoint_types is None:
+        return
+    endpoint_type = str(run.cfg.endpoint.type)
+    if endpoint_type not in spec.allowed_endpoint_types:
+        violations.append(
+            ScenarioViolation(
+                flag="--endpoint-type",
+                current_value=endpoint_type,
+                required_value=" or ".join(spec.allowed_endpoint_types),
+                message=f"scenario {spec.name!r} runs on "
+                f"{', '.join(spec.allowed_endpoint_types)}",
+            )
+        )
+    else:
+        applied.append("endpoint_type")
 
 
 def _apply_forbid_ignore_trace_delays(

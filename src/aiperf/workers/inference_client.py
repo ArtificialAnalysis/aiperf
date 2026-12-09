@@ -19,6 +19,7 @@ from aiperf.common.models import (
     RequestRecord,
 )
 from aiperf.common.redact import redact_headers
+from aiperf.endpoints.rendered_chat import RenderedChatEndpoint
 from aiperf.plugin import plugins
 from aiperf.plugin.enums import PluginType, TransportType
 
@@ -122,6 +123,20 @@ class InferenceClient(AIPerfLifecycleMixin):
                 formatted_payload = current_turn.raw_payload
             else:
                 formatted_payload = self.endpoint.format_payload(request_info)
+        rendered_at: tuple[int, int] | None = None
+        if isinstance(self.endpoint, RenderedChatEndpoint):
+            if not isinstance(formatted_payload, dict):
+                raise ValueError(
+                    "rendered_chat renders chat requests, and this one came pre-encoded"
+                )
+            # Timed from here, as a chat request includes rendering
+            rendered_at = (time.perf_counter_ns(), time.time_ns())
+            tokenize_reply = await self.transport.post_json(
+                request_info, self.endpoint.render_path, formatted_payload
+            )
+            formatted_payload = self.endpoint.completion_payload(
+                formatted_payload, tokenize_reply
+            )
         # Canonicalise to bytes and stash on request_info. Two wins: (1) the
         # transport skips its own orjson.dumps on the dict path, (2) the
         # record processor can read the exact wire payload for raw-export.
@@ -140,11 +155,14 @@ class InferenceClient(AIPerfLifecycleMixin):
             wire_payload = formatted_payload if is_multipart else encoded
         else:
             request_info.payload_bytes = formatted_payload
-        return await self.transport.send_request(
+        record = await self.transport.send_request(
             request_info,
             payload=wire_payload,
             first_token_callback=first_token_callback,
         )
+        if rendered_at is not None:
+            record.start_perf_ns, record.timestamp_ns = rendered_at
+        return record
 
     async def _send_request_internal(
         self,
