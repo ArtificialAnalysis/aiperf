@@ -87,6 +87,7 @@ from aiperf.controller.system_controller_models import (
 from aiperf.controller.system_mixins import SignalHandlerMixin
 from aiperf.credit.messages import CreditsCompleteMessage
 from aiperf.exporters.exporter_manager import ExporterFailure, ExporterManager
+from aiperf.metrics.run_checks import check_acceptance_length
 from aiperf.plugin import plugins
 from aiperf.plugin.enums import PluginType, ServiceRunType, ServiceType, UIType
 from aiperf.records.records_manager import ERROR_FATAL_DETAIL_KEY
@@ -2393,6 +2394,15 @@ class SystemController(
             console.width = 100
 
         self._inject_accuracy_results_into_records()
+
+        # Server metrics reach only the controller, so this check is graded here.
+        if results.run_checks is not None:
+            per_request = results.get("spec_decode_token_weighted_acceptance_length")
+            results.run_checks.append(
+                check_acceptance_length(
+                    self._server_metrics_results, per_request and per_request.avg
+                )
+            )
 
         exporter_manager = ExporterManager(
             results=self._profile_results.results,

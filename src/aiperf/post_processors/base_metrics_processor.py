@@ -10,6 +10,7 @@ from aiperf.common.constants import GOOD_REQUEST_COUNT_TAG
 from aiperf.common.enums import MetricFlags, MetricType
 from aiperf.common.environment import Environment
 from aiperf.common.mixins import AIPerfLifecycleMixin
+from aiperf.common.scenario.registry import get_scenario
 from aiperf.metrics.base_metric import BaseMetric
 from aiperf.metrics.metric_registry import MetricRegistry
 
@@ -64,6 +65,9 @@ class BaseMetricsProcessor(AIPerfLifecycleMixin, ABC):
             # schedule-fidelity metrics are only meaningful when dispatch
             # actually follows the schedule.
             disallowed_flags |= MetricFlags.FIXED_SCHEDULE_ONLY
+        scenario = self.run.cfg.scenario
+        if scenario is None or not get_scenario(scenario).run_checks:
+            disallowed_flags |= MetricFlags.RUN_CHECKS_ONLY
 
         # NOTE: We don't filter out INTERNAL metrics here, because they are often required for other metrics
 

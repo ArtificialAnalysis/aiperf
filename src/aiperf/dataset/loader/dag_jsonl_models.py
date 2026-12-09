@@ -127,6 +127,12 @@ class DagTurn(AIPerfBaseModel):
         description="OpenAI-compatible tool definitions. Each entry is a "
         "free-form dict so new tool shapes don't require a loader bump.",
     )
+    output_tokens: int | None = Field(
+        default=None, ge=0, description="Recorded completion tokens; not sent."
+    )
+    input_tokens: int | None = Field(
+        default=None, ge=0, description="Recorded prompt tokens; not sent."
+    )
 
     # --- Everything else (sampling params, vendor tunables) -----------------
     extra: dict[str, Any] | None = Field(

@@ -136,6 +136,7 @@ async def test_kubernetes_export_runtime_begins_processing_before_file_export(
     controller._profile_results.results.records = [MagicMock()]
     controller._profile_results.results.successful_request_count = 1
     controller._profile_results.results.error_request_count = 0
+    controller._profile_results.results.run_checks = None
     controller._inject_accuracy_results_into_records = MagicMock()
     controller._surface_export_failures = MagicMock(return_value=False)
     controller._print_cli_command = MagicMock()

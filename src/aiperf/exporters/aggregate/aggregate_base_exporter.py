@@ -74,6 +74,7 @@ def compute_submission_outcome(
     total_responses: int = 0,
     context_overflow_count: int = 0,
     was_cancelled: bool = False,
+    failed_run_checks: list[str] | None = None,
 ) -> tuple[bool | None, list[str]]:
     """Combine validator outcome with runtime threshold checks into a final verdict.
 
@@ -110,6 +111,8 @@ def compute_submission_outcome(
         was_cancelled: Whether the run was cancelled early (graceful
             Ctrl+C). True flips ``submission_valid`` to False with reason
             ``"run_cancelled"``.
+        failed_run_checks: Names of run checks that failed. Each flips
+            ``submission_valid`` to False with reason ``"run_check_failed:<name>"``.
 
     Returns:
         A ``(submission_valid, reasons)`` tuple suitable for feeding into
@@ -137,6 +140,10 @@ def compute_submission_outcome(
         valid = False
         if RUN_CANCELLED_REASON not in reasons:
             reasons.append(RUN_CANCELLED_REASON)
+
+    if failed_run_checks:
+        valid = False
+        reasons += [f"run_check_failed:{name}" for name in failed_run_checks]
 
     return valid, reasons
 

@@ -11,6 +11,7 @@ from pydantic import ConfigDict, Field, NonNegativeInt
 from aiperf.common.models.base_models import AIPerfBaseModel
 from aiperf.common.models.branch_stats import BranchStats
 from aiperf.common.models.error_models import ErrorDetailsCount
+from aiperf.common.models.run_check_models import RunCheck
 from aiperf.config.config import BenchmarkConfig
 from aiperf.gpu_telemetry.constants import UNKNOWN_GPU_TELEMETRY_PLATFORM
 
@@ -375,4 +376,8 @@ class JsonExportData(AIPerfBaseModel):
             "Its counts sum to total_spec_decode_steps. Present only when spec "
             "decode was active; absent otherwise."
         ),
+    )
+    run_checks: list[RunCheck] | None = Field(
+        default=None,
+        description="End-of-run checks; present only for scenarios that run them.",
     )

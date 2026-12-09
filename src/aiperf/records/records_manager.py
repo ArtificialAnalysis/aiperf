@@ -85,6 +85,7 @@ from aiperf.metrics.cache_reporting_hint import (
     CACHE_REPORTING_HINT,
     usage_without_cache_in_record,
 )
+from aiperf.metrics.run_checks import RunChecksAccumulator
 from aiperf.network_latency.accumulator import NetworkLatencyAccumulator
 from aiperf.plugin import plugins
 from aiperf.plugin.enums import (
@@ -2419,6 +2420,17 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         # all accumulators have summarized, reading peers via the SummaryContext.
         records_results.extend(await self._run_analyzers(summary_ctx))
 
+        run_checks_accumulator = summary_ctx.accumulators.get(
+            AccumulatorType.RUN_CHECKS
+        )
+        run_checks = (
+            run_checks_accumulator.run_checks(
+                self._skipped_context_overflow_counts_by_phase.get(phase, 0)
+            )
+            if isinstance(run_checks_accumulator, RunChecksAccumulator)
+            else None
+        )
+
         # Set by the stall watchdog when it forced finalization on a run that
         # never received all of its records.
         incomplete_reason = self._incomplete_reason
@@ -2449,6 +2461,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 pooled_spec_decode_acceptance_histogram=_pooled_spec_decode_histogram(
                     summary_ctx
                 ),
+                run_checks=run_checks,
             ),
             errors=error_results,
         )
