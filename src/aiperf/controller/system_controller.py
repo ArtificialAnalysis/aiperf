@@ -2397,10 +2397,10 @@ class SystemController(
 
         # Server metrics reach only the controller, so this check is graded here.
         if results.run_checks is not None:
+            per_request = results.get("spec_decode_token_weighted_acceptance_length")
             results.run_checks.append(
                 check_acceptance_length(
-                    self._server_metrics_results,
-                    results.pooled_spec_decode_acceptance_histogram,
+                    self._server_metrics_results, per_request and per_request.avg
                 )
             )
 

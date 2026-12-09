@@ -1156,10 +1156,7 @@ accumulator:
   run_checks:
     class: aiperf.metrics.run_checks:RunChecksAccumulator
     description: |
-      Keeps the per-request figures the end-of-run checks grade: output and
-      prompt tokens against the recording, replies at max_tokens and loops
-      among them, throughput by 5-minute bin, time after the last content
-      chunk, and failed requests. Active only for scenarios that run checks.
+      Sums the per-request figures the end-of-run checks grade.
     metadata:
       record_types: [metric_records]
 
@@ -1456,9 +1453,7 @@ console_exporter:
   run_checks:
     class: aiperf.exporters.console_run_checks_exporter:ConsoleRunChecksExporter
     description: |
-      Console table of the end-of-run checks, each ok, warn, fail or
-      unavailable, and a line naming the failed checks that make the run an
-      invalid submission. Self-disables when the scenario runs no checks.
+      Console table of the end-of-run checks.
 
 # =============================================================================
 # UI Implementations

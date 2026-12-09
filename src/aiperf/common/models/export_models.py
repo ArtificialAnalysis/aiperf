@@ -379,7 +379,5 @@ class JsonExportData(AIPerfBaseModel):
     )
     run_checks: list[RunCheck] | None = Field(
         default=None,
-        description="End-of-run checks on whether the results can be trusted, each "
-        "ok, warn, fail or unavailable. A failed check sets metadata.submission_valid "
-        "to false. Present only for scenarios that run checks.",
+        description="End-of-run checks; present only for scenarios that run them.",
     )

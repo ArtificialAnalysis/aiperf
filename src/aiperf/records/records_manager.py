@@ -2420,7 +2420,6 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         # all accumulators have summarized, reading peers via the SummaryContext.
         records_results.extend(await self._run_analyzers(summary_ctx))
 
-        # The checks read the run_checks accumulator's own per-request figures.
         run_checks_accumulator = summary_ctx.accumulators.get(
             AccumulatorType.RUN_CHECKS
         )
@@ -2428,8 +2427,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             run_checks_accumulator.run_checks(
                 self._skipped_context_overflow_counts_by_phase.get(phase, 0)
             )
-            if phase == CreditPhase.PROFILING
-            and isinstance(run_checks_accumulator, RunChecksAccumulator)
+            if isinstance(run_checks_accumulator, RunChecksAccumulator)
             else None
         )
 

@@ -145,7 +145,7 @@ warn, fail, or unavailable when the run lacks the data it needs. A failed check 
 
 | Check | What it measures | Warn | Fail |
 | --- | --- | --- | --- |
-| `output_vs_recorded` | Output tokens over the recorded reply lengths, summed over the measured replies. Single replies vary widely, so only the run total is judged. | outside 0.85–1.15 | outside 0.7–1.3 |
+| `output_vs_recorded` | Output tokens against the recorded reply lengths, summed over the measured replies. Single replies vary widely, so only the run total is judged. | beyond ±15% | beyond ±30% |
 | `replies_at_cap` | Share of measured replies that reached `max_tokens`. | > 0.5% | > 2% |
 | `output_in_capped_replies` | Share of output tokens in replies that reached `max_tokens`. | > 5% | > 10% |
 | `looping_replies` | Share of measured replies that reached `max_tokens` and whose text zlib shrinks by more than 80%, which marks a loop. | any | > 0.5% |
@@ -155,10 +155,7 @@ warn, fail, or unavailable when the run lacks the data it needs. A failed check 
 | `failed_requests` | Share of requests that failed or overflowed the context, measured or not. Requests cut off by the run's own stop do not count. | > 0.5% | > 1% |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | missing | – |
 
-`output_vs_recorded` and `prompt_vs_recorded` need the recorded token counts on each turn (see below), and
-`prompt_vs_recorded` needs the server to report usage. The throughput bins run from the start of measuring to its stop,
-or below 16 users to the last measured request; a run measured for under 10 minutes has no throughput check.
-`acceptance_length` covers the whole run, not only the measured part.
+`output_vs_recorded` and `prompt_vs_recorded` need the recorded token counts on each turn (see below).
 
 ## Dataset format
 

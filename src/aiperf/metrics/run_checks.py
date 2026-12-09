@@ -2,19 +2,21 @@
 # SPDX-License-Identifier: Apache-2.0
 """End-of-run checks on whether a run's results can be trusted.
 
-Each check grades one figure of the run as ok, warn or fail against fixed limits.
 A failed check makes the run an invalid submission; its results are still written.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from aiperf.analysis.sweepline import throughput_sweep_line
+from aiperf.analysis.sweepline_stats import compute_time_weighted_stats
 from aiperf.common.constants import NANOS_PER_SECOND
 from aiperf.common.enums import CreditPhase, RunCheckStatus
+from aiperf.common.exceptions import PostProcessorDisabled
 from aiperf.common.finite import is_finite_value
 from aiperf.common.models.run_check_models import RunCheck
 from aiperf.common.models.server_metrics_models import (
@@ -31,419 +33,218 @@ if TYPE_CHECKING:
     from aiperf.common.models.server_metrics_models import ServerMetricsResults
     from aiperf.config.resolution.plan import BenchmarkRun
 
-LOOP_COMPRESSION_PCT = 80.0
-THROUGHPUT_BIN_SECONDS = 300
-THROUGHPUT_COLLAPSE_SHARE_OF_MEDIAN = 0.5
 
-ACCEPTANCE_LENGTH_GAUGES = (
-    "sglang:spec_accept_length",
-    "trtllm_spec_decode_acceptance_length",
-)
-
-
-def grade_above(value: float, warn_above: float, fail_above: float) -> RunCheckStatus:
-    """Fail above ``fail_above``, else warn above ``warn_above``."""
-    if value > fail_above:
-        return RunCheckStatus.FAIL
-    if value > warn_above:
-        return RunCheckStatus.WARN
-    return RunCheckStatus.OK
-
-
-def unavailable(name: str, limits: str, detail: str) -> RunCheck:
-    """A check the run lacks the data for."""
+def grade(
+    name: str, value: float | None, warn: float, fail: float, unit: str, detail: str
+) -> RunCheck:
+    """Fail when |value| is above fail, warn above warn; unavailable when None."""
+    if value is None:
+        status = RunCheckStatus.UNAVAILABLE
+    elif abs(value) > fail:
+        status = RunCheckStatus.FAIL
+    elif abs(value) > warn:
+        status = RunCheckStatus.WARN
+    else:
+        status = RunCheckStatus.OK
     return RunCheck(
-        name=name, status=RunCheckStatus.UNAVAILABLE, limits=limits, detail=detail
+        name=name,
+        status=status,
+        value=value,
+        limits=f"warn > {warn:g}{unit}, fail > {fail:g}{unit}",
+        detail=detail,
     )
 
 
-@dataclass(slots=True)
-class MeasuredReply:
-    output_tokens: int
-    max_tokens: int | None
-    compression_pct: float | None
-    """Share of the text zlib removes; set only for replies that reached max_tokens."""
-    request_ns: int
-    after_last_content_ns: int | None
-    """Request time after the last content chunk; None when no chunk carried content."""
-
-    @property
-    def capped(self) -> bool:
-        return self.max_tokens is not None and self.output_tokens >= self.max_tokens
-
-
 class RunChecksAccumulator(BaseMetricsProcessor):
-    """Keeps, for each profiling request, the few figures the run checks need.
+    """Sums, over profiling requests, the figures the run checks grade.
 
-    Records from every lane count toward the throughput check, since load stays at
-    the user count while a lane replays past its slice; the other checks count
-    measured requests only. Active only for scenarios whose spec sets ``run_checks``.
+    Throughput counts every lane's replies, since load stays at the user count while
+    a lane replays past its slice; the other checks count measured replies only.
     """
 
     def __init__(self, run: BenchmarkRun, **kwargs: Any) -> None:
-        super().__init__(run=run, **kwargs)
         scenario = run.cfg.scenario
-        self.enabled = scenario is not None and get_scenario(scenario).run_checks
-        self.recorded_tokens: dict[str, tuple[tuple[int | None, int | None], ...]] = {}
+        if scenario is None or not get_scenario(scenario).run_checks:
+            raise PostProcessorDisabled("The scenario runs no checks.")
+        super().__init__(run=run, **kwargs)
+        self.recorded_tokens: dict[tuple[str, int], tuple[int | None, int | None]] = {}
         self.measured_window_ns: tuple[int, int] | None = None
-
-        self.requests = 0
-        self.failed_requests = 0
-
+        self.totals: Counter[str] = Counter()
         self.measured_starts_ns: list[int] = []
-        self.replies: list[MeasuredReply] = []
-        self.output_vs_recorded: list[tuple[int, int]] = []
-        self.prompt_vs_recorded: list[tuple[int, int]] = []
         # (first token ns, end ns, output tokens) for every successful reply
-        self.decode_spans: list[tuple[int, int, int]] = []
+        self.decode_spans: list[tuple[float, float, float]] = []
 
     def on_dataset_configured(self, metadata: DatasetMetadata) -> None:
-        """Index each turn's recorded token counts by conversation."""
         self.recorded_tokens = {
-            conversation.conversation_id: tuple(
-                (None, None)
-                if turn.recorded_tokens is None
-                else (
-                    turn.recorded_tokens.output_tokens,
-                    turn.recorded_tokens.input_tokens,
-                )
-                for turn in conversation.turns
+            (conversation.conversation_id, index): (
+                turn.recorded_output_tokens,
+                turn.recorded_input_tokens,
             )
             for conversation in metadata.conversations
-            if any(turn.recorded_tokens is not None for turn in conversation.turns)
+            for index, turn in enumerate(conversation.turns)
+            if turn.recorded_output_tokens or turn.recorded_input_tokens
         }
 
     def set_loop_slice_times(self, times: LoopSliceTimes) -> None:
         self.measured_window_ns = times.measured_window_ns
 
     async def process_record(self, record: MetricRecordsData) -> None:
-        metadata = record.metadata
-        if not self.enabled or metadata.benchmark_phase != CreditPhase.PROFILING:
-            return
+        metadata, metrics, totals = record.metadata, record.metrics, self.totals
         # A request cut off by the run's own stop is not a server failure.
-        if metadata.was_cancelled:
+        if metadata.benchmark_phase != CreditPhase.PROFILING or metadata.was_cancelled:
             return
-        self.requests += 1
+        totals["requests"] += 1
         if not record.valid:
-            self.failed_requests += 1
+            totals["failed_requests"] += 1
             return
-
-        metrics = record.metrics
         output_tokens = metrics.get("output_sequence_length")
         ttft_ns = metrics.get("time_to_first_token")
         if output_tokens is not None and ttft_ns is not None:
             self.decode_spans.append(
                 (
-                    metadata.request_start_ns + int(ttft_ns),
+                    metadata.request_start_ns + ttft_ns,
                     metadata.request_end_ns,
-                    int(output_tokens),
+                    output_tokens,
                 )
             )
         if metadata.outside_slice or output_tokens is None:
             return
 
         self.measured_starts_ns.append(metadata.request_start_ns)
-        request_ns = metadata.request_end_ns - metadata.request_start_ns
+        totals["replies"] += 1
+        totals["output_tokens"] += output_tokens
+        max_tokens = metrics.get("requested_osl")
+        if max_tokens is not None and output_tokens >= max_tokens:
+            totals["capped_replies"] += 1
+            totals["capped_tokens"] += output_tokens
+            totals["looping_replies"] += metrics.get("capped_reply_compression", 0) > 80
         latency_ns = metrics.get("request_latency")
-        self.replies.append(
-            MeasuredReply(
-                output_tokens=int(output_tokens),
-                max_tokens=metrics.get("requested_osl"),
-                compression_pct=metrics.get("capped_reply_compression"),
-                request_ns=request_ns,
-                after_last_content_ns=None
-                if latency_ns is None
-                else max(0, request_ns - int(latency_ns)),
-            )
-        )
+        if latency_ns is not None:
+            request_ns = metadata.request_end_ns - metadata.request_start_ns
+            totals["request_ns"] += request_ns
+            totals["after_last_content_ns"] += max(0, request_ns - latency_ns)
 
-        turns = self.recorded_tokens.get(metadata.conversation_id or "")
-        if turns is None or metadata.turn_index is None:
-            return
-        if not 0 <= metadata.turn_index < len(turns):
-            return
-        recorded_output, recorded_input = turns[metadata.turn_index]
+        recorded_output, recorded_input = self.recorded_tokens.get(
+            (metadata.conversation_id, metadata.turn_index), (None, None)
+        )
         if recorded_output:
+            totals["compared_output_tokens"] += output_tokens
             # A recorded reply can exceed this turn's max_tokens.
-            max_tokens = self.replies[-1].max_tokens
-            if max_tokens is not None:
-                recorded_output = min(recorded_output, max_tokens)
-            self.output_vs_recorded.append((int(output_tokens), recorded_output))
+            totals["recorded_output_tokens"] += min(
+                recorded_output, max_tokens or recorded_output
+            )
         prompt_tokens = metrics.get("usage_prompt_tokens")
         if recorded_input and prompt_tokens is not None:
-            self.prompt_vs_recorded.append((int(prompt_tokens), recorded_input))
+            totals["served_prompt_tokens"] += prompt_tokens
+            totals["recorded_prompt_tokens"] += recorded_input
 
     async def summarize(self, ctx: Any = None) -> list[MetricResult]:
         return []
 
-    def run_checks(self, context_overflow_count: int) -> list[RunCheck] | None:
-        """Grade the run. None when the scenario does not run checks."""
-        if not self.enabled:
-            return None
-        return [
-            self.check_output_vs_recorded(),
-            *self.check_capped_replies(),
-            self.check_looping_replies(),
-            self.check_throughput_collapse(),
-            self.check_time_after_last_content(),
-            self.check_prompt_vs_recorded(),
-            self.check_failed_requests(context_overflow_count),
-        ]
+    def run_checks(self, context_overflow_count: int) -> list[RunCheck]:
+        totals = self.totals
 
-    def check_output_vs_recorded(self) -> RunCheck:
-        name = "output_vs_recorded"
-        limits = "warn outside 0.85-1.15, fail outside 0.7-1.3"
-        if not self.output_vs_recorded:
-            return unavailable(name, limits, "The dataset records no reply lengths.")
-        output, recorded = np.array(self.output_vs_recorded).sum(axis=0)
-        ratio = float(output / recorded)
-        if not 0.7 <= ratio <= 1.3:
-            status = RunCheckStatus.FAIL
-        elif not 0.85 <= ratio <= 1.15:
-            status = RunCheckStatus.WARN
-        else:
-            status = RunCheckStatus.OK
-        return RunCheck(
-            name=name,
-            status=status,
-            value=ratio,
-            limits=limits,
-            detail=f"{ratio:.3f} x the recording: {output:,} output tokens against "
-            f"{recorded:,} recorded, over {len(self.output_vs_recorded):,} measured "
-            "replies.",
-        )
-
-    def check_capped_replies(self) -> tuple[RunCheck, RunCheck]:
-        reply_name, token_name = "replies_at_cap", "output_in_capped_replies"
-        reply_limits, token_limits = "warn > 0.5%, fail > 2%", "warn > 5%, fail > 10%"
-        if not self.replies:
-            return (
-                unavailable(reply_name, reply_limits, "No measured replies."),
-                unavailable(token_name, token_limits, "No measured replies."),
-            )
-        capped = [reply for reply in self.replies if reply.capped]
-        reply_share = 100.0 * len(capped) / len(self.replies)
-        capped_tokens = sum(reply.output_tokens for reply in capped)
-        total_tokens = sum(reply.output_tokens for reply in self.replies)
-        token_share = 100.0 * capped_tokens / total_tokens if total_tokens else 0.0
-        return (
-            RunCheck(
-                name=reply_name,
-                status=grade_above(reply_share, 0.5, 2.0),
-                value=reply_share,
-                limits=reply_limits,
-                detail=f"{reply_share:.2f}%: {len(capped):,} of {len(self.replies):,} "
-                "measured replies reached max_tokens.",
-            ),
-            RunCheck(
-                name=token_name,
-                status=grade_above(token_share, 5.0, 10.0),
-                value=token_share,
-                limits=token_limits,
-                detail=f"{token_share:.1f}%: {capped_tokens:,} of {total_tokens:,} "
-                "output tokens were in replies that reached max_tokens.",
-            ),
-        )
-
-    def check_looping_replies(self) -> RunCheck:
-        name = "looping_replies"
-        limits = f"warn on any, fail > 0.5% of replies; a loop is a capped reply zlib shrinks by > {LOOP_COMPRESSION_PCT:.0f}%"
-        if not self.replies:
-            return unavailable(name, limits, "No measured replies.")
-        loops = sum(
-            1
-            for reply in self.replies
-            if reply.capped
-            and reply.compression_pct is not None
-            and reply.compression_pct > LOOP_COMPRESSION_PCT
-        )
-        share = 100.0 * loops / len(self.replies)
-        if share > 0.5:
-            status = RunCheckStatus.FAIL
-        elif loops:
-            status = RunCheckStatus.WARN
-        else:
-            status = RunCheckStatus.OK
-        return RunCheck(
-            name=name,
-            status=status,
-            value=share,
-            limits=limits,
-            detail=f"{share:.2f}%: {loops:,} of {len(self.replies):,} measured "
-            "replies looped.",
-        )
-
-    def check_throughput_collapse(self) -> RunCheck:
-        name = "throughput_collapse"
-        limits = (
-            "warn on any 5-minute bin under 50% of the median bin, fail on 3 or more"
-        )
-        if not self.measured_starts_ns:
-            return unavailable(name, limits, "No measured replies.")
-        # The window ends where measuring stopped, or below 16 users where the last
-        # measured request went out; after that the load drains.
+        # Count 5-minute bins of output throughput under half the median bin; below
+        # 16 users the window ends at the last measured request.
         start_ns, end_ns = self.measured_window_ns or (
-            min(self.measured_starts_ns),
-            max(self.measured_starts_ns),
+            min(self.measured_starts_ns, default=0),
+            max(self.measured_starts_ns, default=0),
         )
-        bin_ns = THROUGHPUT_BIN_SECONDS * NANOS_PER_SECOND
-        bin_count = (end_ns - start_ns) // bin_ns
-        if bin_count < 2:
-            return unavailable(
-                name, limits, "Measuring lasted under two 5-minute bins."
+        bin_ns = 300 * NANOS_PER_SECOND
+        bin_count = int((end_ns - start_ns) // bin_ns)
+        low_bins, throughput_detail = None, "Measuring lasted under two 5-minute bins."
+        if bin_count >= 2:
+            spans = np.array(self.decode_spans, dtype=np.float64).reshape(-1, 3)
+            times, rates = throughput_sweep_line(*spans.T)
+            bin_rates = np.array(
+                [
+                    compute_time_weighted_stats(
+                        times, rates, start_ns + i * bin_ns, start_ns + (i + 1) * bin_ns
+                    ).avg
+                    for i in range(bin_count)
+                ]
             )
-        # Each reply's output tokens are spread evenly from its first token to its end.
-        edges = start_ns + bin_ns * np.arange(bin_count + 1, dtype=np.float64)
-        spans = np.array(self.decode_spans, dtype=np.float64).reshape(-1, 3)
-        first_ns, last_ns, output_tokens = spans[spans[:, 1] > spans[:, 0]].T
-        overlap_ns = np.clip(
-            np.minimum(edges[1:], last_ns[:, None])
-            - np.maximum(edges[:-1], first_ns[:, None]),
-            0,
-            None,
-        )
-        tokens = (overlap_ns * (output_tokens / (last_ns - first_ns))[:, None]).sum(
-            axis=0
-        )
-        median = float(np.median(tokens))
-        low_bins = int((tokens < THROUGHPUT_COLLAPSE_SHARE_OF_MEDIAN * median).sum())
-        if low_bins >= 3:
-            status = RunCheckStatus.FAIL
-        elif low_bins:
-            status = RunCheckStatus.WARN
-        else:
-            status = RunCheckStatus.OK
-        return RunCheck(
-            name=name,
-            status=status,
-            value=float(low_bins),
-            limits=limits,
-            detail=f"{low_bins} of {bin_count} bins under half the median of "
-            f"{median / THROUGHPUT_BIN_SECONDS:,.0f} output tokens/s.",
-        )
+            median = float(np.median(bin_rates))
+            low_bins = int((bin_rates < 0.5 * median).sum())
+            throughput_detail = (
+                f"{low_bins} of {bin_count} bins under half the median of "
+                f"{median * NANOS_PER_SECOND:,.0f} output tokens/s."
+            )
 
-    def check_time_after_last_content(self) -> RunCheck:
-        name = "time_after_last_content"
-        limits = "warn > 2%, fail > 10% of request time"
-        timed = [
-            (reply.request_ns, reply.after_last_content_ns)
-            for reply in self.replies
-            if reply.after_last_content_ns is not None
+        replies, capped = totals["replies"], totals["capped_replies"]
+        output, capped_output = totals["output_tokens"], totals["capped_tokens"]
+        loops = totals["looping_replies"]
+        served_output = totals["compared_output_tokens"]
+        recorded_output = totals["recorded_output_tokens"]
+        served_prompt = totals["served_prompt_tokens"]
+        recorded_prompt = totals["recorded_prompt_tokens"]
+        request_s = totals["request_ns"] / NANOS_PER_SECOND
+        tail_s = totals["after_last_content_ns"] / NANOS_PER_SECOND
+        failed = totals["failed_requests"] + context_overflow_count
+        requests = totals["requests"] + context_overflow_count
+        # fmt: off
+        shares = [  # (name, part, whole, warn %, fail %, detail)
+            ("output_vs_recorded", served_output - recorded_output, recorded_output, 15, 30, f"{served_output:,.0f} output tokens against {recorded_output:,.0f} recorded."),
+            ("replies_at_cap", capped, replies, 0.5, 2, f"{capped:,.0f} of {replies:,.0f} measured replies reached max_tokens."),
+            ("output_in_capped_replies", capped_output, output, 5, 10, f"{capped_output:,.0f} of {output:,.0f} output tokens were in capped replies."),
+            ("looping_replies", loops, replies, 0, 0.5, f"{loops:,.0f} of {replies:,.0f} measured replies looped."),
+            ("time_after_last_content", tail_s, request_s, 2, 10, f"{tail_s:,.1f} s of {request_s:,.1f} s came after the last content chunk."),
+            ("prompt_vs_recorded", served_prompt - recorded_prompt, recorded_prompt, 3, 10, f"{served_prompt:,.0f} prompt tokens against {recorded_prompt:,.0f} recorded."),
+            ("failed_requests", failed, requests, 0.5, 1, f"{failed:,.0f} of {requests:,.0f} requests failed, {context_overflow_count:,.0f} on context overflow."),
         ]
-        if not timed:
-            return unavailable(name, limits, "No measured replies with content.")
-        request_ns, tail_ns = np.array(timed, dtype=np.float64).sum(axis=0)
-        share = 100.0 * float(tail_ns / request_ns) if request_ns else 0.0
-        return RunCheck(
-            name=name,
-            status=grade_above(share, 2.0, 10.0),
-            value=share,
-            limits=limits,
-            detail=f"{share:.2f}%: {tail_ns / NANOS_PER_SECOND:,.1f} s of "
-            f"{request_ns / NANOS_PER_SECOND:,.1f} s of measured request time came "
-            "after the last content chunk.",
+        # fmt: on
+        checks = [
+            grade(name, 100 * part / whole if whole else None, warn, fail, "%", detail)
+            for name, part, whole, warn, fail, detail in shares
+        ]
+        checks.insert(
+            4, grade("throughput_collapse", low_bins, 0, 2, " bins", throughput_detail)
         )
-
-    def check_prompt_vs_recorded(self) -> RunCheck:
-        name = "prompt_vs_recorded"
-        limits = "warn beyond 3%, fail beyond 10% either way"
-        if not self.prompt_vs_recorded:
-            return unavailable(
-                name,
-                limits,
-                "The dataset records no prompt lengths, or the server reports no usage.",
-            )
-        served, recorded = np.array(self.prompt_vs_recorded).sum(axis=0)
-        difference = 100.0 * float(served / recorded - 1.0)
-        return RunCheck(
-            name=name,
-            status=grade_above(abs(difference), 3.0, 10.0),
-            value=difference,
-            limits=limits,
-            detail=f"{difference:+.1f}%: the server counted {served:,} prompt tokens "
-            f"against {recorded:,} recorded, over {len(self.prompt_vs_recorded):,} "
-            "measured requests.",
-        )
-
-    def check_failed_requests(self, context_overflow_count: int) -> RunCheck:
-        name = "failed_requests"
-        limits = "warn > 0.5%, fail > 1%"
-        total = self.requests + context_overflow_count
-        if not total:
-            return unavailable(name, limits, "No requests.")
-        failed = self.failed_requests + context_overflow_count
-        share = 100.0 * failed / total
-        return RunCheck(
-            name=name,
-            status=grade_above(share, 0.5, 1.0),
-            value=share,
-            limits=limits,
-            detail=f"{share:.2f}%: {failed:,} of {total:,} requests failed, "
-            f"{context_overflow_count:,} of them on context overflow.",
-        )
+        return checks
 
 
 def check_acceptance_length(
     server_metrics_results: ServerMetricsResults | None,
-    pooled_acceptance_histogram: dict[int, int] | None,
+    per_request_length: float | None,
 ) -> RunCheck:
     """Warn when neither the server's metrics nor its replies give an acceptance length."""
-    name = "acceptance_length"
-    limits = "warn when missing"
-    found: list[tuple[float, str]] = []
-    steps = sum((pooled_acceptance_histogram or {}).values())
-    if steps:
-        found.append(
-            (
-                sum((j + 1) * n for j, n in pooled_acceptance_histogram.items())
-                / steps,
-                "per-request stats",
-            )
-        )
-    summaries = (
-        server_metrics_results.endpoint_summaries
-        if server_metrics_results is not None
-        else None
-    ) or {}
-    for summary in summaries.values():
-        for metric_name in ACCEPTANCE_LENGTH_GAUGES:
-            metric = summary.metrics.get(metric_name)
-            if not isinstance(metric, GaugeMetricData):
-                continue
-            averages = [
-                series.stats.avg
-                for series in metric.series
-                if series.stats is not None
-                and is_finite_value(series.stats.avg)
-                and series.stats.avg > 0
-            ]
-            if averages:
-                found.append((sum(averages) / len(averages), metric_name))
+    found = [(per_request_length, "per-request stats")] if per_request_length else []
+    summaries = server_metrics_results and server_metrics_results.endpoint_summaries
+    for summary in (summaries or {}).values():
+        for name in (
+            "sglang:spec_accept_length",
+            "trtllm_spec_decode_acceptance_length",
+        ):
+            metric = summary.metrics.get(name)
+            if isinstance(metric, GaugeMetricData):
+                averages = [
+                    s.stats.avg
+                    for s in metric.series
+                    if s.stats and is_finite_value(s.stats.avg) and s.stats.avg > 0
+                ]
+                if averages:
+                    found.append((sum(averages) / len(averages), name))
         accepted = summary.metrics.get("vllm:spec_decode_num_accepted_tokens")
         drafts = summary.metrics.get("vllm:spec_decode_num_drafts")
         if isinstance(accepted, CounterMetricData) and isinstance(
             drafts, CounterMetricData
         ):
-            accepted_total = sum(s.stats.total or 0 for s in accepted.series if s.stats)
             draft_total = sum(s.stats.total or 0 for s in drafts.series if s.stats)
             if draft_total:
+                accepted_total = sum(
+                    s.stats.total or 0 for s in accepted.series if s.stats
+                )
                 found.append(
                     (1.0 + accepted_total / draft_total, "vllm:spec_decode counters")
                 )
-    if not found:
-        return RunCheck(
-            name=name,
-            status=RunCheckStatus.WARN,
-            limits=limits,
-            detail="Neither the server's metrics nor its replies gave a "
-            "speculative-decoding acceptance length.",
-        )
-    length, source = found[0]
+    length, source = found[0] if found else (None, "")
     return RunCheck(
-        name=name,
-        status=RunCheckStatus.OK,
+        name="acceptance_length",
+        status=RunCheckStatus.OK if found else RunCheckStatus.WARN,
         value=length,
-        limits=limits,
+        limits="warn when missing",
         detail=f"{length:.2f} tokens per verify step, from {source}, over the whole "
-        "profiling phase.",
+        "profiling phase."
+        if found
+        else "No acceptance length in the server's metrics or replies.",
     )

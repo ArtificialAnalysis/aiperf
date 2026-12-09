@@ -128,16 +128,10 @@ class DagTurn(AIPerfBaseModel):
         "free-form dict so new tool shapes don't require a loader bump.",
     )
     output_tokens: int | None = Field(
-        default=None,
-        ge=0,
-        description="Completion tokens of the recorded reply to this turn, as the "
-        "recording server counted them. Not sent; run checks compare against it.",
+        default=None, ge=0, description="Recorded completion tokens; not sent."
     )
     input_tokens: int | None = Field(
-        default=None,
-        ge=0,
-        description="Prompt tokens of the recorded request for this turn, as the "
-        "recording server counted them. Not sent; run checks compare against it.",
+        default=None, ge=0, description="Recorded prompt tokens; not sent."
     )
 
     # --- Everything else (sampling params, vendor tunables) -----------------

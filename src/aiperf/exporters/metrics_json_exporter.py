@@ -228,9 +228,7 @@ class MetricsJsonExporter(MetricsBaseExporter):
         if spec_decode_histogram is not None:
             export_data.pooled_spec_decode_acceptance_histogram = spec_decode_histogram
 
-        run_checks = getattr(self._results, "run_checks", None)
-        if run_checks is not None:
-            export_data.run_checks = run_checks
+        export_data.run_checks = getattr(self._results, "run_checks", None)
 
     def _prepare_metrics_for_json(
         self, metric_results: Iterable[MetricResult]

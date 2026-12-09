@@ -19,12 +19,11 @@ STATUS_STYLES = {
 
 
 class ConsoleRunChecksExporter(AIPerfLoggerMixin):
-    """Prints the end-of-run checks, and names the failed ones that make the run an invalid submission."""
+    """Prints the end-of-run checks."""
 
     def __init__(self, exporter_config: ExporterConfig, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        results = exporter_config.results
-        run_checks = results.run_checks if results is not None else None
+        run_checks = getattr(exporter_config.results, "run_checks", None)
         if not run_checks:
             raise ConsoleExporterDisabled("The scenario runs no checks.")
         self.run_checks = run_checks
@@ -45,14 +44,6 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
             )
         console.print()
         console.print(table)
-        failed = [
-            check.name
-            for check in self.run_checks
-            if check.status == RunCheckStatus.FAIL
-        ]
-        if failed:
-            console.print(
-                f"[bold red]Not a valid submission: {', '.join(failed)} failed. "
-                "The results are written, with submission_valid false.[/bold red]"
-            )
+        if any(check.status == RunCheckStatus.FAIL for check in self.run_checks):
+            console.print("[bold red]A failed check makes this run invalid.[/bold red]")
         console.file.flush()

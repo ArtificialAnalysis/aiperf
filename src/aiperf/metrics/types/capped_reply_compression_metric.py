@@ -14,17 +14,17 @@ from aiperf.metrics.types.output_sequence_length_metric import (
 
 
 class CappedReplyCompressionMetric(BaseRecordMetric[float]):
-    """Share of a capped reply's text that zlib removes; a degenerate loop compresses by 80% or more.
-
-    Only replies that reached ``max_tokens`` get a value. The text is the reply's
-    reasoning, content and tool calls together.
-    """
+    """Share of a capped reply's text that zlib removes; loops compress by over 80%."""
 
     tag = "capped_reply_compression"
     header = "Capped Reply Compression"
     short_header = "Capped Compression"
     unit = GenericMetricUnit.PERCENT
-    flags = MetricFlags.PRODUCES_TOKENS_ONLY | MetricFlags.INTERNAL
+    flags = (
+        MetricFlags.PRODUCES_TOKENS_ONLY
+        | MetricFlags.INTERNAL
+        | MetricFlags.RUN_CHECKS_ONLY
+    )
     console_group = MetricConsoleGroup.NONE
     required_metrics = {RequestedOSLMetric.tag, OutputSequenceLengthMetric.tag}
 
@@ -33,6 +33,8 @@ class CappedReplyCompressionMetric(BaseRecordMetric[float]):
         record: ParsedResponseRecord,
         record_metrics: MetricRecordDict,
     ) -> float:
+        if record.request.request_info and record.request.request_info.outside_slice:
+            raise NoMetricValue("Request sent for load, not measurement.")
         if record_metrics.get_or_raise(
             OutputSequenceLengthMetric
         ) < record_metrics.get_or_raise(RequestedOSLMetric):

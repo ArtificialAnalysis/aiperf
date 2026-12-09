@@ -29,7 +29,6 @@ def __getattr__(name: str) -> float:
 
 CONTEXT_OVERFLOW_REASON = "context_overflow_rate_exceeded"
 RUN_CANCELLED_REASON = "run_cancelled"
-RUN_CHECK_FAILED_REASON_PREFIX = "run_check_failed:"
 
 
 def _build_run_metadata_dict(
@@ -142,11 +141,9 @@ def compute_submission_outcome(
         if RUN_CANCELLED_REASON not in reasons:
             reasons.append(RUN_CANCELLED_REASON)
 
-    for name in failed_run_checks or []:
+    if failed_run_checks:
         valid = False
-        reason = f"{RUN_CHECK_FAILED_REASON_PREFIX}{name}"
-        if reason not in reasons:
-            reasons.append(reason)
+        reasons += [f"run_check_failed:{name}" for name in failed_run_checks]
 
     return valid, reasons
 

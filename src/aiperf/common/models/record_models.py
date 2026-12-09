@@ -524,8 +524,7 @@ class ProfileResults(AIPerfBaseModel):
     )
     run_checks: list[RunCheck] | None = Field(
         default=None,
-        description="End-of-run checks on whether the results can be trusted. None "
-        "when the scenario runs none. A failed check makes the run an invalid submission.",
+        description="End-of-run checks; None when the scenario runs none.",
     )
 
     def get(self, tag: MetricTagT) -> MetricResult | None:
