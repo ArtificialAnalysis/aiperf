@@ -36,11 +36,15 @@ from aiperf.common.exceptions import InvalidInferenceResultError
 from aiperf.common.finite import FiniteFloat
 from aiperf.common.models.base_models import AIPerfBaseModel
 from aiperf.common.models.branch_stats import BranchStats
-from aiperf.common.models.dataset_models import Turn
+from aiperf.common.models.dataset_models import DatasetSource, RecordedTokens, Turn
 from aiperf.common.models.error_models import ErrorDetails, ErrorDetailsCount
 from aiperf.common.models.export_models import JsonMetricResult, TelemetryExportData
 from aiperf.common.models.model_endpoint_info import ModelEndpointInfo
-from aiperf.common.models.run_check_models import RunCheck, RunStop
+from aiperf.common.models.run_check_models import (
+    RunCheck,
+    RunDiagnostics,
+    RunStop,
+)
 from aiperf.common.models.server_metrics_models import ServerMetricsResults
 from aiperf.common.models.spec_decode_models import SpecDecodeAcceptanceRecord
 from aiperf.common.models.trace_models import BaseTraceData, TraceDataExport
@@ -163,6 +167,19 @@ class MetricValue(AIPerfBaseModel):
     unit: str
 
 
+class ReplyEnd(AIPerfBaseModel):
+    """The cap a reply was sent with and why the server stopped it."""
+
+    max_tokens: int | None = Field(
+        default=None, ge=1, description="The output cap sent with the request."
+    )
+    finish_reason: str | None = Field(
+        default=None,
+        description="Why the server stopped the reply, e.g. 'stop', 'length' or "
+        "'tool_calls'. None when the server reported none.",
+    )
+
+
 class MetricRecordMetadata(AIPerfBaseModel):
     """The metadata of a metric record for export."""
 
@@ -186,6 +203,15 @@ class MetricRecordMetadata(AIPerfBaseModel):
     turn_index: int | None = Field(
         default=None,
         description="The index of the turn in the conversation (if applicable). This can be used to lookup the original request data from the inputs.json file.",
+    )
+    reply_end: ReplyEnd = Field(
+        default_factory=ReplyEnd,
+        description="The cap the reply was sent with and why the server stopped it.",
+    )
+    recorded_tokens: RecordedTokens | None = Field(
+        default=None,
+        description="Token counts of the recorded request and reply this turn replays, "
+        "when the dataset records them.",
     )
     source_trace_id: str | None = Field(
         default=None,
@@ -539,6 +565,15 @@ class ProfileResults(AIPerfBaseModel):
     run_stop: RunStop | None = Field(
         default=None,
         description="Why the run was stopped before its end; None when it ran to its end.",
+    )
+    run_diagnostics: RunDiagnostics | None = Field(
+        default=None,
+        description="Figures behind the run checks; None when the scenario runs none.",
+    )
+    dataset_source: DatasetSource | None = Field(
+        default=None,
+        description="The exact dataset file the run loaded, for loaders that download "
+        "one from Hugging Face.",
     )
 
     def get(self, tag: MetricTagT) -> MetricResult | None:
@@ -994,6 +1029,11 @@ class RecordContext(AIPerfBaseModel):
         description="``max_tokens`` from the originating turn. Populated at record-enrichment "
         "time so the record processor reads it directly off the record without the full ``turns`` "
         "list on the wire.",
+    )
+    recorded_tokens: RecordedTokens | None = Field(
+        default=None,
+        description="``recorded_tokens`` from the originating turn. Populated at "
+        "record-enrichment time, like ``max_tokens``.",
     )
     audio_duration_seconds: float | None = Field(
         default=None,
@@ -1654,6 +1694,9 @@ class ParsedResponseRecord:
     (no payload); the request produced multiple sequences (``n > 1``, which is
     suppressed); no registered adapter recognized the payload; or the payload
     was malformed and the adapter rejected it."""
+
+    finish_reason: str | None = None
+    """Why the server stopped the reply, read from the raw responses before they are freed."""
 
     @cached_property
     def final_usage(self) -> Usage | None:

@@ -68,6 +68,7 @@ from aiperf.common.models import (
     TimesliceResult,
     WorkerProcessingStats,
 )
+from aiperf.common.models.dataset_models import DatasetSource
 from aiperf.common.models.run_check_models import RunStop
 from aiperf.common.results_markers import CHECKPOINTS_DIR_NAME
 from aiperf.common.scenario.registry import SCENARIOS
@@ -714,6 +715,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         # for non-DAG runs. The top-level profile summary spans every concrete
         # profiling phase, so its branch counters do too.
         self._latest_branch_stats: BranchStats | None = None
+        self._dataset_source: DatasetSource | None = None
 
         # Per-concrete-phase BranchStats snapshots. The index is part of the
         # key because named phase lists may contain several profiling phases.
@@ -1431,6 +1433,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         for handler in (*self._accumulators.values(), *self._stream_exporters.values()):
             if hasattr(handler, "on_dataset_configured"):
                 handler.on_dataset_configured(message.metadata)
+        self._dataset_source = message.metadata.source
         self._dataset_configured_event.set()
 
     @on_message(MessageType.CREDIT_PHASE_START)
@@ -2461,12 +2464,16 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         run_checks_accumulator = summary_ctx.accumulators.get(
             AccumulatorType.RUN_CHECKS
         )
+        runs_checks = isinstance(run_checks_accumulator, RunChecksAccumulator)
         run_checks = (
             run_checks_accumulator.run_checks(
                 self._skipped_context_overflow_counts_by_phase.get(phase, 0)
             )
-            if isinstance(run_checks_accumulator, RunChecksAccumulator)
+            if runs_checks
             else None
+        )
+        run_diagnostics = (
+            run_checks_accumulator.run_diagnostics() if runs_checks else None
         )
 
         # Set by the stall watchdog when it forced finalization on a run that
@@ -2502,6 +2509,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 run_checks=run_checks,
                 measuring_start_s=self.measuring_start_s,
                 run_stop=self.run_stop,
+                run_diagnostics=run_diagnostics,
+                dataset_source=self._dataset_source,
             ),
             errors=error_results,
         )

@@ -143,9 +143,13 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   `metadata.submission_invalid_reasons`. The reasons are `first_reply_cap` and `dead_server`.
 - `profile_export.jsonl` keeps every request. Requests with `outside_slice: true` were sent for load, or before measuring
   started, and are not in the results. Measured requests carry `slice_lane`. Every request carries `lane`, the user that
-  sent it, numbered from 0.
+  sent it, numbered from 0. Each request's `metadata` also carries `reply_end`, the `max_tokens` it was sent with and
+  the server's `finish_reason`, and `recorded_tokens`, the recorded prompt and reply token counts of its turn.
 - A request that overflowed the server's context is in `profile_export.jsonl` with `context_overflow_skip: true` and
   its error. It counts in the `failed_requests` check and the overflow rate, and in no latency or token figure.
+- `profile_export_aiperf.json` names exactly what ran. `metadata.dataset` gives the file, the commit of the dataset repo it
+  came from (`hf_revision`) and the file's `file_sha256`. `metadata.aiperf_git_commit` gives aiperf's commit when it runs
+  from a git checkout, ending in `-dirty` when the checkout has local edits.
 
 The log shows how a run ended. `Loop: measured for 3600 s` means measuring stopped at 60 minutes; the warning
 `Loop: stopped with ... slices unfinished` that follows it is expected. `Loop: lane ... passed its slice, 0 left` means
@@ -173,7 +177,20 @@ warn, fail, or unavailable when the run lacks the data it needs. A failed check 
 | `failed_requests` | Share of requests that failed or overflowed the context, measured or not. Requests cut off by the run's own stop do not count. | > 0.5% | > 1% |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | missing | – |
 
-`output_vs_recorded` and `prompt_vs_recorded` need the recorded token counts on each turn (see below).
+`output_vs_recorded` and `prompt_vs_recorded` need the recorded token counts on each turn (see below). When
+`acceptance_length` is missing, its detail says whether no server metrics were collected, the metrics URL was
+unreachable, or the metrics had no acceptance-length series.
+
+Two outputs help explain a failed check:
+
+- `run_diagnostics` in `profile_export_aiperf.json` compares the measured replies with the recording on the same turns:
+  the median, 90th and 99th percentile reply lengths and the shares of 2,048 and 4,096 tokens or more, for both. It also
+  counts the capped replies whose recorded reply reached `max_tokens` too, and where the capped replies were cut off:
+  in reasoning, the answer or a tool call. Lengths that match the recording up to the 90th percentile mean the server
+  reasons like the recorded model, and capped replies come from its run-to-run variation.
+- `profile_export_capped_replies.jsonl` has one line per reply that reached `max_tokens`, measured or not: its turn,
+  `max_tokens`, output and reasoning tokens, the recorded reply length, `finish_reason`, where it was cut off, how much
+  zlib shrinks its text, and the last 2,000 characters of its text. Read it to tell long reasoning from a loop.
 
 ## Dataset format
 

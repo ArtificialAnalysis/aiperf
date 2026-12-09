@@ -5,12 +5,15 @@
 from __future__ import annotations
 
 import asyncio
+import re
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from huggingface_hub import hf_hub_download
 
 from aiperf.common.exceptions import DatasetLoaderError
 from aiperf.common.models import Conversation
+from aiperf.common.models.dataset_models import DatasetSource
 from aiperf.dataset.loader.dag_jsonl import DagJsonlLoader
 from aiperf.plugin.enums import DatasetSamplingStrategy
 
@@ -44,6 +47,7 @@ class AgentPerfV2Loader:
         self.run = run
         self.hf_dataset_name = hf_dataset_name
         self.filename = f"{hf_subset}.dag.jsonl"
+        self.source: DatasetSource | None = None
         self._dag: DagJsonlLoader | None = None
 
     @classmethod
@@ -51,14 +55,23 @@ class AgentPerfV2Loader:
         return DatasetSamplingStrategy.SEQUENTIAL
 
     async def load_dataset(self) -> dict[str, list[Conversation]]:
-        """Side effects: downloads the file into the Hugging Face cache."""
-        path = await asyncio.to_thread(
-            hf_hub_download,
-            repo_id=self.hf_dataset_name,
-            filename=self.filename,
-            repo_type="dataset",
+        """Side effects: downloads the file into the Hugging Face cache and sets ``source``."""
+        path = Path(
+            await asyncio.to_thread(
+                hf_hub_download,
+                repo_id=self.hf_dataset_name,
+                filename=self.filename,
+                repo_type="dataset",
+            )
         )
-        self._dag = DagJsonlLoader(filename=path, run=self.run)
+        # The cache keeps the file at snapshots/<commit>/<file>, a link to blobs/<sha256> for LFS files.
+        blob_name = (await asyncio.to_thread(path.resolve)).name
+        self.source = DatasetSource(
+            file=self.filename,
+            hf_revision=path.parents[len(Path(self.filename).parts) - 1].name,
+            file_sha256=blob_name if re.fullmatch(r"[0-9a-f]{64}", blob_name) else None,
+        )
+        self._dag = DagJsonlLoader(filename=str(path), run=self.run)
         return await asyncio.to_thread(self._dag.load_dataset)
 
     async def convert_to_conversations(
