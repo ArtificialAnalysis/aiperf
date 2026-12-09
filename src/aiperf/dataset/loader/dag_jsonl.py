@@ -17,6 +17,7 @@ from aiperf.common.enums import (
 from aiperf.common.models import DatasetMetadata, TurnPrerequisite
 from aiperf.common.models.branch import ConversationBranchInfo
 from aiperf.common.models.dataset_models import Conversation, ThinkTimeSpec, Turn
+from aiperf.common.scenario.registry import get_scenario
 from aiperf.common.validators.orchestrator_v1 import validate_for_orchestrator_v1
 from aiperf.dataset.loader._dag_jsonl_helpers import (
     DagLoadError,
@@ -124,13 +125,19 @@ class DagJsonlLoader(BaseFileLoader):
         if run is not None:
             super().__init__(filename=str(filename), run=run, **kwargs)
             cap_seconds = _resolve_delay_cap_seconds(run)
+            self.fixed_replay = (
+                run.cfg.scenario is not None
+                and get_scenario(run.cfg.scenario).fixed_replay
+            )
         else:
             # Standalone path: bypass BaseFileLoader (no run available).
             self.run = None
             self.filename = str(filename)
             cap_seconds = None
+            self.fixed_replay = False
         self._path = Path(filename)
         self._delay_cap_tracker = DelayCapTracker(cap_seconds=cap_seconds)
+        self.recorded_replies = 0
         self._conversations: dict[str, Conversation] = {}
         # Per-session, per-turn list of normalized DagFork objects. Bare-string
         # entries normalize to DagFork(child=s, background=False) at parse time.
@@ -256,6 +263,12 @@ class DagJsonlLoader(BaseFileLoader):
                 f"DAG JSONL file '{self._path}' is empty (no conversations "
                 "parsed); supply at least one conversation line"
             )
+        if self.fixed_replay and not self.recorded_replies:
+            raise DagLoadError(
+                f"DAG JSONL file '{self._path}' records no reply lengths (output_tokens), "
+                "which fixed replay needs; use a dataset that records them, or the "
+                "agentperf-v2-free-replay scenario"
+            )
 
     def _build_think_time_spec(
         self, dag_conv: DagConversation, cap_ms: float | None
@@ -356,6 +369,7 @@ class DagJsonlLoader(BaseFileLoader):
             inline_spawns_per_turn.append(group_spawn_entries(list(dag_conv.spawns)))
         else:
             for t in dag_conv.turns:
+                self.recorded_replies += t.output_tokens is not None
                 turns.append(self._build_turn(t))
                 inline_forks_per_turn.append([normalize_fork_entry(e) for e in t.forks])
                 inline_spawns_per_turn.append(group_spawn_entries(t.spawns))
@@ -394,11 +408,18 @@ class DagJsonlLoader(BaseFileLoader):
         return list(children)
 
     def _build_turn(self, t: DagTurn) -> Turn:
+        max_tokens = t.max_tokens
+        if self.fixed_replay:
+            # Recorded length within the cap; no count means an empty reply
+            recorded = t.output_tokens or 0
+            max_tokens = max(
+                1, recorded if max_tokens is None else min(recorded, max_tokens)
+            )
         return Turn(
             raw_messages=list(t.messages),
             raw_tools=list(t.tools) if t.tools is not None else None,
             model=t.model,
-            max_tokens=t.max_tokens,
+            max_tokens=max_tokens,
             recorded_output_tokens=t.output_tokens,
             recorded_input_tokens=t.input_tokens,
             extra_body=dict(t.extra) if t.extra is not None else None,

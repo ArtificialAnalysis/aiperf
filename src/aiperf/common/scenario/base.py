@@ -63,6 +63,19 @@ class ScenarioSpec(AIPerfBaseModel):
     require_ignore_eos: bool = Field(
         description="Inject ignore_eos=true into extra_inputs; error on explicit false."
     )
+    forbid_ignore_eos: bool = Field(
+        default=False,
+        description="Reject ignore_eos and min_tokens in extra_inputs, so every reply ends where the model stops.",
+    )
+    fixed_replay: bool = Field(
+        default=False,
+        description="Send each turn's recorded reply length as its max_tokens, and fail the run on any reply of "
+        "another length. Needs a dataset that records reply lengths, and ignore_eos.",
+    )
+    allowed_endpoint_types: tuple[str, ...] | None = Field(
+        default=None,
+        description="When set, the endpoint types the scenario runs on.",
+    )
     require_use_think_time_only: bool = Field(
         default=False,
         description="Force --use-think-time-only=true to exclude response time from inter-turn delays.",
@@ -280,6 +293,10 @@ class ScenarioLockError(ValueError):
             f"{'s' if len(violations) != 1 else ''}):\n  - {joined}\n"
             f"{hint}"
         )
+
+
+FIXED_REPLAY_LENGTH_ERROR = "FixedReplayLengthMismatch"
+"""Error type a worker gives a fixed-replay reply whose length is not the one asked for; the run fails on it."""
 
 
 class EmptyTracePoolError(RuntimeError):

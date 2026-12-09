@@ -81,7 +81,13 @@ _NON_AGENTIC_TIMING_MODES: list[TimingMode] = [
 _INCOMPATIBLE_ENDPOINT_TYPES: list[EndpointType] = [
     e
     for e in EndpointType
-    if e not in {EndpointType.CHAT, EndpointType.RESPONSES, EndpointType.MESSAGES}
+    if e
+    not in {
+        EndpointType.CHAT,
+        EndpointType.RESPONSES,
+        EndpointType.MESSAGES,
+        EndpointType.RENDERED_CHAT,
+    }
 ]
 
 

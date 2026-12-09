@@ -4,10 +4,12 @@ from aiperf.common.enums import CacheBustTarget
 from aiperf.common.scenario.base import LoopRules, ScenarioSpec
 from aiperf.plugin.enums import TimingMode
 
-AGENTPERF_V2 = ScenarioSpec(
-    name="agentperf-v2",
+AGENTPERF_V2_FREE_REPLAY = ScenarioSpec(
+    name="agentperf-v2-free-replay",
     timing_mode=TimingMode.AGENTIC_REPLAY,
     require_ignore_eos=False,
+    forbid_ignore_eos=True,
+    allowed_endpoint_types=("chat",),
     require_streaming=True,
     forbid_ignore_trace_delays=True,
     forbid_input_truncation=True,
@@ -28,4 +30,17 @@ AGENTPERF_V2 = ScenarioSpec(
         set_hours=(16, 32, 64),
         longest_pass_seconds=4500,
     ),
+)
+
+# The Dec 8 name for free replay
+AGENTPERF_V2 = AGENTPERF_V2_FREE_REPLAY.model_copy(update={"name": "agentperf-v2"})
+
+AGENTPERF_V2_FIXED_REPLAY = AGENTPERF_V2_FREE_REPLAY.model_copy(
+    update={
+        "name": "agentperf-v2-fixed-replay",
+        "require_ignore_eos": True,
+        "forbid_ignore_eos": False,
+        "fixed_replay": True,
+        "allowed_endpoint_types": ("chat", "rendered_chat"),
+    }
 )

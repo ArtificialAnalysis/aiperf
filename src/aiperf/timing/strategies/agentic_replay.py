@@ -69,7 +69,10 @@ from aiperf.common.enums import CacheBustTarget, CreditPhase
 from aiperf.common.environment import Environment
 from aiperf.common.mixins import AIPerfLoggerMixin
 from aiperf.common.models.loop_slice_times import LoopSliceTimes
-from aiperf.common.scenario.base import TrajectoryWarmupFailedError
+from aiperf.common.scenario.base import (
+    FIXED_REPLAY_LENGTH_ERROR,
+    TrajectoryWarmupFailedError,
+)
 from aiperf.common.scenario.context_overflow import is_context_overflow_response
 from aiperf.credit.structs import TurnToSend
 from aiperf.timing.conversation_source import SampledSession
@@ -88,6 +91,7 @@ if TYPE_CHECKING:
     from aiperf.common.loop_scheduler import LoopScheduler
     from aiperf.config.resolution.plan import BenchmarkRun
     from aiperf.credit.issuer import CreditIssuer
+    from aiperf.credit.messages import CreditReturn
     from aiperf.credit.structs import Credit
     from aiperf.timing.branch_orchestrator import BranchOrchestrator
     from aiperf.timing.config import CreditPhaseConfig
@@ -1499,6 +1503,21 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
 
         turn = self._build_turn_for_session(session, resume_index)
         await self.credit_issuer.issue_credit(turn)
+
+    async def handle_credit_result(self, credit_return: CreditReturn) -> None:
+        """Fail the run on the first fixed-replay reply whose length is not the one asked for. Sees every return,
+        including those whose next turn waits on a subagent."""
+        error = credit_return.error
+        if (
+            error is None
+            or FIXED_REPLAY_LENGTH_ERROR not in error
+            or self._fail_task is not None
+        ):
+            return
+        self.error(f"Ending the run: {error}")
+        self._fail_task = asyncio.get_running_loop().create_task(
+            self.credit_issuer.fail_phase(RuntimeError(error))
+        )
 
     async def handle_credit_return(
         self, credit: Credit, *, error: str | None = None

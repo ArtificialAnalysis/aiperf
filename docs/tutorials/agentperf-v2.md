@@ -32,7 +32,7 @@ longest=$(uv run python -c "import math, sys; print(math.ceil(float(sys.argv[1])
 AIPERF_LOOP_SET_HOURS=$hours AIPERF_LOOP_LONGEST_PASS_SECONDS=$longest \
 AIPERF_HTTP_TCP_USER_TIMEOUT=900000 \
 uv run aiperf profile \
-    --scenario agentperf-v2 \
+    --scenario agentperf-v2-free-replay \
     --public-dataset agentperf_v2 \
     --hf-subset $model/sets \
     --url localhost:8000 \
@@ -90,6 +90,31 @@ the recording did, or replies come out much shorter: if it needs another switch 
 for example `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. A field the recording also sets keeps the
 recording's value. Your server must also report cached tokens in its usage figures for the cache results to appear: for
 example, `--enable-cache-report` on SGLang.
+
+## Free and fixed replay
+
+A run replays in one of two modes, set by `--scenario`:
+
+| Scenario | Reply length | Endpoint type |
+| --- | --- | --- |
+| `agentperf-v2-free-replay` | The model stops where it would, up to the recording's `max_tokens`. | `chat` |
+| `agentperf-v2-fixed-replay` | Each reply runs to the length of the recorded reply, held to the turn's `max_tokens`: that length becomes its `max_tokens`, and `ignore_eos` is on. | `chat`, or `rendered_chat` on SGLang |
+
+`agentperf-v2` is another name for `agentperf-v2-free-replay`. `metadata.scenario` in `profile_export_aiperf.json` names
+the mode, so results from the two modes are not compared.
+
+Free replay refuses `ignore_eos` and `min_tokens` in `--extra-inputs`. Fixed replay needs a dataset that records reply
+lengths, as `output_tokens`, and refuses a file with none. A turn without one recorded an empty reply and replays a
+one-token reply. Fixed replay checks every reply's length: the first reply of another length ends the run with an
+error.
+
+SGLang's chat endpoint ends a reply at a tool call even with `ignore_eos`. With `--endpoint-type rendered_chat`, aiperf
+sends each request to the server's `/v1/tokenize`, which renders it with the server's own chat template, then sends the
+token ids to `/v1/completions`, which has no tool-call handling. A request's time, and so its time to first token, runs
+from the tokenize call, as a chat request's time includes the server rendering it. A router in front of the server must
+pass both paths through.
+
+In fixed replay every reply reaches `max_tokens`, so the run checks on such replies are unavailable.
 
 ## What a run does
 
@@ -164,7 +189,8 @@ The dataset is `dag_jsonl` with these additions on each turn:
 - `timestamp`, in milliseconds, on the loop's timeline. This is how far along the loop the turn sits, assuming a fixed
   server speed, so that users can be spaced evenly by time.
 - `output_tokens` and `input_tokens`, optional: the completion and prompt tokens of the recorded request, as the recording
-  server counted them. They are not sent; the run checks compare the server's counts with them.
+  server counted them. They are not sent; the run checks compare the server's counts with them, and fixed replay
+  sends `output_tokens` as the turn's `max_tokens`.
 
 To run your own file, use `--input-file <file> --custom-dataset-type dag_jsonl` in place of `--public-dataset` and
 `--hf-subset`, and set `--benchmark-duration` yourself, or the run stops after one pass of the sessions. Every turn needs a

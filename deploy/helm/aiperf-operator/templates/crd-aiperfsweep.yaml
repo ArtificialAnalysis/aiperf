@@ -322,6 +322,7 @@ spec:
                         - chat
                         - cohere_rankings
                         - completions
+                        - rendered_chat
                         - responses
                         - messages
                         - chat_embeddings
