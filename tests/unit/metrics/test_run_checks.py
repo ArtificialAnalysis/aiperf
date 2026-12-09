@@ -155,6 +155,16 @@ async def test_output_vs_recorded_grades_run_total(
 
 
 @pytest.mark.asyncio
+async def test_output_vs_recorded_caps_recording_at_turn_max_tokens(
+    accumulator: RunChecksAccumulator,
+) -> None:
+    accumulator.on_dataset_configured(dataset([(50_000, None)]))
+    record = make_record(output_tokens=32_768, max_tokens=32_768)
+    check = await check_named(accumulator, "output_vs_recorded", [record])
+    assert check.value == pytest.approx(1.0)
+
+
+@pytest.mark.asyncio
 async def test_output_vs_recorded_without_recording_is_unavailable(
     accumulator: RunChecksAccumulator,
 ) -> None:

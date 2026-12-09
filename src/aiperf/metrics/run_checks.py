@@ -164,6 +164,10 @@ class RunChecksAccumulator(BaseMetricsProcessor):
             return
         recorded_output, recorded_input = turns[metadata.turn_index]
         if recorded_output:
+            # A recorded reply can exceed this turn's max_tokens.
+            max_tokens = self.replies[-1].max_tokens
+            if max_tokens is not None:
+                recorded_output = min(recorded_output, max_tokens)
             self.output_vs_recorded.append((int(output_tokens), recorded_output))
         prompt_tokens = metrics.get("usage_prompt_tokens")
         if recorded_input and prompt_tokens is not None:
