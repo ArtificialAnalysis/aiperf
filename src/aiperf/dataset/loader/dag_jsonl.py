@@ -16,7 +16,12 @@ from aiperf.common.enums import (
 )
 from aiperf.common.models import DatasetMetadata, TurnPrerequisite
 from aiperf.common.models.branch import ConversationBranchInfo
-from aiperf.common.models.dataset_models import Conversation, ThinkTimeSpec, Turn
+from aiperf.common.models.dataset_models import (
+    Conversation,
+    RecordedTokens,
+    ThinkTimeSpec,
+    Turn,
+)
 from aiperf.common.validators.orchestrator_v1 import validate_for_orchestrator_v1
 from aiperf.dataset.loader._dag_jsonl_helpers import (
     DagLoadError,
@@ -394,13 +399,15 @@ class DagJsonlLoader(BaseFileLoader):
         return list(children)
 
     def _build_turn(self, t: DagTurn) -> Turn:
+        has_recorded_tokens = t.input_tokens is not None or t.output_tokens is not None
         return Turn(
             raw_messages=list(t.messages),
             raw_tools=list(t.tools) if t.tools is not None else None,
             model=t.model,
             max_tokens=t.max_tokens,
-            recorded_output_tokens=t.output_tokens,
-            recorded_input_tokens=t.input_tokens,
+            recorded_tokens=RecordedTokens(input=t.input_tokens, output=t.output_tokens)
+            if has_recorded_tokens
+            else None,
             extra_body=dict(t.extra) if t.extra is not None else None,
             delay=self._delay_cap_tracker.clamp(t.delay),
             timestamp=t.timestamp,

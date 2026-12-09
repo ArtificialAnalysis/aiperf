@@ -35,7 +35,13 @@ if TYPE_CHECKING:
 
 
 def grade(
-    name: str, value: float | None, warn: float, fail: float, unit: str, detail: str
+    name: str,
+    value: float | None,
+    *,
+    warn: float,
+    fail: float,
+    unit: str,
+    detail: str,
 ) -> RunCheck:
     """Fail when |value| is above fail, warn above warn; unavailable when None."""
     if value is None:
@@ -77,12 +83,12 @@ class RunChecksAccumulator(BaseMetricsProcessor):
     def on_dataset_configured(self, metadata: DatasetMetadata) -> None:
         self.recorded_tokens = {
             (conversation.conversation_id, index): (
-                turn.recorded_output_tokens,
-                turn.recorded_input_tokens,
+                turn.recorded_tokens.output,
+                turn.recorded_tokens.input,
             )
             for conversation in metadata.conversations
             for index, turn in enumerate(conversation.turns)
-            if turn.recorded_output_tokens or turn.recorded_input_tokens
+            if turn.recorded_tokens
         }
 
     def set_loop_slice_times(self, times: LoopSliceTimes) -> None:
@@ -194,12 +200,25 @@ class RunChecksAccumulator(BaseMetricsProcessor):
         ]
         # fmt: on
         checks = [
-            grade(name, 100 * part / whole if whole else None, warn, fail, "%", detail)
+            grade(
+                name,
+                100 * part / whole if whole else None,
+                warn=warn,
+                fail=fail,
+                unit="%",
+                detail=detail,
+            )
             for name, part, whole, warn, fail, detail in shares
         ]
-        checks.insert(
-            4, grade("throughput_collapse", low_bins, 0, 2, " bins", throughput_detail)
+        throughput_check = grade(
+            "throughput_collapse",
+            low_bins,
+            warn=0,
+            fail=2,
+            unit=" bins",
+            detail=throughput_detail,
         )
+        checks.insert(4, throughput_check)
         return checks
 
 

@@ -158,6 +158,17 @@ class ReplayTurnReference(AIPerfBaseModel):
     turn_index: int = Field(ge=0, description="Referenced turn index.")
 
 
+class RecordedTokens(AIPerfBaseModel):
+    """Token counts of the recorded request and reply a turn replays."""
+
+    input: int | None = Field(
+        default=None, ge=0, description="Prompt tokens of the recorded request."
+    )
+    output: int | None = Field(
+        default=None, ge=0, description="Completion tokens of the recorded reply."
+    )
+
+
 class TurnMetadata(AIPerfBaseModel):
     """Metadata of a turn."""
 
@@ -241,8 +252,9 @@ class TurnMetadata(AIPerfBaseModel):
         "immediately without contacting the inference server. Stays False for normal "
         "turns.",
     )
-    recorded_output_tokens: int | None = Field(default=None, ge=0)
-    recorded_input_tokens: int | None = Field(default=None, ge=0)
+    recorded_tokens: RecordedTokens | None = Field(
+        default=None, description="Mirrors ``Turn.recorded_tokens``."
+    )
     prerequisites: list["TurnPrerequisite"] = Field(
         default_factory=list,
         description="Conditions gating dispatch of this turn (DAG projection). "
@@ -358,11 +370,9 @@ class Turn(AIPerfBaseModel):
         ge=1,
         description="Maximum number of tokens to generate for this turn.",
     )
-    recorded_output_tokens: int | None = Field(
-        default=None, ge=0, description="Completion tokens of the recorded reply."
-    )
-    recorded_input_tokens: int | None = Field(
-        default=None, ge=0, description="Prompt tokens of the recorded request."
+    recorded_tokens: RecordedTokens | None = Field(
+        default=None,
+        description="Token counts of the recorded request and reply, when the dataset has them.",
     )
     raw_messages: list[dict[str, Any]] | None = Field(
         default=None,
@@ -505,8 +515,7 @@ class Turn(AIPerfBaseModel):
             ),
             input_kind=self.input_kind,
             no_request=self.no_request,
-            recorded_output_tokens=self.recorded_output_tokens,
-            recorded_input_tokens=self.recorded_input_tokens,
+            recorded_tokens=self.recorded_tokens,
         )
 
 
