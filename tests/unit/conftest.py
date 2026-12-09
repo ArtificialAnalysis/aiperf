@@ -9,12 +9,14 @@ and made available to test functions in the same directory and subdirectories.
 
 import asyncio
 import os
+import socket
 import time
 import uuid
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
@@ -145,6 +147,24 @@ def _hf_offline_mode():
             os.environ.pop(k, None)
         else:
             os.environ[k] = v
+
+
+@pytest.fixture(scope="session", autouse=True)
+def fail_local_dns_lookups_fast() -> Generator[None, None, None]:
+    """Fail lookups of ``.local`` names at once, as Linux does.
+
+    Operator tests reach in-cluster names such as ``*.svc.cluster.local``. macOS
+    resolves ``.local`` over multicast DNS, which takes 20 seconds to give up.
+    """
+    real_getaddrinfo = socket.getaddrinfo
+
+    def getaddrinfo(host: str | bytes | None, *args: Any, **kwargs: Any) -> list:
+        if isinstance(host, str) and host.rstrip(".").endswith(".local"):
+            raise socket.gaierror(socket.EAI_NONAME, f"{host} not resolved in tests")
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    with patch("socket.getaddrinfo", getaddrinfo):
+        yield
 
 
 @pytest.fixture(autouse=True)
