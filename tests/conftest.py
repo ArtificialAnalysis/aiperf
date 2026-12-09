@@ -20,6 +20,9 @@ import pytest
 PYTEST_AUTO_WORKER_CPU_FRACTION_ENV = "AIPERF_PYTEST_AUTO_WORKER_CPU_FRACTION"
 PYTEST_XDIST_AUTO_WORKERS_ENV = "PYTEST_XDIST_AUTO_NUM_WORKERS"
 DEFAULT_PYTEST_AUTO_WORKER_CPU_FRACTION = 0.75
+# Every xdist worker collects the whole suite (~1 GB each for tests/unit), so past
+# 8 workers the extra collection and memory cost more time than the parallelism saves.
+MAX_PYTEST_AUTO_WORKERS = 8
 
 # Rich reads TERM to decide whether to emit SGR escapes and how wide to render.
 # Under a capable TERM it interleaves escapes into cell text, so assertions on
@@ -205,7 +208,7 @@ def _get_pytest_auto_worker_cpu_fraction() -> float:
 
 
 def _calculate_pytest_auto_workers(cpu_capacity: float, fraction: float) -> int:
-    return max(1, math.floor(cpu_capacity * fraction))
+    return max(1, min(MAX_PYTEST_AUTO_WORKERS, math.floor(cpu_capacity * fraction)))
 
 
 def _get_explicit_pytest_auto_workers() -> int | None:
