@@ -369,6 +369,17 @@ class ArtifactsConfig(BaseConfig):
         return self.dir / name
 
     @property
+    def capped_replies_jsonl_file(self) -> Path:
+        """Path for the JSONL export of replies that reached max_tokens."""
+        base = self._base()
+        name = (
+            f"{base}_capped_replies.jsonl"
+            if base
+            else "profile_export_capped_replies.jsonl"
+        )
+        return self.dir / name
+
+    @property
     def server_metrics_export_json_file(self) -> Path:
         """Path for the server metrics JSON export file."""
         base = self._base()
