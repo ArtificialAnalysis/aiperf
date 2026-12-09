@@ -278,7 +278,7 @@ def _apply_require_ignore_eos(
     endpoint formatters). Auto-injects when absent; raises when explicitly
     falsy.
     """
-    if not spec.require_ignore_eos:
+    if not (spec.require_ignore_eos or spec.reply_length == "fixed"):
         return
     extra = run.cfg.endpoint.extra
     ignore_eos = extra.get("ignore_eos")
@@ -308,7 +308,7 @@ def apply_forbid_ignore_eos(
     violations: list[ScenarioViolation],
     applied: list[str],
 ) -> None:
-    if not spec.forbid_ignore_eos:
+    if spec.reply_length != "free":
         return
     violations_before = len(violations)
     extra = run.cfg.endpoint.extra

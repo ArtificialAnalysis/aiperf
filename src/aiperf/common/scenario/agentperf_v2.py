@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 from aiperf.common.enums import CacheBustTarget
 from aiperf.common.scenario.base import LoopRules, ScenarioSpec
-from aiperf.plugin.enums import TimingMode
+from aiperf.plugin.enums import EndpointType, TimingMode
 
 AGENTPERF_V2_FREE_REPLAY = ScenarioSpec(
     name="agentperf-v2-free-replay",
     timing_mode=TimingMode.AGENTIC_REPLAY,
     require_ignore_eos=False,
-    forbid_ignore_eos=True,
-    allowed_endpoint_types=("chat",),
+    reply_length="free",
+    allowed_endpoint_types=(EndpointType.CHAT,),
     require_streaming=True,
     forbid_ignore_trace_delays=True,
     forbid_input_truncation=True,
@@ -38,9 +38,7 @@ AGENTPERF_V2 = AGENTPERF_V2_FREE_REPLAY.model_copy(update={"name": "agentperf-v2
 AGENTPERF_V2_FIXED_REPLAY = AGENTPERF_V2_FREE_REPLAY.model_copy(
     update={
         "name": "agentperf-v2-fixed-replay",
-        "require_ignore_eos": True,
-        "forbid_ignore_eos": False,
-        "fixed_replay": True,
-        "allowed_endpoint_types": ("chat", "rendered_chat"),
+        "reply_length": "fixed",
+        "allowed_endpoint_types": (EndpointType.CHAT, EndpointType.RENDERED_CHAT),
     }
 )

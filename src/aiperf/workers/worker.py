@@ -82,9 +82,7 @@ from aiperf.common.protocols import (
     StreamingDealerClientProtocol,
     StreamingPushClientProtocol,
 )
-from aiperf.common.scenario.base import FIXED_REPLAY_LENGTH_ERROR
 from aiperf.common.scenario.context_overflow import is_context_overflow_response
-from aiperf.common.scenario.registry import get_scenario
 from aiperf.config.adaptive_scale_phase import (
     sla_filters_require_first_token_observation,
 )
@@ -674,10 +672,6 @@ class Worker(BaseComponentService, ProcessHealthMixin):
         )
 
         self.model_endpoint = ModelEndpointInfo.from_run(self.run)
-        self.fixed_replay = (
-            self.run.cfg.scenario is not None
-            and get_scenario(self.run.cfg.scenario).fixed_replay
-        )
 
         self.inference_client: InferenceClient = InferenceClient(
             model_endpoint=self.model_endpoint,
@@ -1386,6 +1380,7 @@ class Worker(BaseComponentService, ProcessHealthMixin):
             request_latency_ns=credit_context.request_latency_ns,
             inter_token_latency_ns=credit_context.inter_token_latency_ns,
             output_sequence_length=credit_context.output_sequence_length,
+            requested_output_tokens=credit_context.requested_output_tokens,
             worker_id=self.service_id,
         )
         self.execute_async(self.credit_return_push_client.send(credit_return))
@@ -1486,6 +1481,7 @@ class Worker(BaseComponentService, ProcessHealthMixin):
                 request_latency_ns=credit_context.request_latency_ns,
                 inter_token_latency_ns=credit_context.inter_token_latency_ns,
                 output_sequence_length=credit_context.output_sequence_length,
+                requested_output_tokens=credit_context.requested_output_tokens,
                 worker_id=self.service_id,
             )
             await self.credit_return_push_client.send(credit_return)
@@ -1835,25 +1831,9 @@ class Worker(BaseComponentService, ProcessHealthMixin):
             parsed_responses,
             credit_context.output_sequence_length,
         )
-        requested = record.request_info.max_tokens if record.request_info else None
-        if (
-            self.fixed_replay
-            and record.error is None
-            and record.cancellation_perf_ns is None
-            and credit_context.output_sequence_length != requested
-        ):
-            got = credit_context.output_sequence_length
-            hint = (
-                " On SGLang, whose chat endpoint ends a reply at a tool call even with ignore_eos, "
-                "run with --endpoint-type rendered_chat."
-                if str(self.model_endpoint.endpoint.type) == "chat"
-                else ""
-            )
-            credit_context.error = (
-                f"{FIXED_REPLAY_LENGTH_ERROR}: fixed replay asked for a {requested}-token reply and "
-                f"the server sent {'no token count' if got is None else got}, so replies are not "
-                f"the recorded lengths.{hint}"
-            )
+        credit_context.requested_output_tokens = (
+            record.request_info.max_tokens if record.request_info else None
+        )
 
     def _content_response_perf_ns_for_record(
         self,

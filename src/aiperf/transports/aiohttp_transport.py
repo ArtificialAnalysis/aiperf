@@ -279,20 +279,21 @@ class AioHttpTransport(BaseTransport):
 
     async def post_json(
         self, request_info: RequestInfo, path: str, payload: dict[str, Any]
-    ) -> dict[str, Any]:
-        """POST ``payload`` to ``path`` on the endpoint's server, with the request's headers, and return the JSON
-        reply. Raises on an error status."""
+    ) -> bytes:
+        """POST ``payload`` to ``path`` on the endpoint's server, with the request's headers and params, and return
+        the reply body. Raises on an error status."""
         if self.aiohttp_client is None:
             raise NotInitializedError(
                 "AioHttpTransport not initialized. Call initialize() before post_json()."
             )
-        url = self.get_url(request_info, path=path)
         record = await self.aiohttp_client.post_request(
-            url, orjson.dumps(payload), self.build_headers(request_info)
+            self.build_url(request_info, path=path),
+            orjson.dumps(payload),
+            self.build_headers(request_info),
         )
         if record.error is not None:
             raise RuntimeError(f"POST {path} failed: {record.error}")
-        return orjson.loads(record.responses[-1].text)
+        return record.responses[-1].text.encode()
 
     async def send_request(
         self,

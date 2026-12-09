@@ -140,6 +140,7 @@ class CreditContext(
             adaptive records-pipeline semantics.
         output_sequence_length: Output sequence length in tokens from usage
             data, when available.
+        requested_output_tokens: The request's max_tokens, when it set one.
     """
 
     credit: Credit
@@ -152,6 +153,7 @@ class CreditContext(
     request_latency_ns: int | None = None
     inter_token_latency_ns: float | None = None
     output_sequence_length: int | None = None
+    requested_output_tokens: int | None = None
 
 
 # =============================================================================

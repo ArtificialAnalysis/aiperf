@@ -127,7 +127,7 @@ class DagJsonlLoader(BaseFileLoader):
             cap_seconds = _resolve_delay_cap_seconds(run)
             self.fixed_replay = (
                 run.cfg.scenario is not None
-                and get_scenario(run.cfg.scenario).fixed_replay
+                and get_scenario(run.cfg.scenario).reply_length == "fixed"
             )
         else:
             # Standalone path: bypass BaseFileLoader (no run available).
@@ -137,7 +137,6 @@ class DagJsonlLoader(BaseFileLoader):
             self.fixed_replay = False
         self._path = Path(filename)
         self._delay_cap_tracker = DelayCapTracker(cap_seconds=cap_seconds)
-        self.recorded_replies = 0
         self._conversations: dict[str, Conversation] = {}
         # Per-session, per-turn list of normalized DagFork objects. Bare-string
         # entries normalize to DagFork(child=s, background=False) at parse time.
@@ -263,7 +262,11 @@ class DagJsonlLoader(BaseFileLoader):
                 f"DAG JSONL file '{self._path}' is empty (no conversations "
                 "parsed); supply at least one conversation line"
             )
-        if self.fixed_replay and not self.recorded_replies:
+        if self.fixed_replay and not any(
+            turn.recorded_output_tokens is not None
+            for conversation in self._conversations.values()
+            for turn in conversation.turns
+        ):
             raise DagLoadError(
                 f"DAG JSONL file '{self._path}' records no reply lengths (output_tokens), "
                 "which fixed replay needs; use a dataset that records them, or the "
@@ -369,7 +372,6 @@ class DagJsonlLoader(BaseFileLoader):
             inline_spawns_per_turn.append(group_spawn_entries(list(dag_conv.spawns)))
         else:
             for t in dag_conv.turns:
-                self.recorded_replies += t.output_tokens is not None
                 turns.append(self._build_turn(t))
                 inline_forks_per_turn.append([normalize_fork_entry(e) for e in t.forks])
                 inline_spawns_per_turn.append(group_spawn_entries(t.spawns))

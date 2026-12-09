@@ -131,11 +131,11 @@ class InferenceClient(AIPerfLifecycleMixin):
                 )
             # Timed from here, as a chat request includes rendering
             rendered_at = (time.perf_counter_ns(), time.time_ns())
-            rendered = await self.transport.post_json(
+            tokenize_reply = await self.transport.post_json(
                 request_info, self.endpoint.render_path, formatted_payload
             )
             formatted_payload = self.endpoint.completion_payload(
-                formatted_payload, rendered["tokens"]
+                formatted_payload, tokenize_reply
             )
         # Canonicalise to bytes and stash on request_info. Two wins: (1) the
         # transport skips its own orjson.dumps on the dict path, (2) the
