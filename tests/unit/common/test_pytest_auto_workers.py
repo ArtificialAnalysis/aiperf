@@ -310,6 +310,16 @@ def test_valid_fraction_override(monkeypatch: pytest.MonkeyPatch) -> None:
     assert conftest.pytest_xdist_auto_num_workers(SimpleNamespace()) == 4
 
 
+def test_worker_count_is_capped_on_large_machines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
+    monkeypatch.delenv("AIPERF_PYTEST_AUTO_WORKER_CPU_FRACTION", raising=False)
+    monkeypatch.setattr(conftest, "_detect_pytest_cpu_capacity", lambda: 64.0)
+
+    assert conftest.pytest_xdist_auto_num_workers(SimpleNamespace()) == 8
+
+
 def test_worker_count_minimum_is_one(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
     monkeypatch.setenv("AIPERF_PYTEST_AUTO_WORKER_CPU_FRACTION", "0.25")

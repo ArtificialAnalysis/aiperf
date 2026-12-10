@@ -10,6 +10,7 @@ DO NOT ADD FIXTURES THAT ARE ONLY USED IN A SPECIFIC TEST TYPE.
 
 import math
 import os
+import sys
 from contextlib import suppress
 from pathlib import Path
 
@@ -19,6 +20,9 @@ import pytest
 PYTEST_AUTO_WORKER_CPU_FRACTION_ENV = "AIPERF_PYTEST_AUTO_WORKER_CPU_FRACTION"
 PYTEST_XDIST_AUTO_WORKERS_ENV = "PYTEST_XDIST_AUTO_NUM_WORKERS"
 DEFAULT_PYTEST_AUTO_WORKER_CPU_FRACTION = 0.75
+# Every xdist worker collects the whole suite (~1 GB each for tests/unit), so past
+# 8 workers the extra collection and memory cost more time than the parallelism saves.
+MAX_PYTEST_AUTO_WORKERS = 8
 
 # Rich reads TERM to decide whether to emit SGR escapes and how wide to render.
 # Under a capable TERM it interleaves escapes into cell text, so assertions on
@@ -204,7 +208,7 @@ def _get_pytest_auto_worker_cpu_fraction() -> float:
 
 
 def _calculate_pytest_auto_workers(cpu_capacity: float, fraction: float) -> int:
-    return max(1, math.floor(cpu_capacity * fraction))
+    return max(1, min(MAX_PYTEST_AUTO_WORKERS, math.floor(cpu_capacity * fraction)))
 
 
 def _get_explicit_pytest_auto_workers() -> int | None:
@@ -236,3 +240,17 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
         _detect_pytest_cpu_capacity(),
         _get_pytest_auto_worker_cpu_fraction(),
     )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Stop xdist renaming each macOS worker process before and after every test.
+
+    setproctitle renames through LaunchServices, which tells every open app about
+    each rename, so a parallel run of thousands of tests slows the whole machine.
+    """
+    if sys.platform != "darwin" or not hasattr(config, "workerinput"):
+        return
+    for plugin in config.pluginmanager.get_plugins():
+        if type(plugin).__name__ == "WorkerInteractor":
+            # xdist runs its worker module unimported, so patch its namespace
+            plugin.run_one_test.__globals__["setproctitle"] = lambda title: None
