@@ -85,7 +85,8 @@ The other settings:
 - At high concurrency, cap aiperf's session cache so finished sessions cannot use up the client's memory: set
   `AIPERF_WORKER_SESSION_CACHE_MAX_ENTRIES` to about 8 × users ÷ workers. The default was fine at 16 users.
 
-Each request carries the recording's reasoning settings and a `max_tokens` of at most 32,768. Your server must reason as
+Each request carries the recording's reasoning settings and a `max_tokens` from 32,768 up to 131,072, the recorded
+reply's cap or 32,768, whichever is larger, so your server must accept a cap that large. Your server must reason as
 the recording did, or replies come out much shorter: if it needs another switch to think, pass it with `--extra-inputs`,
 for example `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. A field the recording also sets keeps the
 recording's value. Your server must also report cached tokens in its usage figures for the cache results to appear: for
