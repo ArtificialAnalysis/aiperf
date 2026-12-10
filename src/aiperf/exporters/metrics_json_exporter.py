@@ -229,6 +229,9 @@ class MetricsJsonExporter(MetricsBaseExporter):
             export_data.pooled_spec_decode_acceptance_histogram = spec_decode_histogram
 
         export_data.run_checks = getattr(self._results, "run_checks", None)
+        export_data.measuring_start_s = getattr(
+            self._results, "measuring_start_s", None
+        )
 
     def _prepare_metrics_for_json(
         self, metric_results: Iterable[MetricResult]

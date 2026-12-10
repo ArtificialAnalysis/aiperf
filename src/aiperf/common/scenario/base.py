@@ -21,8 +21,9 @@ class LoopRules(AIPerfBaseModel):
     )
     measure_after_first_replies: bool = Field(
         default=False,
-        description="Send every lane's first request at once and hold every other request until all have come back, "
-        "then start measuring, so the uncached first requests have cleared the server before anything is measured.",
+        description="Send every lane's first request at once and hold every other request until every lane has had a "
+        "successful first reply, then start measuring, so the uncached first requests have cleared the server before "
+        "anything is measured. A lane whose first request fails sends its next request in its place.",
     )
     measure_for_seconds: float | None = Field(
         default=None,

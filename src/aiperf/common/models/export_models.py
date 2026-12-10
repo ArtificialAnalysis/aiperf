@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import ConfigDict, Field, NonNegativeInt
 
+from aiperf.common.finite import FiniteFloat
 from aiperf.common.models.base_models import AIPerfBaseModel
 from aiperf.common.models.branch_stats import BranchStats
 from aiperf.common.models.error_models import ErrorDetailsCount
@@ -380,4 +381,8 @@ class JsonExportData(AIPerfBaseModel):
     run_checks: list[RunCheck] | None = Field(
         default=None,
         description="End-of-run checks; present only for scenarios that run them.",
+    )
+    measuring_start_s: FiniteFloat | None = Field(
+        default=None,
+        description="For a loop scenario, seconds from the run's first request to the start of measuring.",
     )

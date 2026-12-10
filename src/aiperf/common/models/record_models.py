@@ -526,6 +526,11 @@ class ProfileResults(AIPerfBaseModel):
         default=None,
         description="End-of-run checks; None when the scenario runs none.",
     )
+    measuring_start_s: FiniteFloat | None = Field(
+        default=None,
+        description="For a loop scenario, seconds from the phase's first request to the start of measuring; None "
+        "otherwise, or when measuring never started.",
+    )
 
     def get(self, tag: MetricTagT) -> MetricResult | None:
         """Get a metric result by tag, if it exists."""

@@ -319,7 +319,7 @@ async def test_cache_warmup_cutoff_stops_issuer_and_persists_next_turn():
         num_turns=4,
         phase=CreditPhase.WARMUP,
     )
-    strategy.observe_credit_return(returned)
+    strategy.observe_credit_return(returned, failed=False)
 
     await strategy._finish_accelerated_warmup()
     await strategy.finalize_phase()

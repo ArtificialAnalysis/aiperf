@@ -98,16 +98,21 @@ along it, and each replays the stretch up to the next user, which is its slice.
 
 | Stage | What happens | Measured |
 | --- | --- | --- |
-| Start | Every user sends the first request of its slice at once. It carries the user's whole history, so the server has to read it all. Nothing else goes out until every first request has come back. | No |
+| Start | Every user sends the first request of its slice at once. It carries the user's whole history, so the server has to read it all. Nothing else goes out until every user has had a successful first reply. | No |
 | Slice | Each user replays its slice. | Yes, while measuring |
 | Overrun | A user that finishes its slice keeps replaying, so load stays at `N` until the run stops. | No |
 
-Measuring starts when every user's first request has come back, and the requests held until then go out. From 16 users,
+Measuring starts when every user has had a successful first reply, and the requests held until then go out. A user
+whose first request fails sends its next request in its place, and measuring waits for that one. From 16 users,
 measuring stops 60 minutes later, or sooner if every user has finished its slice. No new requests go out after that, and
 the requests in flight finish and count. If a slice is longer than the measuring time, only its first part is measured.
 Below 16 users there is no 60-minute stop: every user replays its whole slice, so the run measures the whole rung. If
-some user's first request has still not come back 30 minutes into the run, the run ends as failed;
+some user has still not had a successful first reply 30 minutes into the run, the run ends as failed;
 `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` raises that limit.
+
+Your server's and router's own time limits decide whether a slow start shows as long waits or as failed requests, so
+state them with each submission: for example a router's request timeout, or the timeouts between prefill and decode
+workers on a server that splits them.
 
 From 16 users, a run lasts up to about 90 minutes: the first requests, 60 minutes of measuring, then the last replies.
 Below 16 users, a run lasts as long as its slices take, which can be hours.
@@ -126,6 +131,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   plus any idle time skipped in between. The scenario skips any time when no request is in flight or ready. For a user
   still in its slice when measuring stopped, it is the time from the start of measuring to the stop, or to its last reply
   if that came later.
+- `measuring_start_s` in `profile_export_aiperf.json` is the time from the run's first request to the start of
+  measuring. aiperf also prints it, in minutes, under the Run Checks table.
 - `profile_export.jsonl` keeps every request. Requests with `outside_slice: true` were sent for load, or before measuring
   started, and are not in the results. Measured requests carry `slice_lane`.
 
