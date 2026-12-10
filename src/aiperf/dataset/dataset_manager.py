@@ -51,6 +51,7 @@ from aiperf.common.models import (
     SessionPayloads,
     Turn,
 )
+from aiperf.common.models.dataset_models import DatasetSource
 from aiperf.common.tokenizer import Tokenizer
 from aiperf.config.artifacts import OutputDefaults
 from aiperf.config.dataset import FileDataset, PublicDataset
@@ -143,6 +144,7 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
         self._backing_store: DatasetBackingStoreProtocol | None = None
         self._dataset_client: DatasetClientStoreProtocol | None = None
         self._default_context_mode: ConversationContextMode | None = None
+        self._dataset_source: DatasetSource | None = None
         # The CustomDatasetComposer's resolved dataset type (set after compose),
         # used by the inputs.json skip decision for weka/raw/payload loaders.
         self._detected_dataset_type: CustomDatasetType | None = None
@@ -567,7 +569,9 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
         )
         composer = ComposerClass(run=self.run, tokenizer=self.tokenizer)
         self._default_context_mode = composer.get_default_context_mode()
-        return await composer.create_dataset_async()
+        conversations = await composer.create_dataset_async()
+        self._dataset_source = composer.source
+        return conversations
 
     def _load_custom_dataset(self) -> list[Conversation]:
         ComposerClass = plugins.get_class(
@@ -1023,6 +1027,7 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
             conversations=[conversation.metadata() for conversation in conversations],
             sampling_strategy=sampling_strategy,
             default_context_mode=self._default_context_mode,
+            source=self._dataset_source,
         )
         self.info(
             f"sampling strategy: {self.dataset_metadata.sampling_strategy}, "

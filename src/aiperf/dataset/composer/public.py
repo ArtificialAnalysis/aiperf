@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from aiperf.common.models import Conversation
+from aiperf.common.models.dataset_models import DatasetSource
 from aiperf.common.tokenizer import Tokenizer
 from aiperf.config.dataset import PublicDataset
 from aiperf.dataset.composer.base import BaseDatasetComposer
@@ -29,6 +30,7 @@ class PublicDatasetComposer(BaseDatasetComposer):
         if not isinstance(dataset, PublicDataset):
             raise ValueError("PublicDatasetComposer requires a public dataset.")
         self._public_dataset = dataset
+        self.source: DatasetSource | None = None
 
     def create_dataset(self) -> list[Conversation]:
         raise NotImplementedError("Use create_dataset_async() for public datasets")
@@ -51,6 +53,7 @@ class PublicDatasetComposer(BaseDatasetComposer):
         )
 
         data = await loader.load_dataset()
+        self.source = getattr(loader, "source", None)
         conversations = await loader.convert_to_conversations(data)
 
         for conversation in conversations:
