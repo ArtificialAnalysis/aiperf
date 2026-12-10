@@ -211,6 +211,8 @@ class TestAioHttpClient:
                 expected_error_type=reason,
                 expected_error_message=error_text,
             )
+            assert record.end_perf_ns is not None
+            assert record.end_perf_ns >= record.start_perf_ns
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

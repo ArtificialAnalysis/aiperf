@@ -712,6 +712,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         # Set to a human-readable reason when the run is finalized without every
         # expected record. Propagated onto ProfileResults.incomplete_reason.
         self._incomplete_reason: str | None = None
+        self.measuring_start_s: float | None = None
 
         self._telemetry_state = ErrorTrackingState()
         self._telemetry_completion_expected = not self.run.cfg.gpu_telemetry_disabled
@@ -1440,6 +1441,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 (message.stats.phase, message.stats.phase_index)
             ] = message.branch_stats
         if message.loop_slice_times is not None:
+            self.measuring_start_s = message.loop_slice_times.measuring_start_s
             for target in self._metric_record_accumulators:
                 set_loop_slice_times = getattr(target, "set_loop_slice_times", None)
                 if callable(set_loop_slice_times):
@@ -2462,6 +2464,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                     summary_ctx
                 ),
                 run_checks=run_checks,
+                measuring_start_s=self.measuring_start_s,
             ),
             errors=error_results,
         )

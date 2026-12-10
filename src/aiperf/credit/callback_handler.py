@@ -465,7 +465,10 @@ class CreditCallbackHandler:
 
         observe_credit_return = getattr(handler.strategy, "observe_credit_return", None)
         if observe_credit_return is not None:
-            observe_credit_return(credit)
+            observe_credit_return(
+                credit,
+                failed=credit_return.cancelled or credit_return.error is not None,
+            )
 
         # 5. Dispatch next turn / DAG spawn.
         #

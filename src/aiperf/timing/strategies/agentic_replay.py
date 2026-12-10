@@ -213,10 +213,11 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self._lanes_in_slice: set[int] = set()
         self._first_measured: dict[int, tuple[str, int]] = {}
         self._idle_skips: list[tuple[int, float]] = []
-        # The measuring window: whether the phase's first requests are still going out, those still out, and when
-        # measuring started and stopped
+        # The measuring window: whether the phase's first requests are still going out, those still out, the lanes
+        # whose first request failed, and when measuring started and stopped
         self.dispatching_first_requests = False
         self.first_requests_out: set[tuple[str, int]] = set()
+        self.lanes_retrying_first_request: set[int | None] = set()
         self.phase_started_at: float | None = None
         self.measuring_started_at: float | None = None
         self.measuring_started_wall_ns: int | None = None
@@ -784,19 +785,31 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         return self._correlation_to_lane.get(x_correlation_id) if lane is None else lane
 
     def _sent_at_start(self, turn: TurnToSend) -> bool:
-        """Let the phase's first requests through the hold, noting each as still out."""
+        """Let the phase's first requests through the hold, noting each as still out. A lane whose first request
+        failed has every request let through, so subagents its next root request waits on can run, and that root
+        request becomes its first."""
+        lane = self._lane_of(turn.effective_root_correlation_id, turn.x_correlation_id)
+        if lane in self.lanes_retrying_first_request:
+            if turn.agent_depth == 0:
+                self.lanes_retrying_first_request.discard(lane)
+                self.first_requests_out.add((turn.x_correlation_id, turn.turn_index))
+            return True
         if not (self.dispatching_first_requests and turn.is_session_start):
             return False
         self.first_requests_out.add((turn.x_correlation_id, turn.turn_index))
         return True
 
     def _release_if_first_requests_back(self) -> None:
-        """Once every first request has come back, start measuring and send the turns held until then."""
-        if self.dispatching_first_requests or self.first_requests_out:
+        """Once every lane has had a successful first reply, start measuring and send the turns held until then."""
+        if (
+            self.dispatching_first_requests
+            or self.first_requests_out
+            or self.lanes_retrying_first_request
+        ):
             return
         held = self.credit_issuer.replay_gate.release()
         self.info(
-            f"Loop: every first request has come back, "
+            f"Loop: every lane has had a successful first reply, "
             f"{time.monotonic() - self.phase_started_at:.0f} s into the phase; sending the {len(held)} turns held "
             f"until then"
         )
@@ -840,11 +853,15 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         return _struct_replace(turn, outside_slice=True)
 
     def _measuring(self) -> bool:
-        """Whether measuring has started: once every first request has come back, where the loop asks for that.
-        Logs when it starts and, where the loop sets a time for a run this size, schedules the stop."""
+        """Whether measuring has started: once every lane has had a successful first reply, where the loop asks for
+        that. Logs when it starts and, where the loop sets a time for a run this size, schedules the stop."""
         if self.measuring_started_at is not None:
             return True
-        if self.dispatching_first_requests or self.first_requests_out:
+        if (
+            self.dispatching_first_requests
+            or self.first_requests_out
+            or self.lanes_retrying_first_request
+        ):
             return False
         self.measuring_started_at = time.monotonic()
         self.measuring_started_wall_ns = time.time_ns()
@@ -885,11 +902,14 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.credit_issuer.signal_sending_complete()
 
     def _end_if_not_settled(self) -> None:
-        """Fail the run when some first request has still not come back at the loop's wait cap."""
-        if not self.first_requests_out or self.lifecycle.is_sending_complete:
+        """Fail the run when some lane has still not had a successful first reply at the loop's wait cap."""
+        if self.lifecycle.is_sending_complete or not (
+            self.first_requests_out or self.lanes_retrying_first_request
+        ):
             return
         message = (
-            f"Loop: not settled: {len(self.first_requests_out)} first requests still out "
+            f"Loop: not settled: {len(self.first_requests_out)} first requests still out and "
+            f"{len(self.lanes_retrying_first_request)} lanes waiting to retry a failed first request "
             f"{self.conversation_source.loop_rules.measure_wait_cap_seconds:.0f} s into the phase; ending the run "
             f"(raise AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS to wait longer)"
         )
@@ -910,6 +930,9 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             ],
             idle_skips=self._idle_skips,
             measured_window_ns=self.measured_window_ns,
+            measuring_start_s=None
+            if self.measuring_started_at is None
+            else self.measuring_started_at - self.phase_started_at,
             window_lanes=self.lanes_measured_to_stop,
         )
 
@@ -971,13 +994,21 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.lifecycle.finish_loop()
             self.credit_issuer.signal_sending_complete()
 
-    def observe_credit_return(self, credit: Credit) -> None:
-        """Track the next live turn for the warmup-to-profile handoff, and each lane's first reply of the phase."""
+    def observe_credit_return(self, credit: Credit, *, failed: bool) -> None:
+        """Track the next live turn for the warmup-to-profile handoff, and each lane's first reply of the phase.
+        A failed first request lets the lane's requests through the hold until its next root request is sent."""
         self.credit_issuer.replay_gate.complete(credit)
-        if self.first_requests_out:
-            self.first_requests_out.discard(
-                (credit.x_correlation_id, credit.turn_index)
-            )
+        first_request = (credit.x_correlation_id, credit.turn_index)
+        if first_request in self.first_requests_out:
+            self.first_requests_out.discard(first_request)
+            if failed:
+                lane = self._lane_of(
+                    credit.effective_root_correlation_id, credit.x_correlation_id
+                )
+                self.lanes_retrying_first_request.add(lane)
+                self.warning(
+                    f"Loop: the first request of lane {lane} failed; its next request goes out as its first"
+                )
             self._release_if_first_requests_back()
         if self._lanes_in_slice:
             self._finish_lane_past_its_slice(credit)

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from pydantic import Field
 
+from aiperf.common.finite import FiniteFloat
 from aiperf.common.models.base_models import AIPerfBaseModel
 
 
@@ -20,6 +21,11 @@ class LoopSliceTimes(AIPerfBaseModel):
     measured_window_ns: tuple[int, int] | None = Field(
         default=None,
         description="When measuring stopped on time, its start and stop as wall clock time.time_ns().",
+    )
+    measuring_start_s: FiniteFloat | None = Field(
+        default=None,
+        description="Seconds from the phase's first request to the start of measuring; None when measuring never "
+        "started.",
     )
     window_lanes: list[int] = Field(
         default_factory=list,

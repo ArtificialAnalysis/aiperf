@@ -27,6 +27,9 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         if not run_checks:
             raise ConsoleExporterDisabled("The scenario runs no checks.")
         self.run_checks = run_checks
+        self.measuring_start_s = getattr(
+            exporter_config.results, "measuring_start_s", None
+        )
 
     async def export(self, console: Console) -> None:
         table = Table(title="Run Checks")
@@ -44,6 +47,10 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
             )
         console.print()
         console.print(table)
+        if self.measuring_start_s is not None:
+            console.print(
+                f"Measuring started at minute {self.measuring_start_s / 60:.1f}."
+            )
         if any(check.status == RunCheckStatus.FAIL for check in self.run_checks):
             console.print("[bold red]A failed check makes this run invalid.[/bold red]")
         console.file.flush()
