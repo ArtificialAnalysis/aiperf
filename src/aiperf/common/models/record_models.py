@@ -953,6 +953,7 @@ class RecordContext(LoopPlace):
     )
     max_tokens_override: int | None = Field(
         default=None,
+        ge=1,
         description="Generation limit this request was sent with in place of the "
         "dataset's, as priming requests are.",
     )
