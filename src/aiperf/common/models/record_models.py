@@ -306,6 +306,7 @@ class MetricRecordMetadata(LoopPlace):
     )
     first_token_ns: int | None = Field(
         default=None,
+        ge=0,
         description="For a failed request, the wall clock timestamp of its first token, measured as time.time_ns(), "
         "if one arrived before it failed. A successful request's is in its time_to_first_token metric.",
     )
