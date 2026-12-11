@@ -617,6 +617,32 @@ def test_cleanup_phase_stopped_on_purpose_reports_waiting_parents_without_a_warn
     assert orch._active_joins == {}
 
 
+def test_cleanup_tracked_child_with_no_parent_waiting_warns_even_when_stopped_on_purpose(
+    caplog,
+):
+    import logging
+
+    orch = BranchOrchestrator(
+        conversation_source=MagicMock(), credit_issuer=MagicMock()
+    )
+    # A child tracked for a join that no parent holds: bookkeeping gone wrong, not a session cut short.
+    orch._child_to_join["child-a"] = [
+        ChildJoinEntry(
+            parent_correlation_id="gone-parent",
+            gated_turn_index=5,
+            prereq_key="SPAWN_JOIN:b",
+        )
+    ]
+
+    with caplog.at_level(logging.INFO, logger="aiperf.timing.branch_orchestrator"):
+        orch.cleanup(sessions_cut_short=True)
+
+    assert any(
+        r.levelno == logging.WARNING and "leaked state" in r.getMessage()
+        for r in caplog.records
+    )
+
+
 def test_cleanup_emits_leak_warning_when_state_nonempty(caplog):
     """Any residual active/future joins at cleanup time means the DAG failed
     to drain — cleanup logs a warning so diagnosis has a breadcrumb."""

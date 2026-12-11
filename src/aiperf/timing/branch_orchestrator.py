@@ -1861,12 +1861,25 @@ class BranchOrchestrator:
         )
         leaked = self._iter_pending_joins()
         pending_state = leaked or self._child_to_join or self._descendant_counts
-        if pending_state and sessions_cut_short and not self._handoff_snapshot_taken:
+        # A child tracked for a join that no parent waits on is never expected, whatever ended the phase.
+        orphaned_children = bool(self._child_to_join) and not leaked
+        if not pending_state or self._handoff_snapshot_taken:
+            pass
+        elif sessions_cut_short and not orphaned_children:
             logger.info(
-                "The phase stopped with %d parent turn(s) still waiting on subagents; those sessions end unfinished.",
+                "The phase stopped with %d parent turn(s) still waiting on subagents, and %d session(s) with "
+                "subagents still running; those sessions end unfinished.",
                 len(leaked),
+                len(self._descendant_counts),
             )
-        elif pending_state and not self._handoff_snapshot_taken:
+            for parent_corr, pending in leaked:
+                logger.debug(
+                    "Parent %s was waiting at turn %s on %d subagent step(s).",
+                    parent_corr,
+                    pending.gated_turn_index,
+                    pending.total_outstanding,
+                )
+        else:
             logger.warning(
                 "BranchOrchestrator leaked state at cleanup: "
                 "%d active_joins, %d future_joins, %d tracked children, "
