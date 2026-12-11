@@ -29,6 +29,7 @@ from aiperf.common.scenario.base import (
     ScenarioSpec,
     ScenarioViolation,
 )
+from aiperf.common.scenario.model_settings import load_model_settings
 from aiperf.common.scenario.registry import get_scenario
 from aiperf.plugin.enums import PhaseType, TimingMode
 
@@ -80,6 +81,8 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
     spec = get_scenario(scenario_name)
     violations: list[ScenarioViolation] = []
     applied: list[str] = []
+    # Reasons a run is not a valid submission that do not stop it.
+    invalid_reasons: list[str] = []
 
     _apply_timing_mode(run, spec, violations, applied)
     _apply_require_streaming(run, spec, violations, applied)
@@ -95,6 +98,7 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
     _apply_trace_idle_gap_cap(run, spec, violations, applied)
     _apply_system_idle_gap_cap(run, spec, violations, applied)
     _apply_random_seed(run, spec, applied)
+    _apply_model_settings(run, spec, violations, applied, invalid_reasons)
 
     # Synthetic (CLI default when no --public-dataset/--input-file) under a
     # require_loader scenario is never a meaningful override — it silently
@@ -116,7 +120,7 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
             applied_locks=applied,
             violations=violations,
             submission_valid=False,
-            submission_invalid_reasons=["unsafe_override"],
+            submission_invalid_reasons=["unsafe_override", *invalid_reasons],
         )
         run.resolved.scenario_outcome = outcome
         return outcome
@@ -125,7 +129,8 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
         scenario_name=spec.name,
         applied_locks=applied,
         violations=[],
-        submission_valid=True,
+        submission_valid=not invalid_reasons,
+        submission_invalid_reasons=invalid_reasons,
     )
     run.resolved.scenario_outcome = outcome
     return outcome
@@ -783,6 +788,57 @@ def _apply_system_idle_gap_cap(
             )
     if valid:
         applied.append("system_idle_gap_cap")
+
+
+def _dataset_model(run: BenchmarkRun) -> str | None:
+    """The model folder of a public dataset's subset, such as 'kimi-k3.1-pro' for 'kimi-k3.1-pro/sets'."""
+    from aiperf.config.dataset import PublicDataset
+
+    dataset = run.cfg.get_default_dataset()
+    subset = dataset.hf_subset if isinstance(dataset, PublicDataset) else None
+    return subset.split("/")[0] if subset else None
+
+
+def _apply_model_settings(
+    run: BenchmarkRun,
+    spec: ScenarioSpec,
+    violations: list[ScenarioViolation],
+    applied: list[str],
+    invalid_reasons: list[str],
+) -> None:
+    """Send the model's pinned sampling fields on every request.
+
+    A server default can decode greedily, which reads much faster, so every field is sent. An ``--extra-inputs``
+    value that differs from a pinned one is a violation. A model with no settings file still runs, as an invalid
+    submission.
+    """
+    if spec.model_settings_dir is None:
+        return
+    model = _dataset_model(run)
+    settings = model and load_model_settings(spec.model_settings_dir, model)
+    if not settings:
+        _logger.warning(
+            "Scenario %r: no settings file for %s, so no sampling fields are sent and the run is not a valid "
+            "submission.",
+            spec.name,
+            f"model {model!r}" if model else "this dataset",
+        )
+        invalid_reasons.append("model_settings_missing")
+        return
+    extra = run.cfg.endpoint.extra
+    for field, pinned in settings.sampling.items():
+        if field in extra and extra[field] != pinned:
+            violations.append(
+                ScenarioViolation(
+                    flag=f"extra_inputs.{field}",
+                    current_value=extra[field],
+                    required_value=pinned,
+                    message=f"scenario {spec.name!r} sends {field}={pinned} for {model}",
+                )
+            )
+        else:
+            extra[field] = pinned
+    applied.append("model_settings")
 
 
 def _apply_random_seed(
