@@ -46,4 +46,5 @@ class CappedReplyCompressionMetric(BaseRecordMetric[float]):
         ).encode()
         if not text:
             raise NoMetricValue("Capped reply has no text.")
-        return 100.0 * (1.0 - len(zlib.compress(text)) / len(text))
+        # zlib's header and checksum make short text grow, which would give a negative share.
+        return max(0.0, 100.0 * (1.0 - len(zlib.compress(text)) / len(text)))

@@ -2420,7 +2420,10 @@ class SystemController(
             per_request = results.get("spec_decode_token_weighted_acceptance_length")
             results.run_checks.append(
                 check_acceptance_length(
-                    self._server_metrics_results, per_request and per_request.avg
+                    self._server_metrics_results,
+                    per_request and per_request.avg,
+                    endpoints_configured=self._server_metrics_endpoints_configured,
+                    endpoints_reachable=self._server_metrics_endpoints_reachable,
                 )
             )
 

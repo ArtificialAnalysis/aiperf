@@ -329,6 +329,12 @@ class InferenceResultParser(CommunicationMixin):
             )
 
         resp = self.endpoint.extract_response_data(request_record)
+        extract_finish_reason = getattr(self.endpoint, "extract_finish_reason", None)
+        finish_reason = (
+            extract_finish_reason(request_record)
+            if callable(extract_finish_reason)
+            else None
+        )
 
         # Free the raw responses list after extraction.
         # Skip when RAW export needs the original responses for serialization.
@@ -351,6 +357,7 @@ class InferenceResultParser(CommunicationMixin):
             token_counts=token_counts,
             media_counts=media_counts or MediaCounts(),
             spec_decode_acceptance=self._extract_spec_decode_acceptance(resp),
+            finish_reason=finish_reason,
         )
 
     @staticmethod

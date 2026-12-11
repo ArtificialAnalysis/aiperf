@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, PositiveFloat
 
 from aiperf.common.enums import CacheBustTarget
 from aiperf.common.models import AIPerfBaseModel
@@ -83,7 +83,7 @@ class LoopRules(AIPerfBaseModel):
         default=None,
         description="When set, the run stops, as an invalid submission, once failed requests show the server is dead.",
     )
-    set_hours: tuple[float, ...] = Field(
+    set_hours: tuple[PositiveFloat, ...] = Field(
         description="Loop lengths, in hours, of the nested sets low concurrencies use."
     )
     longest_pass_seconds: float = Field(

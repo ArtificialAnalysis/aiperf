@@ -86,6 +86,16 @@ class BaseEndpoint(AIPerfLoggerMixin, ABC):
         record._parsed_responses_cache = parsed_responses
         return parsed_responses
 
+    def extract_finish_reason(self, record: RequestRecord) -> str | None:
+        """Return the ``choices[0].finish_reason`` the server sent last, or None."""
+        # It arrives on one of the last chunks, ahead of a usage-only chunk and [DONE].
+        for response in reversed((record.responses or [])[-4:]):
+            json_obj = response.get_json()
+            choices = json_obj.get("choices") if isinstance(json_obj, dict) else None
+            if choices and (finish_reason := choices[0].get("finish_reason")):
+                return finish_reason
+        return None
+
     def extract_response_id(self, record: RequestRecord) -> str | None:
         """Extract server-generated response ID for stateful session chaining.
 

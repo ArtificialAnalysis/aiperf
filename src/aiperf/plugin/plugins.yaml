@@ -1229,6 +1229,15 @@ stream_exporter:
     metadata:
       record_types: [metric_records]
 
+  capped_replies_jsonl_writer:
+    class: aiperf.post_processors.capped_replies_jsonl_writer:CappedRepliesJSONLWriter
+    description: |
+      Writes each reply that reached max_tokens, with where it was cut off, its
+      compression and the end of its text, to profile_export_capped_replies.jsonl.
+      Enabled when the scenario runs end-of-run checks.
+    metadata:
+      record_types: [metric_records]
+
   server_metrics_jsonl_writer:
     class: aiperf.server_metrics.jsonl_writer:ServerMetricsJSONLWriter
     description: |

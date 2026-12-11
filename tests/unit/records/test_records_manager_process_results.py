@@ -129,6 +129,7 @@ def _make_manager_mock(
     mgr._server_metrics_accumulator = None
     # Branch-stats snapshot (read by _process_results).
     mgr._latest_branch_stats = None
+    mgr._dataset_source = None
     # No stall-watchdog degradation by default.
     mgr._incomplete_reason = None
     mgr.run_stop = None

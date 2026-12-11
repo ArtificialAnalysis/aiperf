@@ -37,6 +37,7 @@ from aiperf.common.models import (
 )
 from aiperf.common.models.error_models import ErrorDetails
 from aiperf.common.models.model_endpoint_info import ModelEndpointInfo
+from aiperf.common.models.record_models import ReplyEnd
 from aiperf.common.models.trace_models import BaseTraceData
 from aiperf.common.pod_lifecycle_structs import (
     GroupManagerToPeerMessage,
@@ -451,6 +452,8 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
         record: RequestRecord,
         worker_id: str,
         last_response_perf_ns: int | None = None,
+        *,
+        finish_reason: str | None = None,
     ) -> MetricRecordMetadata:
         """Create a metric record metadata based on a parsed response record."""
 
@@ -485,6 +488,11 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             request_end_ns=request_end_ns,
             conversation_id=record.request_info.conversation_id,
             turn_index=record.request_info.turn_index,
+            reply_end=ReplyEnd(
+                max_tokens=record.request_info.max_tokens,
+                finish_reason=finish_reason,
+            ),
+            recorded_tokens=record.request_info.recorded_tokens,
             source_trace_id=record.request_info.source_trace_id,
             source_outer_idx=record.request_info.source_outer_idx,
             source_inner_idx=record.request_info.source_inner_idx,
@@ -575,7 +583,10 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             record.responses = None
 
         metadata = self._create_metric_record_metadata(
-            record, message.service_id, last_response_perf_ns
+            record,
+            message.service_id,
+            last_response_perf_ns,
+            finish_reason=parsed_record.finish_reason,
         )
 
         # Flag context-overflow records for the records-side "skip" path when
