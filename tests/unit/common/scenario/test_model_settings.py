@@ -12,6 +12,7 @@ from aiperf.common.scenario import ScenarioLockError, apply_scenario
 from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
 from aiperf.common.scenario.model_settings import (
     SAMPLING_FIELDS,
+    ModelSettings,
     load_model_settings,
 )
 from aiperf.config.config import BenchmarkConfig
@@ -179,6 +180,28 @@ def test_apply_scenario_endpoint_type_other_than_chat_is_refused() -> None:
 
 def test_load_model_settings_name_that_is_not_a_plain_folder_has_none() -> None:
     assert load_model_settings(SETTINGS_DIR, "../agentperf_v2_models/ergo") is None
+
+
+def test_apply_scenario_another_way_of_writing_a_pinned_value_is_sent_as_given() -> (
+    None
+):
+    # TensorRT-LLM takes top_k 0 for "no limit" and refuses the -1 that SGLang needs.
+    run = build_run(extra={"top_k": 0})
+
+    outcome = apply_scenario(run)
+
+    assert run.cfg.endpoint.extra["top_k"] == 0
+    assert outcome.submission_valid is True
+
+
+def test_apply_scenario_value_the_settings_do_not_accept_is_still_refused() -> None:
+    with pytest.raises(ScenarioLockError, match="top_k"):
+        apply_scenario(build_run(extra={"top_k": 40}))
+
+
+def test_model_settings_alternative_for_a_field_that_is_not_set_is_refused() -> None:
+    with pytest.raises(ValueError, match="sampling_also_accepted"):
+        ModelSettings(model="m", sampling={"top_k": -1}, sampling_also_accepted={"top_n": [0]})  # fmt: skip
 
 
 def test_apply_scenario_boolean_given_for_a_pinned_number_is_refused() -> None:
