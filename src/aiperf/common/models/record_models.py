@@ -279,6 +279,11 @@ class MetricRecordMetadata(AIPerfBaseModel):
         default=None,
         description="The loop lane whose slice holds this request; None outside a slice.",
     )
+    lane: int | None = Field(
+        default=None,
+        ge=0,
+        description="The loop lane that sent this request, measured or not; None off the loop.",
+    )
     context_overflow_skip: bool = Field(
         default=False,
         description="True iff the record was classified as a context-overflow event "
@@ -877,6 +882,11 @@ class RecordContext(AIPerfBaseModel):
     slice_lane: int | None = Field(
         default=None,
         description="The loop lane whose slice holds this request; None outside a slice.",
+    )
+    lane: int | None = Field(
+        default=None,
+        ge=0,
+        description="The loop lane that sent this request, measured or not; None off the loop.",
     )
     max_tokens_override: int | None = Field(
         default=None,

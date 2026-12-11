@@ -487,6 +487,7 @@ class CreditIssuer:
             max_tokens_override=turn.max_tokens_override,
             outside_slice=turn.outside_slice,
             slice_lane=turn.slice_lane,
+            lane=turn.lane,
         )
 
         await self._credit_router.send_credit(credit=credit)

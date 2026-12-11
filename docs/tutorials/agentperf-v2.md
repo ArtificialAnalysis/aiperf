@@ -141,7 +141,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   `detail`. A stopped run is an invalid submission, with `run_stopped:<reason>` in
   `metadata.submission_invalid_reasons`. The reasons are `first_reply_cap` and `dead_server`.
 - `profile_export.jsonl` keeps every request. Requests with `outside_slice: true` were sent for load, or before measuring
-  started, and are not in the results. Measured requests carry `slice_lane`.
+  started, and are not in the results. Measured requests carry `slice_lane`. Every request carries `lane`, the user that
+  sent it, numbered from 0.
 
 The log shows how a run ended. `Loop: measured for 3600 s` means measuring stopped at 60 minutes; the warning
 `Loop: stopped with ... slices unfinished` that follows it is expected. `Loop: lane ... passed its slice, 0 left` means

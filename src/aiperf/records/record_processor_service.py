@@ -493,6 +493,7 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             benchmark_phase=record.request_info.credit_phase,
             outside_slice=record.request_info.outside_slice,
             slice_lane=record.request_info.slice_lane,
+            lane=record.request_info.lane,
             phase_index=record.request_info.phase_index,
             profiling_index=record.request_info.profiling_index,
             phase_name=record.request_info.phase_name,
