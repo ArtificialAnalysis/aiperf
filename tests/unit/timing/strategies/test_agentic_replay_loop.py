@@ -110,7 +110,7 @@ async def test_end_if_not_settled_every_first_reply_back_keeps_running() -> None
     strategy._end_if_not_settled()
 
     strategy.credit_issuer.stop_issuing.assert_not_called()
-    assert strategy.loop_slice_times().run_stop is None
+    assert strategy.run_stop is None
 
 
 @pytest.mark.asyncio
@@ -210,7 +210,7 @@ async def test_observe_credit_return_requests_cut_off_by_client_are_not_counted(
         strategy.observe_credit_return(make_return(), failed=True, cancelled=True)
 
     strategy.credit_issuer.stop_issuing.assert_not_called()
-    assert strategy.loop_slice_times().run_stop is None
+    assert strategy.run_stop is None
 
 
 @pytest.mark.asyncio
@@ -326,8 +326,13 @@ async def test_loop_slice_times_run_limit_ends_the_window_when_sending_stopped()
     strategy.stop_run("dead_server", "The server stopped answering.")
     await strategy._stop_task
 
-    window = strategy.loop_slice_times().loop_run.window
-    assert (window.end_ns, window.ended_by) == (5_000, "run_limit")
+    times = strategy.loop_slice_times()
+    assert (times.loop_run.window.end_ns, times.loop_run.window.ended_by) == (
+        5_000,
+        "run_limit",
+    )
+    # The stop that came first in the code keeps its reason.
+    assert times.run_stop.reason == "dead_server"
 
 
 @pytest.mark.asyncio
@@ -355,11 +360,50 @@ def test_measuring_first_replies_back_after_sending_stopped_starts_no_measuring(
     strategy.lifecycle.is_sending_complete = True
     strategy.lifecycle.sending_complete_at_ns = 5_000
 
+    held_turn = MagicMock()
+    strategy.credit_issuer.replay_gate.release.return_value = [held_turn]
+
     strategy._release_if_first_requests_back()
 
     assert strategy._measuring() is False
     assert strategy.loop_slice_times().loop_run.window is None
-    strategy.credit_issuer.replay_gate.release.assert_not_called()
+    # The held turn goes on to the issuer, which refuses it, so nothing is left waiting on the hold.
+    strategy.scheduler.execute_async.assert_called_once_with(held_turn.return_value)
+
+
+def test_loop_slice_times_run_limit_before_measuring_started_is_a_stop() -> None:
+    strategy = make_loop_strategy(lanes=2)
+    strategy.lifecycle.is_sending_complete = True
+    strategy.lifecycle.sending_complete_at_ns = 5_000
+
+    times = strategy.loop_slice_times()
+
+    assert times.loop_run.window is None
+    assert times.run_stop.reason == "run_limit"
+    assert "before measuring started" in times.run_stop.detail
+
+
+def test_loop_slice_times_run_limit_while_measuring_is_a_stop() -> None:
+    strategy = make_loop_strategy(lanes=2)
+    strategy.measuring_started_wall_ns = 1_000_000_000
+    strategy.lifecycle.is_sending_complete = True
+    strategy.lifecycle.sending_complete_at_ns = 21_000_000_000
+
+    times = strategy.loop_slice_times()
+
+    assert times.loop_run.window.ended_by == "run_limit"
+    assert times.run_stop.reason == "run_limit"
+    assert "20 s into measuring" in times.run_stop.detail
+
+
+def test_loop_slice_times_run_that_measured_to_its_end_is_not_a_stop() -> None:
+    strategy = make_loop_strategy(lanes=2)
+    strategy.measuring_started_wall_ns = 1_000
+    strategy.lanes_scheduled_past.update({0, 1})
+    strategy.finish_lane_if_done(0)
+    strategy.finish_lane_if_done(1)
+
+    assert strategy.loop_slice_times().run_stop is None
 
 
 @pytest.mark.parametrize(

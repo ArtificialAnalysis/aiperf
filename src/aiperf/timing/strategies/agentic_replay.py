@@ -64,7 +64,7 @@ from typing import TYPE_CHECKING
 
 from msgspec.structs import replace as _struct_replace
 
-from aiperf.common.constants import MILLIS_PER_SECOND
+from aiperf.common.constants import MILLIS_PER_SECOND, NANOS_PER_SECOND
 from aiperf.common.enums import CacheBustTarget, CreditPhase
 from aiperf.common.environment import Environment
 from aiperf.common.mixins import AIPerfLoggerMixin
@@ -821,11 +821,15 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.dispatching_first_requests
             or self.first_requests_out
             or self.lanes_retrying_first_request
-            or self.lifecycle.is_sending_complete
-            or self.measuring_ended is not None
+            or self.run_stop is not None
         ):
             return
         held = self.credit_issuer.replay_gate.release()
+        if self.lifecycle.is_sending_complete or self.measuring_ended is not None:
+            # A limit on the run ended sending first: nothing is measured, and the issuer refuses the held turns.
+            for send in held:
+                self.scheduler.execute_async(send())
+            return
         self.info(
             f"Loop: every lane has had a successful first reply, "
             f"{time.monotonic() - self.phase_started_at:.0f} s into the phase; sending the {len(held)} turns held "
@@ -967,6 +971,21 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             ended_by, at_ns = "run_limit", self.lifecycle.sending_complete_at_ns
         self.measuring_ended = (at_ns or time.time_ns(), ended_by)
 
+    def _stopped_by_run_limit(self, end_ns: int) -> RunStop:
+        """The stop to record for a run whose own limit ended it before measuring was whole. Nothing is cancelled
+        here: the phase has already stopped sending, and gives requests in flight its grace period."""
+        if self.measuring_started_wall_ns is None:
+            when = "before measuring started"
+        else:
+            measured_s = (end_ns - self.measuring_started_wall_ns) / NANOS_PER_SECOND
+            when = f"{max(0.0, measured_s):.0f} s into measuring"
+        detail = (
+            f"Loop: the run reached its own limit (--benchmark-duration, or a request or session count) {when}, "
+            f"so its results do not cover the measuring time"
+        )
+        self.warning(detail)
+        return RunStop(reason="run_limit", detail=detail)
+
     def loop_slice_times(self) -> LoopSliceTimes | None:
         """Each lane's slice edges and the idle skips, for the throughput time base, and the run's measuring window.
 
@@ -976,9 +995,11 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             return None
         source = self.conversation_source
         self._end_measuring("run_limit")
+        end_ns, ended_by = self.measuring_ended
+        if self.run_stop is None and ended_by == "run_limit":
+            self.run_stop = self._stopped_by_run_limit(end_ns)
         window = None
         if self.measuring_started_wall_ns is not None:
-            end_ns, ended_by = self.measuring_ended
             window = MeasuringWindow(
                 start_ns=self.measuring_started_wall_ns,
                 end_ns=max(end_ns, self.measuring_started_wall_ns),

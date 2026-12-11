@@ -1408,7 +1408,8 @@ class SystemController(
             )
 
         run_stop = message.results.results and message.results.results.run_stop
-        if run_stop:
+        # A run that reached its own limit did what it was asked: only its verdict marks it.
+        if run_stop and run_stop.reason != "run_limit":
             # Results are still exported; the exit code marks the run as stopped.
             self._exit_errors.append(
                 ExitErrorInfo(
