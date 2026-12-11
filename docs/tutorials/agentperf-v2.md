@@ -73,7 +73,7 @@ The other settings:
 
 - `--benchmark-duration 7200` stops the run after 2 hours at most. It is a time limit, not the length of the run. Below
   16 users, pass `--benchmark-duration 43200`, 12 hours, in its place: a run that replays the whole rung can take more
-  than 2 hours. Do not leave the flag out: without it, aiperf stops the run after 10 requests.
+  than 2 hours. Without the flag, the limit is 12 hours.
 - On Linux, aiperf drops a connection when the server has not acknowledged data it sent within 30 seconds.
   `AIPERF_HTTP_TCP_USER_TIMEOUT=900000` raises that to 15 minutes, as prompts reach about a million tokens.
 - At high concurrency, cap aiperf's session cache so finished sessions cannot use up the client's memory: set
@@ -279,5 +279,4 @@ The dataset is `dag_jsonl` with these additions on each turn:
   server counted them. They are not sent; the run checks compare the server's counts with them.
 
 To run your own file, use `--input-file <file> --custom-dataset-type dag_jsonl` in place of `--public-dataset` and
-`--hf-subset`, and set `--benchmark-duration` yourself, or the run stops after one pass of the sessions. Every turn needs a
-`timestamp`.
+`--hf-subset`. Every turn needs a `timestamp`.
