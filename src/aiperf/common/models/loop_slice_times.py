@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from typing import Literal
 
-from pydantic import Field, NonNegativeInt
+from pydantic import Field, NonNegativeFloat, NonNegativeInt
 
 from aiperf.common.finite import FiniteFloat
 from aiperf.common.models.base_models import AIPerfBaseModel
@@ -29,7 +29,7 @@ class LoopRun(AIPerfBaseModel):
     window: MeasuringWindow | None = Field(
         default=None, description="None when measuring never started."
     )
-    idle_skips: list[tuple[NonNegativeInt, FiniteFloat]] = Field(
+    idle_skips: list[tuple[NonNegativeInt, NonNegativeFloat]] = Field(
         default_factory=list,
         description="Each idle skip of the phase as (wall clock time.time_ns(), seconds skipped): time with no "
         "request in flight or ready, which the run did not wait out. One can fall before the window starts.",
@@ -39,16 +39,16 @@ class LoopRun(AIPerfBaseModel):
 class LoopSliceTimes(AIPerfBaseModel):
     """Time inside each loop lane's slice that the span of its measured requests leaves out."""
 
-    edge_ms: list[float] = Field(
+    edge_ms: list[NonNegativeFloat] = Field(
         description="Per lane, the recorded pause inside its slice before its first "
         "measured request and before the slice end after its last; for a slice with "
         "no measured request, the pause inside it. Pauses replay in real time."
     )
-    idle_skips: list[tuple[int, float]] = Field(
+    idle_skips: list[tuple[NonNegativeInt, NonNegativeFloat]] = Field(
         default_factory=list,
         description="Each global idle skip as (wall clock time.time_ns(), seconds skipped).",
     )
-    measured_window_ns: tuple[int, int] | None = Field(
+    measured_window_ns: tuple[NonNegativeInt, NonNegativeInt] | None = Field(
         default=None,
         description="When measuring stopped on time, its start and stop as wall clock time.time_ns().",
     )
@@ -57,7 +57,7 @@ class LoopSliceTimes(AIPerfBaseModel):
         description="Seconds from the phase's first request to the start of measuring; None when measuring never "
         "started.",
     )
-    window_lanes: list[int] = Field(
+    window_lanes: list[NonNegativeInt] = Field(
         default_factory=list,
         description="The lanes still in their slices when measuring stopped on time. Each counts the measuring "
         "window, to its last measured reply, in place of its slice.",
