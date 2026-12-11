@@ -388,6 +388,12 @@ class JsonExportData(AIPerfBaseModel):
         default=None,
         description="End-of-run checks; present only for scenarios that run them.",
     )
+    run_checks_all_traffic: list[RunCheck] | None = Field(
+        default=None,
+        description="The turn-by-turn run checks graded again on every reply to a request sent while measuring, "
+        "the requests users send past their slices included. Not part of the verdict while the count the x axis "
+        "uses is undecided.",
+    )
     measuring_start_s: FiniteFloat | None = Field(
         default=None,
         description="For a loop scenario, seconds from the run's first request to the start of measuring.",

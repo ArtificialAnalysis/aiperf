@@ -212,6 +212,11 @@ records are missing or cannot be read fails the `request_records` check.
 | `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops. | > 5 minutes | > 10 minutes |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | missing | – |
 
+`run_checks_all_traffic` in the same file holds the turn-by-turn checks (`output_vs_recorded`, `replies_at_cap`,
+`output_in_capped_replies`, `looping_replies`, `time_after_last_content` and `prompt_vs_recorded`) graded a second
+time, on every reply to a request sent while measuring. That adds the requests users send past their slices. These are
+shown in the table's `All traffic` column and are not part of the verdict.
+
 A reply ran until its cap when the server reports `finish_reason` `length`, or when it reaches the `max_tokens` sent
 with its request. The first catches a server that applies a lower cap of its own.
 

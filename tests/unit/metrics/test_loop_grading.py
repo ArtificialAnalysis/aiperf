@@ -13,6 +13,7 @@ from aiperf.common.models.run_check_models import CheckLevels, RunCheck
 from aiperf.common.scenario.model_settings import ModelSettings
 from aiperf.metrics.loop_grading import (
     DEFAULT_LEVELS,
+    all_traffic_checks,
     check_failed_requests,
     check_first_token_wait,
     check_looping_replies,
@@ -336,6 +337,53 @@ def test_request_checks_request_cut_off_by_the_runs_stop_counts_nowhere() -> Non
     checks = {check.name: check for check in request_checks(rows, None, DEFAULT_LEVELS)}
 
     assert checks["failed_requests"].value == approx(0)
+
+
+def test_all_traffic_checks_count_replies_sent_past_slices_while_measuring() -> None:
+    window = MeasuringWindow(start_ns=100 * S, end_ns=1000 * S, ended_by="time")
+    rows = [
+        reply(100, start_s=200, end_s=210, recorded_output=100),
+        # Sent past its lane's slice: no part of the verdict, and three times the recorded length.
+        reply(300, start_s=300, end_s=310, recorded_output=100, measured=False),
+    ]
+
+    verdict = {check.name: check for check in request_checks(rows, window, DEFAULT_LEVELS)}  # fmt: skip
+    all_traffic = {check.name: check for check in all_traffic_checks(rows, window, DEFAULT_LEVELS)}  # fmt: skip
+
+    assert status_and_value(verdict["output_vs_recorded"]) == (OK, approx(0))
+    assert status_and_value(all_traffic["output_vs_recorded"]) == (FAIL, approx(100))
+
+
+def test_all_traffic_checks_leave_out_requests_sent_before_measuring_or_after_it() -> (
+    None
+):
+    window = MeasuringWindow(start_ns=100 * S, end_ns=1000 * S, ended_by="time")
+    rows = [
+        reply(900, start_s=0, end_s=150, recorded_output=100, measured=False),
+        reply(100, start_s=200, end_s=210, recorded_output=100),
+        reply(900, start_s=1001, end_s=1100, recorded_output=100, measured=False),
+    ]
+
+    all_traffic = {check.name: check for check in all_traffic_checks(rows, window, DEFAULT_LEVELS)}  # fmt: skip
+
+    assert all_traffic["output_vs_recorded"].value == approx(0)
+
+
+def test_all_traffic_checks_looping_reply_sent_past_a_slice_is_counted() -> None:
+    window = MeasuringWindow(start_ns=0, end_ns=1000 * S, ended_by="time")
+    rows = [reply(64, max_tokens=64, compression_pct=95.0, measured=False)] + [
+        reply(10, max_tokens=64) for _ in range(9)
+    ]
+
+    verdict = {check.name: check for check in request_checks(rows, window, DEFAULT_LEVELS)}  # fmt: skip
+    all_traffic = {check.name: check for check in all_traffic_checks(rows, window, DEFAULT_LEVELS)}  # fmt: skip
+
+    assert verdict["looping_replies"].value == approx(0)
+    assert status_and_value(all_traffic["looping_replies"]) == (FAIL, approx(10))
+
+
+def test_all_traffic_checks_run_that_never_measured_has_none() -> None:
+    assert all_traffic_checks([reply()], None, DEFAULT_LEVELS) == []
 
 
 def test_records_missing_check_fails_the_run() -> None:

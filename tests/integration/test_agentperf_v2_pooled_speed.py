@@ -47,3 +47,5 @@ async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(
     # Every check but the one read from the server's metrics is graded from the per-request file.
     graded = [c for c in result.json.run_checks if c.name != "acceptance_length"]
     assert graded == score.checks
+    assert result.json.run_checks_all_traffic == score.checks_all_traffic
+    assert {c.name for c in score.checks_all_traffic} < {c.name for c in score.checks}

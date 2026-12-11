@@ -73,6 +73,7 @@ def grade(artifact_dir: Path, *, profile_export_prefix: str | None = None) -> No
         "pooled_speed": score.pooled_speed,
         "first_token_waits": score.first_token_waits,
         "run_checks": checks,
+        "run_checks_all_traffic": score.checks_all_traffic,
         # None for a run with no scenario, which has no verdict.
         "submission_valid": None
         if metadata.get("submission_valid") is None

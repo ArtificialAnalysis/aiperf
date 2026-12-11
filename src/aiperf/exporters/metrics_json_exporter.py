@@ -266,6 +266,9 @@ class MetricsJsonExporter(MetricsBaseExporter):
             export_data.pooled_spec_decode_acceptance_histogram = spec_decode_histogram
 
         export_data.run_checks = getattr(self._results, "run_checks", None)
+        export_data.run_checks_all_traffic = getattr(
+            self._results, "run_checks_all_traffic", None
+        )
         export_data.measuring_start_s = getattr(
             self._results, "measuring_start_s", None
         )
