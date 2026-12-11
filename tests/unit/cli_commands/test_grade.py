@@ -114,3 +114,41 @@ def test_grade_per_request_file_that_cannot_be_read_exits_with_a_message(
 def test_grade_directory_with_no_run_exits_with_a_message(tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match="Not a run's artifact directory"):
         grade(tmp_path)
+
+
+def test_grade_uses_the_levels_of_the_runs_model(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_run(tmp_path, checks=[], reasons=[], rows=orjson.dumps(REPLY) + b"\n")
+    results_file = tmp_path / "profile_export_aiperf.json"
+    results = orjson.loads(results_file.read_bytes())
+    results["metadata"]["dataset"] = {"hf_subset": "kimi-k3.1-pro/sets"}
+    results_file.write_bytes(orjson.dumps(results))
+
+    grade(tmp_path)
+
+    limits = {check["name"]: check["limits"] for check in graded(capsys)["run_checks"]}
+    assert limits["replies_at_cap"].startswith("warn > 0.05%")
+
+
+def test_grade_older_results_file_gives_the_runs_model_in_its_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_run(tmp_path, checks=[], reasons=[], rows=orjson.dumps(REPLY) + b"\n")
+    results_file = tmp_path / "profile_export_aiperf.json"
+    results = orjson.loads(results_file.read_bytes())
+    # No dataset record in the metadata, as before it was written.
+    results["input_config"] = {
+        "models": ["served-model"],
+        "endpoint": {"urls": ["http://localhost:8000/v1/chat/completions"]},
+        "datasets": [
+            {"name": "main", "type": "public", "dataset": "agentperf_v2", "hf_subset": "kimi-k3.1-pro/sets"}
+        ],
+        "phases": [{"name": "profiling", "type": "concurrency", "concurrency": 16, "duration": 60}],
+    }  # fmt: skip
+    results_file.write_bytes(orjson.dumps(results))
+
+    grade(tmp_path)
+
+    limits = {check["name"]: check["limits"] for check in graded(capsys)["run_checks"]}
+    assert limits["replies_at_cap"].startswith("warn > 0.05%")

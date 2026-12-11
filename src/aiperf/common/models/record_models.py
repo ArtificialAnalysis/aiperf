@@ -169,6 +169,19 @@ class MetricValue(AIPerfBaseModel):
     unit: str
 
 
+def reply_capped(
+    output_tokens: float, max_tokens: int | None, finish_reason: str | None
+) -> bool:
+    """Whether a reply ran until a cap: the server says so, or the reply reached the cap sent with its request.
+
+    The finish reason catches a cap the server applied below the one sent. It is the server's own word, so the
+    token count still decides when the server reports another reason.
+    """
+    return finish_reason == "length" or (
+        max_tokens is not None and output_tokens >= max_tokens
+    )
+
+
 class ReplyEnd(AIPerfBaseModel):
     """The cap a reply was sent with and why the server stopped it."""
 

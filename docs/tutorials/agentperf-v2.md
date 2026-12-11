@@ -205,16 +205,22 @@ records are missing or cannot be read fails the `request_records` check.
 
 | Check | What it measures | Warn | Fail |
 | --- | --- | --- | --- |
-| `output_vs_recorded` | Output tokens against the recorded reply lengths, summed over the measured replies. Single replies vary widely, so only the run total is judged. | beyond ±15% | beyond ±30% |
-| `replies_at_cap` | Share of measured replies that reached `max_tokens`. | > 0.5% | > 2% |
-| `output_in_capped_replies` | Share of output tokens in replies that reached `max_tokens`. | > 5% | > 10% |
-| `looping_replies` | Share of measured replies that reached `max_tokens` and whose text zlib shrinks by more than 80%, which marks a loop. | any | > 0.5% |
+| `output_vs_recorded` | Output tokens against the recorded reply lengths, summed over the measured replies. Single replies vary widely, so only the run total is judged. | beyond ±15% | under −20% or over +30% |
+| `replies_at_cap` | Share of measured replies that ran until their cap. Graded only with 3 or more capped replies. | > 0.3% (Kimi: > 0.05%) | > 1% (Kimi: > 0.25%) |
+| `output_in_capped_replies` | Share of output tokens in replies that ran until their cap. Graded only with 3 or more capped replies. | > 5% | > 10% |
+| `looping_replies` | Share of measured replies that ran until their cap and whose text zlib shrinks by more than 80%, which marks a loop. | any | > 0.5% |
 | `throughput_collapse` | 5-minute bins of output throughput, counting every request in flight, under half the median bin. | 1 bin | 3 or more bins |
 | `time_after_last_content` | Share of measured request time after the last chunk with content. | > 2% | > 10% |
-| `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the measured requests. | beyond ±3% | beyond ±10% |
+| `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the measured requests. | beyond ±1% | beyond ±3% |
 | `failed_requests` | Share of requests that failed or overflowed the context, measured or not. Requests cut off by the run's own stop do not count. | > 0.5% | > 1% |
 | `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops. | > 5 minutes | > 10 minutes |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | missing | – |
+
+A reply ran until its cap when the server reports `finish_reason` `length`, or when it reaches the `max_tokens` sent
+with its request. The first catches a server that applies a lower cap of its own.
+
+Each check's levels come from the model's settings file, under `checks`. The table gives the levels in the three
+files. A model with no settings file is graded with the table's levels, without Kimi's.
 
 `output_vs_recorded` and `prompt_vs_recorded` need the recorded token counts on each turn (see below). When
 `acceptance_length` is missing, its detail says whether no server metrics were collected, the metrics URL was

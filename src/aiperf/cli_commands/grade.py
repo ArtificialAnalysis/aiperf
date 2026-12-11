@@ -6,10 +6,24 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from cyclopts import App
 
+if TYPE_CHECKING:
+    from aiperf.common.models.export_models import JsonExportData
+
 app = App(name="grade")
+
+
+def _run_model(results: JsonExportData) -> str | None:
+    """The model folder of the run's dataset, from its results file: an older file gives it only in its config."""
+    dataset = (results.metadata or {}).get("dataset") or {}
+    subset = dataset.get("hf_subset")
+    if not subset and results.input_config is not None:
+        datasets = results.input_config.model_dump().get("datasets") or [{}]
+        subset = datasets[0].get("hf_subset")
+    return subset.split("/")[0] if subset else None
 
 
 @app.default
@@ -34,8 +48,13 @@ def grade(artifact_dir: Path, *, profile_export_prefix: str | None = None) -> No
 
     from aiperf.common.enums import RunCheckStatus
     from aiperf.common.models.export_models import JsonExportData
+    from aiperf.common.scenario.model_settings import scenario_model_settings
     from aiperf.config.artifacts import ArtifactsConfig
-    from aiperf.metrics.loop_grading import GRADED_FROM_RECORDS, score_export
+    from aiperf.metrics.loop_grading import (
+        GRADED_FROM_RECORDS,
+        levels_for,
+        score_export,
+    )
 
     artifacts = ArtifactsConfig(dir=artifact_dir, prefix=profile_export_prefix)
     results_file = artifacts.profile_export_json_file
@@ -45,8 +64,11 @@ def grade(artifact_dir: Path, *, profile_export_prefix: str | None = None) -> No
         sys.exit(f"Not a run's artifact directory, missing: {', '.join(missing)}")
     results = JsonExportData.model_validate_json(results_file.read_bytes())
     window = results.loop_run.window if results.loop_run else None
+    metadata = results.metadata or {}
+    # The levels are this aiperf's for the model, whatever the run was graded with.
+    settings = scenario_model_settings(metadata.get("scenario"), _run_model(results))
     try:
-        score = score_export(requests_file, window)
+        score = score_export(requests_file, window, levels_for(settings))
     except (orjson.JSONDecodeError, KeyError, TypeError, ValueError) as e:
         sys.exit(f"Could not read {requests_file} as a run's per-request file: {e!r}")
     checks = score.checks + [
@@ -54,7 +76,6 @@ def grade(artifact_dir: Path, *, profile_export_prefix: str | None = None) -> No
         for check in results.run_checks or []
         if check.name not in GRADED_FROM_RECORDS
     ]
-    metadata = results.metadata or {}
     reasons = [
         reason
         for reason in metadata.get("submission_invalid_reasons") or []

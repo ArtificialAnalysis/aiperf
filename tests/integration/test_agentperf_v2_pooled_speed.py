@@ -48,13 +48,12 @@ async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(
     # Every check but the one read from the server's metrics is graded from the per-request file.
     graded = [c for c in result.json.run_checks if c.name != "acceptance_length"]
     assert graded == score.checks
-    # The looping check reads each measured capped reply's compression from the file, so it must be there.
+    # The looping check reads each capped reply's compression from the file, so it must be there.
     rows = [orjson.loads(line) for line in requests_file.read_bytes().splitlines()]
     capped = [
         row["metrics"]
         for row in rows
-        if not row["metadata"].get("outside_slice")
-        and row.get("metrics", {}).get("output_sequence_length", {}).get("value", 0)
+        if row.get("metrics", {}).get("output_sequence_length", {}).get("value", 0)
         >= row["metadata"]["reply_end"]["max_tokens"]
     ]
     assert capped

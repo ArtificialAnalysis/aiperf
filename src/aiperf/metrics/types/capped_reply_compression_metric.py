@@ -5,6 +5,7 @@ import zlib
 from aiperf.common.enums import GenericMetricUnit, MetricConsoleGroup, MetricFlags
 from aiperf.common.exceptions import NoMetricValue
 from aiperf.common.models import ParsedResponseRecord
+from aiperf.common.models.record_models import reply_capped
 from aiperf.metrics import BaseRecordMetric
 from aiperf.metrics.metric_dicts import MetricRecordDict
 from aiperf.metrics.types.osl_mismatch_metrics import RequestedOSLMetric
@@ -33,12 +34,10 @@ class CappedReplyCompressionMetric(BaseRecordMetric[float]):
         record: ParsedResponseRecord,
         record_metrics: MetricRecordDict,
     ) -> float:
-        if record.request.request_info and record.request.request_info.outside_slice:
-            raise NoMetricValue("Request sent for load, not measurement.")
-        if record_metrics.get_or_raise(
-            OutputSequenceLengthMetric
-        ) < record_metrics.get_or_raise(RequestedOSLMetric):
-            raise NoMetricValue("Reply stopped before max_tokens.")
+        output_tokens = record_metrics.get_or_raise(OutputSequenceLengthMetric)
+        max_tokens = record_metrics.get(RequestedOSLMetric.tag)
+        if not reply_capped(output_tokens, max_tokens, record.finish_reason):
+            raise NoMetricValue("Reply stopped before its cap.")
         text = "".join(
             response.data.get_text()
             for response in record.responses
