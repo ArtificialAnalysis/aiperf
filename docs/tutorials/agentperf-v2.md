@@ -174,5 +174,4 @@ The dataset is `dag_jsonl` with these additions on each turn:
   server counted them. They are not sent; the run checks compare the server's counts with them.
 
 To run your own file, use `--input-file <file> --custom-dataset-type dag_jsonl` in place of `--public-dataset` and
-`--hf-subset`, and set `--benchmark-duration` yourself, or the run stops after one pass of the sessions. Every turn needs a
-`timestamp`.
+`--hf-subset`. Every turn needs a `timestamp`.
