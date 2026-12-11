@@ -553,7 +553,6 @@ def _validate_profiling(prof: dict[str, Any], cli: CLIConfig) -> None:
             "For single-turn workloads, use --request-rate instead."
         )
 
-    _apply_scenario_default_duration(prof, cli)
     _apply_dataset_aware_autodefaults(prof, cli)
 
     # After autodefaults so the trace auto-promotion has had its chance to
@@ -602,6 +601,8 @@ def _apply_scenario_default_duration(prof: dict[str, Any], cli: CLIConfig) -> No
     ):
         return
     prof["duration"] = float(scenario.default_benchmark_duration_seconds)
+    # Requests in flight at the limit get the same wait as with --benchmark-duration.
+    prof.setdefault("grace_period", cli.benchmark_grace_period)
 
 
 def _maybe_auto_promote_trace(
@@ -831,6 +832,9 @@ def build_profiling(cli: CLIConfig) -> dict[str, Any]:
 
     if prof["type"] == PhaseType.FIXED_SCHEDULE and "start_offset" in prof:
         prof.setdefault("auto_offset", False)
+
+    # Before the grace-period check and the dataset and request-count defaults.
+    _apply_scenario_default_duration(prof, cli)
 
     # grace_period is a duration-phase concept (a tail on top of ``duration``);
     # PhaseConfig rejects it without ``duration`` set. Refuse the combination

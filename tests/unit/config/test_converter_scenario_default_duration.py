@@ -34,6 +34,34 @@ def test_build_profiling_scenario_without_stop_condition_runs_for_scenario_durat
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS_WITH_DEFAULT_DURATION)
+def test_build_profiling_scenario_duration_waits_for_requests_in_flight_at_its_end(
+    scenario: str,
+) -> None:
+    prof = build_profiling(make_cli(scenario=scenario, concurrency=16))
+
+    assert prof["grace_period"] == 30.0
+
+
+@pytest.mark.parametrize("scenario", SCENARIOS_WITH_DEFAULT_DURATION)
+def test_build_profiling_scenario_duration_takes_a_grace_period_passed_alone(
+    scenario: str,
+) -> None:
+    prof = build_profiling(
+        make_cli(scenario=scenario, concurrency=16, benchmark_grace_period=600)
+    )
+
+    assert prof["duration"] == SCENARIOS[scenario].default_benchmark_duration_seconds
+    assert prof["grace_period"] == 600
+
+
+def test_build_profiling_grace_period_with_no_duration_and_no_scenario_is_refused() -> (
+    None
+):
+    with pytest.raises(ValueError, match="requires --benchmark-duration"):
+        build_profiling(make_cli(concurrency=16, benchmark_grace_period=600))
+
+
+@pytest.mark.parametrize("scenario", SCENARIOS_WITH_DEFAULT_DURATION)
 def test_build_profiling_scenario_with_own_dag_file_runs_for_scenario_duration(
     scenario: str,
 ) -> None:
