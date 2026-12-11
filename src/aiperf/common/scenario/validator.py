@@ -98,7 +98,9 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
     _apply_trace_idle_gap_cap(run, spec, violations, applied)
     _apply_system_idle_gap_cap(run, spec, violations, applied)
     _apply_random_seed(run, spec, applied)
-    _apply_model_settings(run, spec, violations, applied, invalid_reasons)
+    _apply_model_settings(
+        run, spec, violations, applied, invalid_reasons=invalid_reasons
+    )
 
     # Synthetic (CLI default when no --public-dataset/--input-file) under a
     # require_loader scenario is never a meaningful override — it silently
@@ -804,6 +806,7 @@ def _apply_model_settings(
     spec: ScenarioSpec,
     violations: list[ScenarioViolation],
     applied: list[str],
+    *,
     invalid_reasons: list[str],
 ) -> None:
     """Send the model's pinned sampling fields on every request.
