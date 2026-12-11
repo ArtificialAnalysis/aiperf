@@ -92,6 +92,9 @@ Every other request field comes from the dataset, such as each turn's `max_token
 streaming. Any other field is refused in the same way, unless `--unsafe-override`. So is an endpoint type other than
 `chat`.
 
+The run must write its per-request file, `profile_export.jsonl`, because its figures are worked out from that file. So
+`--export-level summary` is refused in the same way.
+
 Each request carries the recording's reasoning settings and the `max_tokens` written on its turn in the dataset. Your
 server must reason as the recording did, or replies come out much shorter: if it needs another switch to think, pass it
 with `--extra-inputs`, for example `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. A field the

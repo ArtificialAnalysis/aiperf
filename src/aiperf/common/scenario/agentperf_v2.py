@@ -19,6 +19,8 @@ AGENTPERF_V2 = ScenarioSpec(
     require_cache_bust=CacheBustTarget.FIRST_TURN_PREFIX,
     run_checks=True,
     model_settings_dir="agentperf_v2_models",
+    # Pooled speed is worked out from the per-request file.
+    require_request_records=True,
     # The recorded requests are chat requests.
     allowed_endpoint_types=("chat",),
     # A server may need a switch to reason as the recording did; every other field is the dataset's or pinned.

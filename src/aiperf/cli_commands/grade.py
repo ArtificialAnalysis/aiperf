@@ -13,7 +13,7 @@ app = App(name="grade")
 
 
 @app.default
-def grade(artifact_dir: Path) -> None:
+def grade(artifact_dir: Path, *, profile_export_prefix: str | None = None) -> None:
     """Recompute a loop run's figures from the files it exported.
 
     Reads ``profile_export.jsonl`` and the measuring window in ``profile_export_aiperf.json``, and prints pooled
@@ -24,14 +24,17 @@ def grade(artifact_dir: Path) -> None:
 
     Args:
         artifact_dir: The run's artifact directory.
+        profile_export_prefix: The run's --profile-export-prefix, if it set one.
     """
     import orjson
 
     from aiperf.common.models.export_models import JsonExportData
+    from aiperf.config.artifacts import ArtifactsConfig
     from aiperf.metrics.loop_scoring import score_export
 
-    results_file = artifact_dir / "profile_export_aiperf.json"
-    requests_file = artifact_dir / "profile_export.jsonl"
+    artifacts = ArtifactsConfig(dir=artifact_dir, prefix=profile_export_prefix)
+    results_file = artifacts.profile_export_json_file
+    requests_file = artifacts.profile_export_jsonl_file
     missing = [str(f) for f in (results_file, requests_file) if not f.is_file()]
     if missing:
         sys.exit(f"Not a run's artifact directory, missing: {', '.join(missing)}")

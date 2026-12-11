@@ -215,3 +215,13 @@ def test_dag_loader_run_with_no_model_settings_keeps_a_turns_fields(
     ]
 
     assert conversation.turns[0].extra_body == {"temperature": 0.6}
+
+
+def test_apply_scenario_export_level_that_writes_no_per_request_file_is_refused() -> (
+    None
+):
+    run = build_run()
+    run.cfg.artifacts.records = False
+
+    with pytest.raises(ScenarioLockError, match="--export-level"):
+        apply_scenario(run)
