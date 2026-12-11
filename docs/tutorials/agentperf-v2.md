@@ -166,7 +166,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   prints pooled speed, the waits, the run checks and whether the run is a valid submission. The run grades itself
   the same way, from the same file, so the two agree.
 - `loop_run` in `profile_export_aiperf.json` holds what the figures need besides the per-request records: `lanes`, the
-  number of users; `slice_turns`, how many of the loop's turns sit in each user's slice; `window`, when measuring
+  number of users; `slice_turns`, how many of the loop's turns sit in each user's slice, and
+  `slice_turns_before_measuring`, how many of those went out before measuring started; `window`, when measuring
   started and ended (`start_ns`, `end_ns`, as Unix time in nanoseconds) and what ended it (`ended_by`: `time`,
   `slices`, `stop` or `run_limit`); and `idle_skips`, each stretch of idle time the run skipped, as a time and the
   seconds skipped.
@@ -213,14 +214,15 @@ records are missing or cannot be read fails the `request_records` check.
 | `reasoning_share` | Reasoning tokens as a share of output tokens, by the server's count, over the measured replies. A model that reasons, served with reasoning off or not told apart from its answer, reads near 0. | – | < 10% |
 | `failed_requests` | Share of requests that failed or overflowed the context, measured or not. Requests cut off by the run's own stop do not count. | > 0.5% | > 1% |
 | `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops. | > 5 minutes | > 10 minutes |
-| `completion` | Users whose slice holds 2 or more turns and who completed no measured request. A user's first request goes out before measuring starts, so a slice of one turn has nothing to measure. | – | any |
+| `completion` | Users with a slice turn left to measure who completed no measured request. A user's first request goes out before measuring starts, as does one sent again because the first failed, so a user whose slice holds no other turn is owed nothing. | – | any |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | missing | – |
 
 `run_checks_all_traffic` in the same file holds the turn-by-turn checks (`output_vs_recorded`, `replies_at_cap`,
 `output_in_capped_replies`, `looping_replies`, `time_after_last_content`, `prompt_vs_recorded`, `burst_delivery` and
-`reasoning_share`) graded a second time, on every reply to a request sent while measuring. That adds the requests users
-send past their slices. `completion` is graded there as: every user completes a request inside the measuring window.
-These are shown in the table's `All traffic` column and are not part of the verdict.
+`reasoning_share`) graded a second time, on every reply in flight inside the measuring window: the requests pooled speed
+counts as all traffic. That adds the requests users send past their slices. `completion` is graded there as: every user
+completes a request inside the measuring window. These are shown in the table's `All traffic` column, with the value
+where the status differs, and are not part of the verdict.
 
 A reply ran until its cap when the server reports `finish_reason` `length`, or when it reaches the `max_tokens` sent
 with its request. The first catches a server that applies a lower cap of its own.

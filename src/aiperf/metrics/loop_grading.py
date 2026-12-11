@@ -27,13 +27,14 @@ from aiperf.metrics.loop_scoring import (
     first_token_waits,
     pooled_speed,
     read_request_rows,
+    waiting_inside,
 )
 
 if TYPE_CHECKING:
     from aiperf.common.scenario.model_settings import ModelSettings
 
 SLICE_REPLIES = "measured replies"
-ALL_TRAFFIC_REPLIES = "replies to requests sent while measuring"
+ALL_TRAFFIC_REPLIES = "replies in flight while measuring"
 
 LOOP_COMPRESSION_PCT = 80
 """A capped reply whose text zlib shrinks by more than this is a loop."""
@@ -292,6 +293,9 @@ def check_reasoning_share(replies: list[RequestRow], levels: CheckLevels) -> Run
 
 def _completion(owed: list[int], completed: set[int | None], levels: CheckLevels, what: str) -> RunCheck:  # fmt: skip
     """Grade how many of the lanes owed a completed request have none."""
+    if not owed:
+        detail = "No user was owed a completed request."
+        return _graded("completion", None, levels, unit=" users", detail=detail)
     missing = [lane for lane in owed if lane not in completed]
     detail = f"{len(owed) - len(missing):,} of {len(owed):,} {what}."
     if missing:
@@ -305,15 +309,18 @@ def _completion(owed: list[int], completed: set[int | None], levels: CheckLevels
 def check_completion_in_slices(
     replies: list[RequestRow], loop_run: LoopRun | None, levels: CheckLevels
 ) -> RunCheck:
-    """Every user whose slice holds two or more turns completes a measured request.
+    """Every user with a slice turn left to measure completes a measured request.
 
-    A user's first request goes out before measuring starts, so a slice of one turn has nothing to measure.
+    A user's first request goes out before measuring starts, and so does one sent again because the first failed.
+    A user whose slice holds no other turn has nothing to measure, and is owed nothing.
     """
-    if loop_run is None or loop_run.window is None or loop_run.slice_turns is None:
+    turns = loop_run and loop_run.slice_turns
+    unmeasured = loop_run and loop_run.slice_turns_before_measuring
+    if loop_run is None or loop_run.window is None or turns is None or unmeasured is None:  # fmt: skip
         why = "Measuring never started, or the export does not give each user's slice."
         return _graded("completion", None, levels, unit=" users", detail=why)
-    owed = [lane for lane, turns in enumerate(loop_run.slice_turns) if turns >= 2]
-    what = "users with 2 or more turns in their slice completed a measured request"
+    owed = [lane for lane, count in enumerate(turns) if count > unmeasured[lane]]
+    what = "users with a slice turn left to measure completed a measured request"
     return _completion(owed, {row.lane for row in replies}, levels, what)
 
 
@@ -397,7 +404,8 @@ def all_traffic_checks(
     loop_run: LoopRun | None,
     levels: dict[str, CheckLevels],
 ) -> list[RunCheck]:
-    """The turn-by-turn checks and the completion rule, graded on every request sent while measuring.
+    """The turn-by-turn checks and the completion rule, graded on every reply in flight inside the measuring
+    window: the requests that pooled speed counts as all traffic.
 
     That adds the requests users send past their slices, which a server could treat differently if no check
     looked at them. Empty when measuring never started.
@@ -408,9 +416,7 @@ def all_traffic_checks(
     replies = [
         row
         for row in rows
-        if row.replied
-        and not row.cancelled
-        and window.start_ns <= row.start_ns <= window.end_ns
+        if row.replied and not row.cancelled and waiting_inside(row, window) is not None
     ]
     return [
         *reply_checks(replies, levels, ALL_TRAFFIC_REPLIES),

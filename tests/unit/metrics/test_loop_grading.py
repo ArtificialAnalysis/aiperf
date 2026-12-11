@@ -371,19 +371,30 @@ def test_all_traffic_checks_count_replies_sent_past_slices_while_measuring() -> 
     assert status_and_value(all_traffic["output_vs_recorded"]) == (FAIL, approx(100))
 
 
-def test_all_traffic_checks_leave_out_requests_sent_before_measuring_or_after_it() -> (
+def test_all_traffic_checks_leave_out_requests_not_in_flight_inside_the_window() -> (
     None
 ):
     window = MeasuringWindow(start_ns=100 * S, end_ns=1000 * S, ended_by="time")
     rows = [
-        reply(900, start_s=0, end_s=150, recorded_output=100, measured=False),
-        reply(100, start_s=200, end_s=210, recorded_output=100),
+        # Ended before measuring started, and sent after it ended.
+        reply(900, start_s=0, end_s=90, recorded_output=100, measured=False),
         reply(900, start_s=1001, end_s=1100, recorded_output=100, measured=False),
+        reply(100, start_s=200, end_s=210, recorded_output=100),
     ]
 
     all_traffic = {check.name: check for check in all_traffic_checks(rows, LoopRun(lanes=1, window=window), DEFAULT_LEVELS)}  # fmt: skip
 
     assert all_traffic["output_vs_recorded"].value == approx(0)
+
+
+def test_all_traffic_checks_count_a_reply_in_flight_when_measuring_starts() -> None:
+    # Pooled speed counts its waiting inside the window, so the checks look at it too.
+    window = MeasuringWindow(start_ns=100 * S, end_ns=1000 * S, ended_by="time")
+    rows = [reply(300, start_s=50, end_s=150, recorded_output=100, measured=False)]
+
+    all_traffic = {check.name: check for check in all_traffic_checks(rows, LoopRun(lanes=1, window=window), DEFAULT_LEVELS)}  # fmt: skip
+
+    assert status_and_value(all_traffic["output_vs_recorded"]) == (FAIL, approx(200))
 
 
 def test_all_traffic_checks_looping_reply_sent_past_a_slice_is_counted() -> None:
@@ -552,7 +563,12 @@ def test_check_completion_in_slices_user_with_two_turns_and_no_measured_reply_fa
 ):
     window = MeasuringWindow(start_ns=0, end_ns=100 * S, ended_by="slices")
     # Lane 1's slice holds one turn, which goes out before measuring: nothing is owed.
-    loop_run = LoopRun(lanes=3, window=window, slice_turns=[5, 1, 4])
+    loop_run = LoopRun(
+        lanes=3,
+        window=window,
+        slice_turns=[5, 1, 4],
+        slice_turns_before_measuring=[1, 1, 1],
+    )
     replies = [lane_reply(0)]
 
     check = check_completion_in_slices(replies, loop_run, DEFAULT_LEVELS["completion"])
@@ -561,9 +577,50 @@ def test_check_completion_in_slices_user_with_two_turns_and_no_measured_reply_fa
     assert "1 of 2 users" in check.detail and "user 2" in check.detail
 
 
+def test_check_completion_in_slices_user_whose_first_request_was_sent_again_is_owed_nothing() -> (
+    None
+):
+    window = MeasuringWindow(start_ns=0, end_ns=100 * S, ended_by="slices")
+    # Lane 1's first request failed, so its second and last slice turn also went out before measuring.
+    loop_run = LoopRun(
+        lanes=2,
+        window=window,
+        slice_turns=[5, 2],
+        slice_turns_before_measuring=[1, 2],
+    )
+
+    check = check_completion_in_slices(
+        [lane_reply(0)], loop_run, DEFAULT_LEVELS["completion"]
+    )
+
+    assert status_and_value(check) == (OK, 0)
+    assert "1 of 1 users" in check.detail
+
+
+def test_check_completion_in_slices_no_user_with_a_turn_to_measure_is_not_applicable() -> (
+    None
+):
+    window = MeasuringWindow(start_ns=0, end_ns=100 * S, ended_by="slices")
+    loop_run = LoopRun(
+        lanes=2,
+        window=window,
+        slice_turns=[1, 1],
+        slice_turns_before_measuring=[1, 1],
+    )
+
+    check = check_completion_in_slices([], loop_run, DEFAULT_LEVELS["completion"])
+
+    assert check.status == UNAVAILABLE
+
+
 def test_check_completion_in_slices_every_user_owed_one_has_one_passes() -> None:
     window = MeasuringWindow(start_ns=0, end_ns=100 * S, ended_by="slices")
-    loop_run = LoopRun(lanes=3, window=window, slice_turns=[5, 1, 4])
+    loop_run = LoopRun(
+        lanes=3,
+        window=window,
+        slice_turns=[5, 1, 4],
+        slice_turns_before_measuring=[1, 1, 1],
+    )
 
     check = check_completion_in_slices(
         [lane_reply(0), lane_reply(2)], loop_run, DEFAULT_LEVELS["completion"]
@@ -576,7 +633,7 @@ def test_check_completion_in_slices_every_user_owed_one_has_one_passes() -> None
     "loop_run",
     [
         param(None, id="no-loop-run"),
-        param(LoopRun(lanes=2, slice_turns=[3, 3]), id="never-measured"),
+        param(LoopRun(lanes=2, slice_turns=[3, 3], slice_turns_before_measuring=[1, 1]), id="never-measured"),
         param(LoopRun(lanes=2, window=MeasuringWindow(start_ns=0, end_ns=S, ended_by="time")), id="export-with-no-slices"),
     ],
 )  # fmt: skip
