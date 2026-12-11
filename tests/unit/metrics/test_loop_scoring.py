@@ -126,6 +126,21 @@ def test_from_export_failed_request_that_had_a_first_token_keeps_its_time() -> N
     assert (failed.first_token_ns, failed.output_tokens) == (10 * S + 1, 0.0)
 
 
+def test_from_export_metric_written_with_no_value_reads_as_missing() -> None:
+    exported = export_row()
+    exported["metrics"]["time_to_first_token"] = {"value": None, "unit": "ms"}
+    exported["metrics"]["usage_prompt_tokens"] = {"value": None, "unit": "tokens"}
+
+    read = RequestRow.from_export(exported)
+
+    assert (read.first_token_ns, read.prompt_tokens) == (None, None)
+    assert read.output_tokens == 100
+
+
+def test_from_export_keeps_the_requests_own_id() -> None:
+    assert RequestRow.from_export(export_row(x_request_id="r-1")).request_id == "r-1"
+
+
 def test_from_export_request_sent_for_load_is_not_measured() -> None:
     assert not RequestRow.from_export(export_row(outside_slice=True)).measured
 
@@ -347,6 +362,20 @@ def test_first_token_waits_request_still_waiting_when_sending_stops_counts_to_it
     waits = first_token_waits(rows, window(0, 3600))
 
     assert waits.longest_after_first_s == approx(900)
+
+
+def test_first_token_waits_row_with_no_lane_from_a_client_that_names_every_lane_is_left_out() -> (
+    None
+):
+    rows = [
+        row(0, 10, lane=0),
+        row(10, 400, first_token_s=350, lane=0),
+        row(20, 30, lane=None),
+    ]
+
+    waits = first_token_waits(rows, window=None, every_row_names_its_lane=True)
+
+    assert waits.longest_after_first_s == approx(340)
 
 
 def test_first_token_waits_export_that_names_no_lane_has_none() -> None:

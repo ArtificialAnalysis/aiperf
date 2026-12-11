@@ -712,7 +712,14 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             self.exception(
                 f"Failed to build metric record metadata for error record; using fallback: {meta_exc!r}"
             )
+            # The lane, so that a loop run's wait limit can still place this request.
+            loop_place = {}
             if record.request_info is not None:
+                loop_place = {
+                    "lane": record.request_info.lane,
+                    "slice_lane": record.request_info.slice_lane,
+                    "outside_slice": record.request_info.outside_slice,
+                }
                 session_num = record.request_info.credit_num
                 benchmark_phase = record.request_info.credit_phase
                 phase_index = record.request_info.phase_index
@@ -737,6 +744,7 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
                 profiling_index=profiling_index,
                 phase_name=phase_name,
                 phase_kind=phase_kind,
+                **loop_place,
             )
         error = record.error or ErrorDetails.from_exception(exc)
         # The producers didn't run, so ship a RecordsMessage carrying a single

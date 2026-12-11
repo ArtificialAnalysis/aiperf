@@ -170,7 +170,7 @@ def test_grade_file_with_fewer_requests_than_the_run_wrote_is_invalid(
     assert verdict["submission_valid"] is False
     assert verdict["submission_invalid_reasons"] == ["run_check_failed:request_records"]
     records = [c for c in verdict["run_checks"] if c["name"] == "request_records"]
-    assert "holds 1 profiling requests, and the run wrote 3" in records[0]["detail"]
+    assert "holds 1 profiling requests, and the run counted 3" in records[0]["detail"]
 
 
 def test_grade_file_with_every_request_the_run_wrote_passes(
@@ -185,3 +185,35 @@ def test_grade_file_with_every_request_the_run_wrote_passes(
     grade(tmp_path)
 
     assert graded(capsys)["submission_valid"] is True
+
+
+def test_grade_results_with_a_window_and_no_count_of_requests_are_flagged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A client new enough to export the run's window also exports its count: a file without one had it taken out.
+    write_run(tmp_path, checks=[], reasons=[], rows=orjson.dumps(REPLY) + b"\n")
+    results_file = tmp_path / "profile_export_aiperf.json"
+    results = orjson.loads(results_file.read_bytes())
+    results["loop_run"] = {"lanes": 1}
+    results_file.write_bytes(orjson.dumps(results))
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    records = [c for c in verdict["run_checks"] if c["name"] == "request_records"]
+    assert records[0]["status"] == "not_reported"
+    assert verdict["submission_valid"] is True
+
+
+def test_grade_file_that_holds_a_request_twice_is_invalid(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    twice = REPLY | {"metadata": REPLY["metadata"] | {"x_request_id": "request-1"}}
+    write_run(tmp_path, checks=[], reasons=[], rows=(orjson.dumps(twice) + b"\n") * 2)
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    assert verdict["submission_invalid_reasons"] == ["run_check_failed:request_records"]
+    records = [c for c in verdict["run_checks"] if c["name"] == "request_records"]
+    assert "1 rows repeat a request that has another row" in records[0]["detail"]

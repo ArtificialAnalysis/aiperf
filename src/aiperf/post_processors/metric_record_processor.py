@@ -67,6 +67,43 @@ class MetricRecordProcessor(BaseMetricsProcessor):
             )
         ]
 
+    def _capped_reply(
+        self,
+        record: ParsedResponseRecord,
+        record_metrics: MetricRecordDict,
+        metadata: MetricRecordMetadata,
+    ) -> CappedReply | None:
+        """What a reply that reached its cap was writing; None for any other reply."""
+        output_tokens = record_metrics.get("output_sequence_length")
+        if (
+            not self.keep_capped_replies
+            or output_tokens is None
+            or not reply_capped(
+                output_tokens,
+                metadata.reply_end.max_tokens,
+                metadata.reply_end.finish_reason,
+            )
+        ):
+            return None
+        last_data = next(
+            (r.data for r in reversed(record.responses) if r.data is not None),
+            None,
+        )
+        if isinstance(last_data, ToolCallResponseData):
+            cut_off_in = "tool_call"
+        elif isinstance(last_data, ReasoningResponseData) and not last_data.content:
+            cut_off_in = "reasoning"
+        else:
+            cut_off_in = "answer"
+        text = "".join(
+            r.data.get_text() for r in record.responses if r.data is not None
+        )
+        return CappedReply(
+            cut_off_in=cut_off_in,
+            compression_pct=record_metrics.get("capped_reply_compression"),
+            text_tail=text[-CAPPED_REPLY_TAIL_CHARS:],
+        )
+
     async def process_record(
         self, record: ParsedResponseRecord, metadata: MetricRecordMetadata
     ) -> MetricRecordsData:
@@ -92,34 +129,10 @@ class MetricRecordProcessor(BaseMetricsProcessor):
 
         # Keep what a reply that reached max_tokens was writing, for the run checks.
         capped_reply = None
-        output_tokens = record_metrics.get("output_sequence_length")
-        if (
-            self.keep_capped_replies
-            and output_tokens is not None
-            and reply_capped(
-                output_tokens,
-                metadata.reply_end.max_tokens,
-                metadata.reply_end.finish_reason,
-            )
-        ):
-            last_data = next(
-                (r.data for r in reversed(record.responses) if r.data is not None),
-                None,
-            )
-            if isinstance(last_data, ToolCallResponseData):
-                cut_off_in = "tool_call"
-            elif isinstance(last_data, ReasoningResponseData) and not last_data.content:
-                cut_off_in = "reasoning"
-            else:
-                cut_off_in = "answer"
-            text = "".join(
-                r.data.get_text() for r in record.responses if r.data is not None
-            )
-            capped_reply = CappedReply(
-                cut_off_in=cut_off_in,
-                compression_pct=record_metrics.get("capped_reply_compression"),
-                text_tail=text[-CAPPED_REPLY_TAIL_CHARS:],
-            )
+        try:
+            capped_reply = self._capped_reply(record, record_metrics, metadata)
+        except Exception as e:  # noqa: BLE001 - this is extra: the request's row must still be written
+            self.warning(f"Could not keep what a capped reply was writing: {e!r}")
 
         return MetricRecordsData(
             metadata=metadata,

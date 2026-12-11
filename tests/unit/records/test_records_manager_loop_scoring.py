@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import orjson
 import pytest
 
+from aiperf.common.enums import RunCheckStatus
 from aiperf.common.models.loop_slice_times import LoopRun
 from aiperf.plugin.enums import StreamExporterType
 from aiperf.records.records_manager import RecordsManager
@@ -26,11 +27,17 @@ REPLY = {
 }
 
 
-def make_manager(tmp_path: Path, writer: MagicMock | None) -> MagicMock:
+def make_manager(
+    tmp_path: Path, writer: MagicMock | None, requests_counted: int = 1
+) -> MagicMock:
     """A records manager at the end of a loop run, with a per-request file of one reply on disk."""
     requests_file = tmp_path / "profile_export.jsonl"
     requests_file.write_bytes(orjson.dumps(REPLY) + b"\n")
     manager = MagicMock()
+    manager._records_tracker.total_records_for_phase.return_value = requests_counted
+    manager._held_to_the_runs_count = lambda score: (
+        RecordsManager._held_to_the_runs_count(manager, score)
+    )
     manager.loop_run = LoopRun(lanes=1)
     manager.run.cfg.artifacts.profile_export_jsonl_file = requests_file
     manager._stream_exporters = (
@@ -65,3 +72,41 @@ async def test_score_run_file_that_lost_records_to_a_failed_write_is_not_scored(
     manager = make_manager(tmp_path, writer=MagicMock(write_failed=True))
 
     assert await RecordsManager._score_run(manager) is None
+
+
+@pytest.mark.asyncio
+async def test_score_run_file_with_every_request_the_run_counted_passes(
+    tmp_path: Path,
+) -> None:
+    manager = make_manager(tmp_path, writer=MagicMock(write_failed=False))
+
+    score = await RecordsManager._score_run(manager)
+
+    assert score.request_rows == 1
+    assert "request_records" not in {check.name for check in score.checks}
+
+
+@pytest.mark.asyncio
+async def test_score_run_request_the_run_counted_with_no_row_fails_request_records(
+    tmp_path: Path,
+) -> None:
+    # The run counted two requests; one never reached the file.
+    manager = make_manager(
+        tmp_path, writer=MagicMock(write_failed=False), requests_counted=2
+    )
+
+    score = await RecordsManager._score_run(manager)
+
+    short = next(check for check in score.checks if check.name == "request_records")
+    assert short.status == RunCheckStatus.FAIL
+    assert "holds 1 profiling requests, and the run counted 2" in short.detail
+    # The results carry the run's own count, not the rows read back.
+    assert score.request_rows == 2
+
+
+@pytest.mark.asyncio
+async def test_score_run_says_why_a_run_could_not_be_graded(tmp_path: Path) -> None:
+    manager = make_manager(tmp_path, writer=MagicMock(write_failed=True))
+
+    assert await RecordsManager._score_run(manager) is None
+    assert "a write to the per-request file failed" in manager._not_graded_because

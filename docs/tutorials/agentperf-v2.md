@@ -195,8 +195,10 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   `metadata.submission_invalid_reasons`. The reasons are `first_reply_cap`, `dead_server` and `run_limit`. `run_limit`
   means the run reached `--benchmark-duration`, or a request or session count, before measuring was whole; aiperf
   still exits with code 0 for it.
-- `profile_export.jsonl` keeps every request. Requests with `outside_slice: true` were sent for load, or before measuring
-  started, and are not in the results. Measured requests carry `slice_lane`. Every request carries `lane`, the user that
+- `profile_export.jsonl` keeps every request that ended, failed ones included. A request that aiperf cancelled when
+  it stopped the run has no row. Requests with `outside_slice: true` were sent for load, or before measuring started:
+  they are in the all-traffic figures and not in the others. Measured requests carry `slice_lane`. Every request
+  carries `lane`, the user that
   sent it, numbered from 0. Each request's `metadata` also carries `reply_end`, the `max_tokens` it was sent with and
   the server's `finish_reason`, and `recorded_tokens`, the recorded prompt and reply token counts of its turn.
 - A request that overflowed the server's context is in `profile_export.jsonl` with `context_overflow_skip: true` and
@@ -230,8 +232,10 @@ A failed check makes the run an invalid submission:
 `run_checks` in the same file. A failed check does not change aiperf's exit code.
 
 Every check but `acceptance_length` is graded from `profile_export.jsonl`, the per-request records. A run whose
-records are missing or cannot be read fails the `request_records` check. The results file gives the number of requests
-the run wrote, `request_rows`, and `aiperf grade` fails the same check when the file it reads holds another number.
+records are missing or cannot be read fails the `request_records` check, and its detail says why. So does a run whose
+file holds another number of requests than the run counted, a request twice, or a row that names no user. The results
+file gives the number the run counted, `request_rows`, and `aiperf grade` fails the same check when the file it reads
+holds another number.
 
 | Check | What it measures | Warn | Fail |
 | --- | --- | --- | --- |
