@@ -25,11 +25,6 @@ uv sync
 model=kimi-k3.1-pro
 users=16
 
-uv run hf download ArtificialAnalysis/agentperf-v2 $model/rungs.json --repo-type dataset --local-dir data
-hours=$(uv run python -c "import json, sys; print(next(r['hours'] for r in json.load(open(sys.argv[1]))['rungs'] if int(sys.argv[2]) in r['points']))" data/$model/rungs.json $users)
-longest=$(uv run python -c "import math, sys; print(math.ceil(float(sys.argv[1]) * 3600 / int(sys.argv[2])) + 1)" $hours $users)
-
-AIPERF_LOOP_SET_HOURS=$hours AIPERF_LOOP_LONGEST_PASS_SECONDS=$longest \
 AIPERF_HTTP_TCP_USER_TIMEOUT=900000 \
 uv run aiperf profile \
     --scenario agentperf-v2 \
@@ -63,17 +58,16 @@ follow. Use the recordings of the model your server is serving. Each folder hold
 ## Running a point
 
 A point is one number of users, `N`. It must be one of the `points` in `rungs.json`: 1, 4, 8, 16, 32, 64, 128, 256, 512
-or 1024. For each point:
+or 1024. Run `aiperf profile` as in the quick start, with `--concurrency N`. Below 16 users, pass
+`--benchmark-duration 43200` in place of 7200.
 
-1. Find the rung whose `points` contains `N`, and take its `hours`.
-2. Set `AIPERF_LOOP_SET_HOURS` to those hours. This makes the rung the loop.
-3. Set `AIPERF_LOOP_LONGEST_PASS_SECONDS` to `ceil(hours × 3600 ÷ N) + 1`, one user's share of the rung in seconds, plus
-   one. No longer stretch of the file fits it, so the run replays the rung and no more.
-4. Run `aiperf profile` as in the quick start, with `--concurrency N`. Below 16 users, pass `--benchmark-duration 43200`
-   in place of 7200.
+aiperf reads `rungs.json` itself. It finds the rung whose `points` contains `N` and replays that rung, and it refuses an
+`N` that is in no rung. For Kimi K3.1 Pro at 16 users, the rung is 21.339 hours. The rung's hours and request count are
+in `metadata.dataset` of `profile_export_aiperf.json`, as `rung_hours` and `rung_requests`.
 
-For Kimi K3.1 Pro at 16 users, the rung is 21.339 hours, so `AIPERF_LOOP_LONGEST_PASS_SECONDS` is 4803. Without these
-two settings, a run uses the scenario's own loop rules, which these datasets were not tested with.
+Earlier versions of this page set `AIPERF_LOOP_SET_HOURS` and `AIPERF_LOOP_LONGEST_PASS_SECONDS` by hand. Leave them
+out: a value that differs from the dataset's rung is refused. They still set the loop for a file of your own, which has
+no `rungs.json`.
 
 The other settings:
 

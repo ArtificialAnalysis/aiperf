@@ -251,6 +251,7 @@ class TrajectorySource(ConversationSource):
         concurrency: int,
         random_seed: int,
         loop: LoopRules | None = None,
+        loop_requests: int | None = None,
         start_min_ratio: float = 0.25,
         start_max_ratio: float = 0.75,
         allow_dataset_wrap: bool = False,
@@ -307,6 +308,7 @@ class TrajectorySource(ConversationSource):
         # ``validate_dataset_wrap_policy``.
         self._target_size = concurrency
         self._loop = loop
+        self._expected_loop_requests = loop_requests
         self._loop_lanes: list[LoopLane] = []
         self._loop_roots: list[str] = []
         self._loop_turns: list[tuple[float, float]] = []
@@ -543,6 +545,12 @@ class TrajectorySource(ConversationSource):
             for turn in meta.turns
             if (timestamp_ms := _as_timestamp_ms(turn.timestamp_ms)) is not None
         )
+        if self._expected_loop_requests not in (None, len(self._loop_turns)):
+            raise ValueError(
+                f"The loop for {self._concurrency} users holds {len(self._loop_turns)} requests, but the dataset's "
+                f"rungs.json lists {self._expected_loop_requests} for this rung. The dataset file and its rungs.json "
+                "do not match."
+            )
 
         trajectories = []
         for lane in range(self._concurrency):

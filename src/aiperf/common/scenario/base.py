@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from pydantic import ConfigDict, Field
@@ -89,6 +90,54 @@ class LoopRules(AIPerfBaseModel):
     longest_pass_seconds: float = Field(
         gt=0, description="Longest loop time one lane may have to replay."
     )
+
+    def for_run(
+        self,
+        *,
+        users: int,
+        rung_hours: float | None,
+        set_hours: float | None,
+        longest_pass_seconds: float | None,
+        measure_wait_cap_seconds: float | None,
+    ) -> LoopRules:
+        """The rules for one run.
+
+        The dataset's rung for this user count decides the loop, where the dataset names one. The two loop settings
+        (AIPERF_LOOP_SET_HOURS, AIPERF_LOOP_LONGEST_PASS_SECONDS) decide it for a dataset that names none.
+
+        Raises:
+            ValueError: a loop setting differs from the dataset's rung, which would replay another rung.
+        """
+        updates: dict[str, Any] = {}
+        if measure_wait_cap_seconds is not None:
+            updates["measure_wait_cap_seconds"] = measure_wait_cap_seconds
+        if rung_hours is None:
+            if set_hours is not None:
+                updates["set_hours"] = (set_hours,)
+            if longest_pass_seconds is not None:
+                updates["longest_pass_seconds"] = longest_pass_seconds
+            return self.model_copy(update=updates)
+
+        # One lane's share of the rung, plus a second: no longer stretch of the file fits it.
+        rung_pass_seconds = math.ceil(rung_hours * 3600 / users) + 1
+        for name, given, derived in (
+            ("AIPERF_LOOP_SET_HOURS", set_hours, rung_hours),
+            (
+                "AIPERF_LOOP_LONGEST_PASS_SECONDS",
+                longest_pass_seconds,
+                rung_pass_seconds,
+            ),
+        ):
+            if given is not None and not math.isclose(given, derived, rel_tol=1e-6):
+                raise ValueError(
+                    f"{name}={given:g} differs from the {derived:g} the dataset's rungs.json gives for {users} "
+                    f"users. Remove the setting: the rung is now read from the dataset."
+                )
+        updates |= {
+            "set_hours": (rung_hours,),
+            "longest_pass_seconds": rung_pass_seconds,
+        }
+        return self.model_copy(update=updates)
 
 
 class ScenarioSpec(AIPerfBaseModel):

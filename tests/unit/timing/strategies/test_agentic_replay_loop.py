@@ -24,10 +24,13 @@ HELD_START = LoopRules(
 )
 
 
-def make_loop_strategy(
-    lanes: int = 2, sessions: int = 4, turns: int = 4
-) -> AgenticReplayStrategy:
-    """A profiling strategy over sessions laid end to end, one second per turn."""
+def make_loop_source(
+    lanes: int = 2,
+    sessions: int = 4,
+    turns: int = 4,
+    loop_requests: int | None = None,
+) -> TrajectorySource:
+    """Sessions laid end to end on one loop, one second per turn."""
     dataset = DatasetMetadata(
         sampling_strategy=DatasetSamplingStrategy.SEQUENTIAL,
         conversations=[
@@ -41,7 +44,7 @@ def make_loop_strategy(
             for s in range(sessions)
         ],
     )
-    source = TrajectorySource(
+    return TrajectorySource(
         dataset_metadata=dataset,
         dataset_sampler=SequentialSampler(
             [c.conversation_id for c in dataset.conversations]
@@ -49,7 +52,15 @@ def make_loop_strategy(
         concurrency=lanes,
         random_seed=0,
         loop=HELD_START,
+        loop_requests=loop_requests,
     )
+
+
+def make_loop_strategy(
+    lanes: int = 2, sessions: int = 4, turns: int = 4
+) -> AgenticReplayStrategy:
+    """A profiling strategy over that loop."""
+    source = make_loop_source(lanes, sessions, turns)
     config = MagicMock(
         phase=CreditPhase.PROFILING,
         concurrency=lanes,
@@ -245,3 +256,13 @@ async def test_mark_outside_slice_stamps_sending_lane_on_measured_and_overrun_tu
 
     assert (in_slice.lane, in_slice.slice_lane, in_slice.outside_slice) == (0, 0, False)
     assert (overrun.lane, overrun.slice_lane, overrun.outside_slice) == (0, None, True)
+
+
+def test_loop_source_request_count_that_matches_the_rung_is_accepted() -> None:
+    # Four sessions of four turns are 16 requests.
+    assert make_loop_source(sessions=4, turns=4, loop_requests=16).is_loop
+
+
+def test_loop_source_request_count_that_differs_from_the_rung_is_refused() -> None:
+    with pytest.raises(ValueError, match="holds 16 requests"):
+        make_loop_source(sessions=4, turns=4, loop_requests=20)
