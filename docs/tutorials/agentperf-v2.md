@@ -101,9 +101,10 @@ The run must write its per-request file, `profile_export.jsonl`, because its fig
 
 Each request carries the recording's reasoning settings and the `max_tokens` written on its turn in the dataset. The
 model's settings file gives the most any turn may ask for, `max_output_tokens`; a turn that asks for more, or names no
-cap, is sent with that. No turn of the published datasets does. Your
-server must reason as the recording did, or replies come out much shorter: if it needs another switch to think, pass it
-with `--extra-inputs`, for example `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. A field the
+cap, is sent with that. No turn of the published datasets does.
+
+Your server must reason as the recording did, or replies come out much shorter: if it needs another switch to think,
+pass it with `--extra-inputs`, for example `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. A field the
 recording also sets keeps the recording's value. Your server must also report cached tokens in its usage figures for the
 cache results to appear: for example, `--enable-cache-report` on SGLang.
 
@@ -264,7 +265,7 @@ Two outputs help explain a failed check:
   counts the capped replies whose recorded reply reached `max_tokens` too, and where the capped replies were cut off:
   in reasoning, the answer or a tool call. Lengths that match the recording up to the 90th percentile mean the server
   reasons like the recorded model, and capped replies come from its run-to-run variation.
-- `profile_export_capped_replies.jsonl` has one line per reply that reached `max_tokens`, measured or not: its turn,
+- `profile_export_capped_replies.jsonl` has one line per reply that ran until its cap, measured or not: its turn,
   `max_tokens`, output and reasoning tokens, the recorded reply length, `finish_reason`, where it was cut off, how much
   zlib shrinks its text, and the last 2,000 characters of its text. Read it to tell long reasoning from a loop.
 
