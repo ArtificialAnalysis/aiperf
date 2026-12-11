@@ -115,3 +115,14 @@ def test_overflow_rate_boundary_without_double_count() -> None:
     )
     assert valid_inflated is True
     assert reasons_inflated == []
+
+
+def test_compute_submission_outcome_run_stopped_early_is_invalid_with_reason() -> None:
+    valid, reasons = compute_submission_outcome(
+        scenario_name="agentperf-v2",
+        validator_submission_valid=True,
+        run_stop_reason="first_reply_cap",
+    )
+
+    assert valid is False
+    assert reasons == ["run_stopped:first_reply_cap"]

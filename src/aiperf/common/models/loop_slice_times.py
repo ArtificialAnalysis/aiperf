@@ -4,6 +4,7 @@ from pydantic import Field
 
 from aiperf.common.finite import FiniteFloat
 from aiperf.common.models.base_models import AIPerfBaseModel
+from aiperf.common.models.run_check_models import RunStop
 
 
 class LoopSliceTimes(AIPerfBaseModel):
@@ -31,4 +32,8 @@ class LoopSliceTimes(AIPerfBaseModel):
         default_factory=list,
         description="The lanes still in their slices when measuring stopped on time. Each counts the measuring "
         "window, to its last measured reply, in place of its slice.",
+    )
+    run_stop: RunStop | None = Field(
+        default=None,
+        description="Why the run was stopped before its end; None when it ran to its end.",
     )

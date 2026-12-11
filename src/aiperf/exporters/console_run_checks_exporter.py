@@ -30,6 +30,7 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         self.measuring_start_s = getattr(
             exporter_config.results, "measuring_start_s", None
         )
+        self.run_stop = getattr(exporter_config.results, "run_stop", None)
 
     async def export(self, console: Console) -> None:
         table = Table(title="Run Checks")
@@ -50,6 +51,11 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         if self.measuring_start_s is not None:
             console.print(
                 f"Measuring started at minute {self.measuring_start_s / 60:.1f}."
+            )
+        if self.run_stop is not None:
+            console.print(
+                f"[bold red]The run was stopped early ({self.run_stop.reason}), which makes it invalid: "
+                f"{self.run_stop.detail}[/bold red]"
             )
         if any(check.status == RunCheckStatus.FAIL for check in self.run_checks):
             console.print("[bold red]A failed check makes this run invalid.[/bold red]")

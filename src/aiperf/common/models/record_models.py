@@ -40,7 +40,7 @@ from aiperf.common.models.dataset_models import Turn
 from aiperf.common.models.error_models import ErrorDetails, ErrorDetailsCount
 from aiperf.common.models.export_models import JsonMetricResult, TelemetryExportData
 from aiperf.common.models.model_endpoint_info import ModelEndpointInfo
-from aiperf.common.models.run_check_models import RunCheck
+from aiperf.common.models.run_check_models import RunCheck, RunStop
 from aiperf.common.models.server_metrics_models import ServerMetricsResults
 from aiperf.common.models.spec_decode_models import SpecDecodeAcceptanceRecord
 from aiperf.common.models.trace_models import BaseTraceData, TraceDataExport
@@ -530,6 +530,10 @@ class ProfileResults(AIPerfBaseModel):
         default=None,
         description="For a loop scenario, seconds from the phase's first request to the start of measuring; None "
         "otherwise, or when measuring never started.",
+    )
+    run_stop: RunStop | None = Field(
+        default=None,
+        description="Why the run was stopped before its end; None when it ran to its end.",
     )
 
     def get(self, tag: MetricTagT) -> MetricResult | None:

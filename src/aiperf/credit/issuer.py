@@ -273,12 +273,11 @@ class CreditIssuer:
         self._progress.freeze_sent_counts()
         self._progress.all_credits_sent_event.set()
 
-    async def fail_phase(self, error: BaseException) -> None:
-        """End the phase now as a failure: stops issuing, records ``error`` so the run fails, and cancels every
-        in-flight credit."""
+    async def stop_phase(self) -> None:
+        """End the phase now: stops issuing and cancels every in-flight credit. The phase then completes as usual,
+        so its results are written."""
         self.stop_issuing()
         self.signal_sending_complete()
-        self._progress.record_fatal_error(error)
         await self._credit_router.cancel_all_credits()
 
     async def issue_credit(self, turn: TurnToSend) -> bool:

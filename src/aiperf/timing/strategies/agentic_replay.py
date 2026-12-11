@@ -69,6 +69,7 @@ from aiperf.common.enums import CacheBustTarget, CreditPhase
 from aiperf.common.environment import Environment
 from aiperf.common.mixins import AIPerfLoggerMixin
 from aiperf.common.models.loop_slice_times import LoopSliceTimes
+from aiperf.common.models.run_check_models import RunStop
 from aiperf.common.scenario.base import TrajectoryWarmupFailedError
 from aiperf.common.scenario.context_overflow import is_context_overflow_response
 from aiperf.credit.structs import TurnToSend
@@ -223,7 +224,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.measuring_started_wall_ns: int | None = None
         self.measured_window_ns: tuple[int, int] | None = None
         self.lanes_measured_to_stop: list[int] = []
-        self._fail_task: asyncio.Task | None = None
+        self.run_stop: RunStop | None = None
+        self._stop_task: asyncio.Task | None = None
         self.early_slice_turns = 0
         self.measured_in_flight: dict[int, int] = {}
         self.lanes_scheduled_past: set[int] = set()
@@ -902,7 +904,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.credit_issuer.signal_sending_complete()
 
     def _end_if_not_settled(self) -> None:
-        """Fail the run when some lane has still not had a successful first reply at the loop's wait cap."""
+        """Stop the run when some lane has still not had a successful first reply at the loop's wait cap."""
         if self.lifecycle.is_sending_complete or not (
             self.first_requests_out or self.lanes_retrying_first_request
         ):
@@ -913,9 +915,16 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             f"{self.conversation_source.loop_rules.measure_wait_cap_seconds:.0f} s into the phase; ending the run "
             f"(raise AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS to wait longer)"
         )
-        self.error(message)
-        self._fail_task = asyncio.get_running_loop().create_task(
-            self.credit_issuer.fail_phase(RuntimeError(message))
+        self.stop_run("first_reply_cap", message)
+
+    def stop_run(self, reason: str, detail: str) -> None:
+        """Stop the run before its end: no new requests go out and those in flight are cancelled. The results are
+        still written, as an invalid submission that carries the reason."""
+        self.error(detail)
+        self.run_stop = RunStop(reason=reason, detail=detail)
+        self.lifecycle.finish_loop()
+        self._stop_task = asyncio.get_running_loop().create_task(
+            self.credit_issuer.stop_phase()
         )
 
     def loop_slice_times(self) -> LoopSliceTimes | None:
@@ -934,6 +943,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             if self.measuring_started_at is None
             else self.measuring_started_at - self.phase_started_at,
             window_lanes=self.lanes_measured_to_stop,
+            run_stop=self.run_stop,
         )
 
     def _finish_lane_past_its_slice(self, credit: Credit) -> None:
@@ -999,7 +1009,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         A failed first request lets the lane's requests through the hold until its next root request is sent."""
         self.credit_issuer.replay_gate.complete(credit)
         first_request = (credit.x_correlation_id, credit.turn_index)
-        if first_request in self.first_requests_out:
+        # After a stop, cancelled first requests come back; none is retried.
+        if first_request in self.first_requests_out and self.run_stop is None:
             self.first_requests_out.discard(first_request)
             if failed:
                 lane = self._lane_of(
