@@ -1407,6 +1407,19 @@ class SystemController(
                 for error in reportable_errors
             )
 
+        run_stop = message.results.results and message.results.results.run_stop
+        if run_stop:
+            # Results are still exported; the exit code marks the run as stopped.
+            self._exit_errors.append(
+                ExitErrorInfo(
+                    error_details=ErrorDetails(
+                        type="RunStopped", message=run_stop.detail
+                    ),
+                    operation=f"run_stopped:{run_stop.reason}",
+                    service_id=message.service_id,
+                )
+            )
+
         self.debug(
             lambda: (
                 f"Error summary: {message.results.results.error_summary if message.results.results else 'N/A'}"
@@ -2295,7 +2308,9 @@ class SystemController(
         aggregation stage reported an error) and still hold a complete,
         exportable record set.
         """
-        return bool(self._profile_results and self._profile_results.results.records)
+        results = self._profile_results and self._profile_results.results
+        # A run stopped early has a verdict to write even when no request was measured.
+        return bool(results and (results.records or results.run_stop))
 
     def _print_degraded_producers(self, console: Console) -> None:
         """Name the producers whose results are missing from this export.
@@ -2347,7 +2362,7 @@ class SystemController(
         if not await self._begin_results_export_transaction():
             return
 
-        if not self._profile_results or not self._profile_results.results.records:
+        if not self._has_exportable_results():
             self.error("No profile results to export")
             # Record the failure in _exit_errors so the caller's
             # ``os._exit(1 if self._exit_errors else 0)`` exits non-zero.
@@ -2367,7 +2382,12 @@ class SystemController(
             return
 
         results = self._profile_results.results
-        if results.successful_request_count == 0 and results.error_request_count > 0:
+        # A stopped run is written even when every request failed: its verdict says why.
+        if (
+            results.successful_request_count == 0
+            and results.error_request_count > 0
+            and not results.run_stop
+        ):
             self.error(
                 f"All {results.error_request_count} inference request(s) failed; "
                 "no successful responses were collected."

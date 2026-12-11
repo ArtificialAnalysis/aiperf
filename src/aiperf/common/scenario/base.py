@@ -41,8 +41,8 @@ class LoopRules(AIPerfBaseModel):
         default=None,
         gt=0,
         description="When set, the longest wall time from the phase's first request to wait for the first replies. Past "
-        "it, the run ends as failed, not settled. AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS overrides it; none waits as "
-        "long as it takes.",
+        "it, the run is stopped and written as an invalid submission. AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS overrides "
+        "it; none waits as long as it takes.",
     )
     set_hours: tuple[float, ...] = Field(
         description="Loop lengths, in hours, of the nested sets low concurrencies use."

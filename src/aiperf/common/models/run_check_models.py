@@ -20,3 +20,10 @@ class RunCheck(AIPerfBaseModel):
     )
     limits: str = Field(description="The warn and fail limits, in words.")
     detail: str = Field(description="What was measured, with the counts behind it.")
+
+
+class RunStop(AIPerfBaseModel):
+    """Why a run was stopped before its end. A stopped run is an invalid submission."""
+
+    reason: str = Field(description="Reason code, e.g. 'first_reply_cap'.")
+    detail: str = Field(description="What happened, with the counts behind it.")

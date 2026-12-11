@@ -1,0 +1,158 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from aiperf.common.enums import CreditPhase
+from aiperf.common.models import ConversationMetadata, DatasetMetadata, TurnMetadata
+from aiperf.common.scenario.base import LoopRules
+from aiperf.credit.structs import Credit
+from aiperf.dataset.dataset_samplers import SequentialSampler
+from aiperf.plugin.enums import DatasetSamplingStrategy
+from aiperf.timing.strategies.agentic_replay import AgenticReplayStrategy
+from aiperf.timing.trajectory_source import TrajectorySource
+
+HELD_START = LoopRules(
+    burn_in_seconds=0,
+    measure_after_first_replies=True,
+    measure_wait_cap_seconds=1800,
+    set_hours=(1,),
+    longest_pass_seconds=4500,
+)
+
+
+def make_loop_strategy(
+    lanes: int = 2, sessions: int = 4, turns: int = 4
+) -> AgenticReplayStrategy:
+    """A profiling strategy over sessions laid end to end, one second per turn."""
+    dataset = DatasetMetadata(
+        sampling_strategy=DatasetSamplingStrategy.SEQUENTIAL,
+        conversations=[
+            ConversationMetadata(
+                conversation_id=f"session-{s}",
+                turns=[
+                    TurnMetadata(timestamp_ms=1000.0 * (s * turns + t), delay_ms=100)
+                    for t in range(turns)
+                ],
+            )
+            for s in range(sessions)
+        ],
+    )
+    source = TrajectorySource(
+        dataset_metadata=dataset,
+        dataset_sampler=SequentialSampler(
+            [c.conversation_id for c in dataset.conversations]
+        ),
+        concurrency=lanes,
+        random_seed=0,
+        loop=HELD_START,
+    )
+    config = MagicMock(
+        phase=CreditPhase.PROFILING,
+        concurrency=lanes,
+        agentic_cache_warmup_duration_sec=None,
+    )
+    issuer = AsyncMock()
+    issuer.replay_gate = MagicMock()
+    issuer.set_turn_annotator = MagicMock()
+    issuer.stop_issuing = MagicMock()
+    issuer.signal_sending_complete = MagicMock()
+    lifecycle = MagicMock(is_sending_complete=False)
+    return AgenticReplayStrategy(
+        config=config,
+        conversation_source=source,
+        scheduler=MagicMock(),
+        stop_checker=MagicMock(),
+        credit_issuer=issuer,
+        lifecycle=lifecycle,
+        run=None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_end_if_not_settled_first_request_still_out_stops_run_with_reason() -> (
+    None
+):
+    strategy = make_loop_strategy()
+    strategy.first_requests_out.add(("first-request", 0))
+
+    strategy._end_if_not_settled()
+
+    # Sending has stopped before the event loop runs anything else.
+    strategy.credit_issuer.stop_issuing.assert_called_once()
+    strategy.credit_issuer.signal_sending_complete.assert_called_once()
+    strategy.lifecycle.finish_loop.assert_called_once()
+    await strategy._stop_task
+    strategy.credit_issuer.cancel_in_flight.assert_awaited_once()
+    assert strategy.loop_slice_times().run_stop.reason == "first_reply_cap"
+
+
+@pytest.mark.asyncio
+async def test_end_if_not_settled_every_first_reply_back_keeps_running() -> None:
+    strategy = make_loop_strategy()
+
+    strategy._end_if_not_settled()
+
+    strategy.credit_issuer.stop_issuing.assert_not_called()
+    assert strategy.loop_slice_times().run_stop is None
+
+
+@pytest.mark.asyncio
+async def test_stop_run_second_stop_keeps_first_reason() -> None:
+    strategy = make_loop_strategy()
+
+    strategy.stop_run("first_reply_cap", "First replies were not back in time.")
+    strategy.stop_run("another_reason", "A later stop.")
+    await strategy._stop_task
+
+    strategy.credit_issuer.cancel_in_flight.assert_awaited_once()
+    assert strategy.loop_slice_times().run_stop.reason == "first_reply_cap"
+
+
+@pytest.mark.asyncio
+async def test_observe_credit_return_first_request_cancelled_by_stop_is_not_retried() -> (
+    None
+):
+    strategy = make_loop_strategy()
+    strategy.first_requests_out.add(("first-request", 0))
+    strategy.stop_run("first_reply_cap", "First replies were not back in time.")
+    await strategy._stop_task
+    cancelled = Credit(
+        id=0,
+        phase=CreditPhase.PROFILING,
+        conversation_id="session-0",
+        x_correlation_id="first-request",
+        turn_index=0,
+        num_turns=4,
+        issued_at_ns=0,
+    )
+
+    strategy.observe_credit_return(cancelled, failed=True)
+
+    assert not strategy.lanes_retrying_first_request
+
+
+@pytest.mark.asyncio
+async def test_observe_credit_return_measured_request_cancelled_by_stop_finishes_no_slice() -> (
+    None
+):
+    strategy = make_loop_strategy()
+    strategy.lanes_scheduled_past.add(0)
+    strategy.measured_in_flight[0] = 1
+    strategy.stop_run("first_reply_cap", "First replies were not back in time.")
+    await strategy._stop_task
+    cancelled = Credit(
+        id=0,
+        phase=CreditPhase.PROFILING,
+        conversation_id="session-0",
+        x_correlation_id="last-measured-request",
+        turn_index=1,
+        num_turns=4,
+        issued_at_ns=0,
+        slice_lane=0,
+    )
+
+    strategy.observe_credit_return(cancelled, failed=True)
+
+    assert 0 in strategy._lanes_in_slice

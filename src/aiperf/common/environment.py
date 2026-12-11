@@ -1018,8 +1018,8 @@ class _LoopSettings(BaseSettings):
     MEASURE_WAIT_CAP_SECONDS: float | None = Field(
         default=None,
         gt=0,
-        description="Longest wait for every lane's first reply before the run ends as failed. Replaces the "
-        "scenario's.",
+        description="Longest wait for every lane's first reply before the run is stopped and written as an invalid "
+        "submission. Replaces the scenario's.",
     )
 
 

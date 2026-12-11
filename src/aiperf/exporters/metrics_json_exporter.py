@@ -172,6 +172,7 @@ class MetricsJsonExporter(MetricsBaseExporter):
                 + skipped_context_overflow_count
             )
 
+            run_stop = getattr(self._results, "run_stop", None)
             submission_valid, submission_invalid_reasons = compute_submission_outcome(
                 scenario_name=scenario_name,
                 validator_submission_valid=validator_submission_valid,
@@ -184,6 +185,7 @@ class MetricsJsonExporter(MetricsBaseExporter):
                     for check in self._results.run_checks or []
                     if check.status == RunCheckStatus.FAIL
                 ],
+                run_stop_reason=run_stop.reason if run_stop else None,
             )
             run_metadata.update(
                 _build_run_metadata_dict(
@@ -232,6 +234,7 @@ class MetricsJsonExporter(MetricsBaseExporter):
         export_data.measuring_start_s = getattr(
             self._results, "measuring_start_s", None
         )
+        export_data.run_stop = getattr(self._results, "run_stop", None)
 
     def _prepare_metrics_for_json(
         self, metric_results: Iterable[MetricResult]
