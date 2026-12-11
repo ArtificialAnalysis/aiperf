@@ -29,7 +29,12 @@ from aiperf.common.scenario.base import (
     ScenarioSpec,
     ScenarioViolation,
 )
-from aiperf.common.scenario.model_settings import load_model_settings
+from aiperf.common.scenario.model_settings import (
+    SAMPLING_FIELDS,
+    dataset_model,
+    differs_from_pinned,
+    run_model_settings,
+)
 from aiperf.common.scenario.registry import get_scenario
 from aiperf.plugin.enums import PhaseType, TimingMode
 
@@ -101,7 +106,8 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
     _apply_model_settings(
         run, spec, violations, applied, invalid_reasons=invalid_reasons
     )
-    _apply_forbid_extra_inputs(run, spec, violations, applied)
+    _apply_allowed_extra_inputs(run, spec, violations, applied)
+    _apply_allowed_endpoint_types(run, spec, violations, applied)
 
     # Synthetic (CLI default when no --public-dataset/--input-file) under a
     # require_loader scenario is never a meaningful override — it silently
@@ -793,15 +799,6 @@ def _apply_system_idle_gap_cap(
         applied.append("system_idle_gap_cap")
 
 
-def _dataset_model(run: BenchmarkRun) -> str | None:
-    """The model folder of a public dataset's subset, such as 'kimi-k3.1-pro' for 'kimi-k3.1-pro/sets'."""
-    from aiperf.config.dataset import PublicDataset
-
-    dataset = run.cfg.get_default_dataset()
-    subset = dataset.hf_subset if isinstance(dataset, PublicDataset) else None
-    return subset.split("/")[0] if subset else None
-
-
 def _apply_model_settings(
     run: BenchmarkRun,
     spec: ScenarioSpec,
@@ -818,8 +815,8 @@ def _apply_model_settings(
     """
     if spec.model_settings_dir is None:
         return
-    model = _dataset_model(run)
-    settings = model and load_model_settings(spec.model_settings_dir, model)
+    model = dataset_model(run)
+    settings = run_model_settings(run)
     if not settings:
         _logger.warning(
             "Scenario %r: no settings file for %s, so no sampling fields are sent and the run is not a valid "
@@ -831,7 +828,7 @@ def _apply_model_settings(
         return
     extra = run.cfg.endpoint.extra
     for field, pinned in settings.sampling.items():
-        if field in extra and extra[field] != pinned:
+        if field in extra and differs_from_pinned(extra[field], pinned):
             violations.append(
                 ScenarioViolation(
                     flag=f"extra_inputs.{field}",
@@ -845,31 +842,57 @@ def _apply_model_settings(
     applied.append("model_settings")
 
 
-def _apply_forbid_extra_inputs(
+def _apply_allowed_endpoint_types(
     run: BenchmarkRun,
     spec: ScenarioSpec,
     violations: list[ScenarioViolation],
     applied: list[str],
 ) -> None:
-    """Refuse ``--extra-inputs`` fields that change how long replies run.
-
-    Extra inputs are merged over each turn's own ``max_tokens``, so one such field would replace every turn's cap or
-    add a second limit beside it.
-    """
-    if not spec.forbid_extra_inputs:
+    """Refuse an endpoint type the scenario does not run on."""
+    if not spec.allowed_endpoint_types:
         return
-    extra = run.cfg.endpoint.extra
-    for field in spec.forbid_extra_inputs:
-        if field in extra:
-            violations.append(
-                ScenarioViolation(
-                    flag=f"extra_inputs.{field}",
-                    current_value=extra[field],
-                    required_value="unset",
-                    message=f"scenario {spec.name!r} sets how long replies run, so {field} may not be passed",
-                )
+    endpoint_type = str(run.cfg.endpoint.type)
+    if endpoint_type not in spec.allowed_endpoint_types:
+        allowed = ", ".join(spec.allowed_endpoint_types)
+        violations.append(
+            ScenarioViolation(
+                flag="--endpoint-type",
+                current_value=endpoint_type,
+                required_value=allowed,
+                message=f"scenario {spec.name!r} replays recorded {allowed} requests",
             )
-    applied.append("forbid_extra_inputs")
+        )
+    else:
+        applied.append("allowed_endpoint_types")
+
+
+def _apply_allowed_extra_inputs(
+    run: BenchmarkRun,
+    spec: ScenarioSpec,
+    violations: list[ScenarioViolation],
+    applied: list[str],
+) -> None:
+    """Refuse ``--extra-inputs`` fields other than the few the scenario allows.
+
+    Extra inputs are merged over each request's own fields, so one could replace every turn's max_tokens, add a
+    second limit beside it, turn streaming off, or constrain decoding. Listing what is allowed covers the fields a
+    server accepts under another name. Sampling fields are allowed: the model's settings check their values, and a
+    model with no settings file needs them set by hand.
+    """
+    if spec.allowed_extra_inputs is None:
+        return
+    allowed = {*spec.allowed_extra_inputs, *SAMPLING_FIELDS}
+    for field in sorted(run.cfg.endpoint.extra.keys() - allowed):
+        violations.append(
+            ScenarioViolation(
+                flag=f"extra_inputs.{field}",
+                current_value=run.cfg.endpoint.extra[field],
+                required_value="unset",
+                message=f"scenario {spec.name!r} sets the request's fields; --extra-inputs may hold only "
+                f"{', '.join(spec.allowed_extra_inputs)}",
+            )
+        )
+    applied.append("allowed_extra_inputs")
 
 
 def _apply_random_seed(

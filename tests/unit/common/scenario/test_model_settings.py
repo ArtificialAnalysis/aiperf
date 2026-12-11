@@ -4,14 +4,19 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+import orjson
 import pytest
 from pytest import param
 
 from aiperf.common.scenario import ScenarioLockError, apply_scenario
 from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
-from aiperf.common.scenario.model_settings import load_model_settings
+from aiperf.common.scenario.model_settings import (
+    SAMPLING_FIELDS,
+    load_model_settings,
+)
 from aiperf.config.config import BenchmarkConfig
 from aiperf.config.resolution.plan import BenchmarkRun
+from aiperf.dataset.loader.dag_jsonl import DagJsonlLoader
 
 SETTINGS_DIR = AGENTPERF_V2.model_settings_dir
 SETTINGS_FILES = sorted(
@@ -66,7 +71,7 @@ def test_load_model_settings_every_file_loads_and_names_its_own_model(
     settings = load_model_settings(SETTINGS_DIR, model)
 
     assert settings.model == model
-    assert {"temperature", "top_p"} <= settings.sampling.keys()
+    assert settings.sampling.keys() == set(SAMPLING_FIELDS)
 
 
 def test_load_model_settings_model_without_a_file_has_none() -> None:
@@ -124,18 +129,89 @@ def test_apply_scenario_no_settings_file_runs_as_an_invalid_submission(
     assert outcome.submission_invalid_reasons == ["model_settings_missing"]
 
 
-@pytest.mark.parametrize("field", AGENTPERF_V2.forbid_extra_inputs)
-def test_apply_scenario_extra_input_that_changes_reply_length_is_refused(
+@pytest.mark.parametrize(
+    "field",
+    [
+        param("max_completion_tokens", id="the-turns-own-cap"),
+        param("max_tokens", id="a-second-cap"),
+        param("max_output_tokens", id="a-cap-under-another-endpoints-name"),
+        param("stop", id="a-stop-string"),
+        param("stream", id="streaming"),
+        param("logit_bias", id="a-bias-on-the-end-token"),
+        param("guided_choice", id="constrained-decoding"),
+    ],
+)  # fmt: skip
+def test_apply_scenario_extra_input_the_scenario_does_not_allow_is_refused(
     field: str,
 ) -> None:
     with pytest.raises(ScenarioLockError, match=f"extra_inputs.{field}"):
-        apply_scenario(build_run(extra={field: 256}))
+        apply_scenario(build_run(extra={field: 8}))
 
 
-def test_apply_scenario_other_extra_inputs_are_kept() -> None:
+def test_apply_scenario_allowed_extra_input_is_kept() -> None:
     run = build_run(extra={"chat_template_kwargs": {"thinking": True}})
 
     outcome = apply_scenario(run)
 
     assert run.cfg.endpoint.extra["chat_template_kwargs"] == {"thinking": True}
     assert outcome.submission_valid is True
+
+
+def test_apply_scenario_sampling_field_for_a_model_with_no_settings_is_kept() -> None:
+    # MiniMax has no settings file yet, so whoever tries it sets its sampling by hand.
+    run = build_run(subset="minimax-m4/sets", extra={"temperature": 1.0, "top_p": 0.95})
+
+    apply_scenario(run)
+
+    assert run.cfg.endpoint.extra == {"temperature": 1.0, "top_p": 0.95}
+
+
+def test_apply_scenario_endpoint_type_other_than_chat_is_refused() -> None:
+    run = build_run()
+    run.cfg.endpoint.type = "responses"
+
+    with pytest.raises(ScenarioLockError, match="--endpoint-type"):
+        apply_scenario(run)
+
+
+def test_load_model_settings_name_that_is_not_a_plain_folder_has_none() -> None:
+    assert load_model_settings(SETTINGS_DIR, "../agentperf_v2_models/ergo") is None
+
+
+def test_apply_scenario_boolean_given_for_a_pinned_number_is_refused() -> None:
+    # True equals 1.0 in Python, so a plain comparison would let it pass as the pinned temperature.
+    with pytest.raises(ScenarioLockError, match="temperature"):
+        apply_scenario(build_run(extra={"temperature": True}))
+
+
+def test_dag_loader_pinned_field_on_a_turn_gives_way_to_the_pinned_value(
+    tmp_path: Path,
+) -> None:
+    turn = {
+        "messages": [{"role": "user", "content": "hello"}],
+        "extra": {"temperature": 0.6, "reasoning_effort": "max"},
+    }
+    dataset = tmp_path / "sets.dag.jsonl"
+    dataset.write_bytes(orjson.dumps({"session_id": "root", "turns": [turn]}))
+
+    conversation = DagJsonlLoader(filename=dataset, run=build_run()).load()[0]
+
+    # A turn's fields are merged over the run's on the wire; the recorded reasoning field still is.
+    assert conversation.turns[0].extra_body == {"reasoning_effort": "max"}
+
+
+def test_dag_loader_run_with_no_model_settings_keeps_a_turns_fields(
+    tmp_path: Path,
+) -> None:
+    turn = {
+        "messages": [{"role": "user", "content": "hello"}],
+        "extra": {"temperature": 0.6},
+    }
+    dataset = tmp_path / "own.dag.jsonl"
+    dataset.write_bytes(orjson.dumps({"session_id": "root", "turns": [turn]}))
+
+    conversation = DagJsonlLoader(filename=dataset, run=build_run(subset=None)).load()[
+        0
+    ]
+
+    assert conversation.turns[0].extra_body == {"temperature": 0.6}
