@@ -6,6 +6,7 @@ import pytest
 
 from aiperf.common.enums import CreditPhase
 from aiperf.common.models import ConversationMetadata, DatasetMetadata, TurnMetadata
+from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
 from aiperf.common.scenario.base import LoopRules
 from aiperf.credit.structs import Credit
 from aiperf.dataset.dataset_samplers import SequentialSampler
@@ -17,6 +18,7 @@ HELD_START = LoopRules(
     burn_in_seconds=0,
     measure_after_first_replies=True,
     measure_wait_cap_seconds=1800,
+    dead_server_stop=AGENTPERF_V2.loop.dead_server_stop,
     set_hours=(1,),
     longest_pass_seconds=4500,
 )
@@ -114,3 +116,42 @@ async def test_observe_credit_return_first_request_cancelled_by_stop_is_not_retr
     strategy.observe_credit_return(cancelled, failed=True)
 
     assert not strategy.lanes_retrying_first_request
+
+
+def make_return(turn_index: int = 1) -> Credit:
+    return Credit(
+        id=0,
+        phase=CreditPhase.PROFILING,
+        conversation_id="session-0",
+        x_correlation_id="some-request",
+        turn_index=turn_index,
+        num_turns=4,
+        issued_at_ns=0,
+    )
+
+
+@pytest.mark.asyncio
+async def test_observe_credit_return_every_request_failing_stops_run_as_dead_server() -> (
+    None
+):
+    strategy = make_loop_strategy()
+
+    for _ in range(20):
+        strategy.observe_credit_return(make_return(), failed=True)
+    await strategy._stop_task
+
+    strategy.credit_issuer.stop_phase.assert_awaited_once()
+    assert strategy.loop_slice_times().run_stop.reason == "dead_server"
+
+
+@pytest.mark.asyncio
+async def test_observe_credit_return_requests_cut_off_by_client_are_not_counted() -> (
+    None
+):
+    strategy = make_loop_strategy()
+
+    for _ in range(100):
+        strategy.observe_credit_return(make_return(), failed=True, cancelled=True)
+
+    strategy.credit_issuer.stop_phase.assert_not_awaited()
+    assert strategy.loop_slice_times().run_stop is None

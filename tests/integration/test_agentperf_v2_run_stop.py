@@ -71,3 +71,40 @@ async def test_first_reply_cap_writes_invalid_result_with_reason(
     assert result.json.metadata["submission_invalid_reasons"] == [
         "run_stopped:first_reply_cap"
     ]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_dead_server_stops_run_and_writes_invalid_result_with_reason(
+    cli: AIPerfCLI, mock_server_factory, tmp_path: Path
+) -> None:
+    dataset = tmp_path / "loop.dag.jsonl"
+    write_loop_dataset(dataset, turns=12)
+
+    # Every request fails, as from a server that has died.
+    async with mock_server_factory(fast=True, error_rate=100, workers=1) as server:
+        result = await cli.run(
+            f"""
+            aiperf profile
+                --scenario agentperf-v2
+                --input-file {dataset}
+                --custom-dataset-type dag_jsonl
+                --model test-model
+                --url {server.url}
+                --endpoint-type chat
+                --streaming
+                --use-server-token-count
+                --concurrency 2
+                --benchmark-duration 60
+                --ui none
+            """,
+            timeout=120.0,
+            assert_success=False,
+        )
+
+    assert result.exit_code == 1
+    assert result.json is not None
+    assert result.json.run_stop.reason == "dead_server"
+    assert (
+        "run_stopped:dead_server" in result.json.metadata["submission_invalid_reasons"]
+    )

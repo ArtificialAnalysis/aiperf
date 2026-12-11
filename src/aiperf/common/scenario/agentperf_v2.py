@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 from aiperf.common.enums import CacheBustTarget
-from aiperf.common.scenario.base import LoopRules, ScenarioSpec
+from aiperf.common.scenario.base import DeadServerStop, LoopRules, ScenarioSpec
 from aiperf.plugin.enums import TimingMode
 
 AGENTPERF_V2 = ScenarioSpec(
@@ -25,6 +25,13 @@ AGENTPERF_V2 = ScenarioSpec(
         measure_for_seconds=3600,
         measure_for_from_users=16,
         measure_wait_cap_seconds=1800,
+        dead_server_stop=DeadServerStop(
+            failures_in_a_row=20,
+            failures_in_a_row_per_user=2,
+            span_seconds=120,
+            span_min_requests=20,
+            span_failed_share=0.5,
+        ),
         set_hours=(16, 32, 64),
         longest_pass_seconds=4500,
     ),

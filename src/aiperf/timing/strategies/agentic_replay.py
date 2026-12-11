@@ -74,6 +74,7 @@ from aiperf.common.scenario.base import TrajectoryWarmupFailedError
 from aiperf.common.scenario.context_overflow import is_context_overflow_response
 from aiperf.credit.structs import TurnToSend
 from aiperf.timing.conversation_source import SampledSession
+from aiperf.timing.dead_server_watch import DeadServerWatch
 from aiperf.timing.replay_dependencies import ReplayResumeBoundary
 from aiperf.timing.trajectory_source import (
     ConversationState,
@@ -230,9 +231,15 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.measured_in_flight: dict[int, int] = {}
         self.lanes_scheduled_past: set[int] = set()
         self.late_measured_turns = 0
+        self._dead_server_watch: DeadServerWatch | None = None
         self._is_loop = getattr(conversation_source, "is_loop", False) is True
         if self._is_loop and config.phase == CreditPhase.PROFILING:
             self._lanes_in_slice = set(range(len(conversation_source.trajectories)))
+            if conversation_source.loop_rules.dead_server_stop is not None:
+                self._dead_server_watch = DeadServerWatch(
+                    conversation_source.loop_rules.dead_server_stop,
+                    users=len(conversation_source.trajectories),
+                )
             if conversation_source.loop_rules.measure_after_first_replies:
                 self.dispatching_first_requests = True
                 credit_issuer.replay_gate.hold(self._sent_at_start)
@@ -920,6 +927,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
     def stop_run(self, reason: str, detail: str) -> None:
         """Stop the run before its end: no new requests go out and those in flight are cancelled. The results are
         still written, as an invalid submission that carries the reason."""
+        if self.run_stop is not None:
+            return
         self.error(detail)
         self.run_stop = RunStop(reason=reason, detail=detail)
         self.lifecycle.finish_loop()
@@ -1004,10 +1013,21 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.lifecycle.finish_loop()
             self.credit_issuer.signal_sending_complete()
 
-    def observe_credit_return(self, credit: Credit, *, failed: bool) -> None:
+    def observe_credit_return(
+        self, credit: Credit, *, failed: bool, cancelled: bool = False
+    ) -> None:
         """Track the next live turn for the warmup-to-profile handoff, and each lane's first reply of the phase.
-        A failed first request lets the lane's requests through the hold until its next root request is sent."""
+        A failed first request lets the lane's requests through the hold until its next root request is sent.
+        Stops the run once failed requests show the server is dead."""
         self.credit_issuer.replay_gate.complete(credit)
+        # A request the client cut off says nothing about the server.
+        if self._dead_server_watch is not None and not cancelled:
+            seen = self._dead_server_watch.observe(failed, time.monotonic())
+            if seen is not None:
+                self.stop_run(
+                    "dead_server",
+                    f"Loop: {seen}, so the server is taken to be dead; ending the run",
+                )
         first_request = (credit.x_correlation_id, credit.turn_index)
         # After a stop, cancelled first requests come back; none is retried.
         if first_request in self.first_requests_out and self.run_stop is None:

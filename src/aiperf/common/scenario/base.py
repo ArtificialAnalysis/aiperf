@@ -11,6 +11,34 @@ from aiperf.common.models import AIPerfBaseModel
 from aiperf.plugin.enums import TimingMode
 
 
+class DeadServerStop(AIPerfBaseModel):
+    """When failed requests mean the server is dead, so the run stops. A request cut off by the client is not counted."""
+
+    model_config = ConfigDict(frozen=True)
+
+    failures_in_a_row: int = Field(
+        ge=1,
+        description="The run stops when more requests than this fail in a row, or more than "
+        "failures_in_a_row_per_user times the users if that is larger.",
+    )
+    failures_in_a_row_per_user: int = Field(
+        ge=0,
+        description="Failures in a row allowed per user, so the limit grows with the run.",
+    )
+    span_seconds: float = Field(
+        gt=0,
+        description="The run also stops when too large a share of the requests that ended in a span this long failed.",
+    )
+    span_min_requests: int = Field(
+        ge=1, description="Requests that must end in a span before it is judged."
+    )
+    span_failed_share: float = Field(
+        gt=0,
+        le=1,
+        description="The share of a span's requests above which the run stops.",
+    )
+
+
 class LoopRules(AIPerfBaseModel):
     """How a scenario lays lanes out on the loop of sessions in its dataset."""
 
@@ -43,6 +71,10 @@ class LoopRules(AIPerfBaseModel):
         description="When set, the longest wall time from the phase's first request to wait for the first replies. Past "
         "it, the run is stopped and written as an invalid submission. AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS overrides "
         "it; none waits as long as it takes.",
+    )
+    dead_server_stop: DeadServerStop | None = Field(
+        default=None,
+        description="When set, the run stops, as an invalid submission, once failed requests show the server is dead.",
     )
     set_hours: tuple[float, ...] = Field(
         description="Loop lengths, in hours, of the nested sets low concurrencies use."
