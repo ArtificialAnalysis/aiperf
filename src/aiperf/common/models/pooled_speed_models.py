@@ -55,25 +55,25 @@ class PooledSpeed(AIPerfBaseModel):
 class FirstTokenWaits(AIPerfBaseModel):
     """How long requests waited for a first token, over every request of the run, measured or not.
 
-    A request that ended with no first token waits until its lane next gets one, or until the end of the run.
+    A request that ended with no first token waits until its lane next gets one, or until sending stopped.
     """
 
     longest_s: NonNegativeFloat | None = Field(
         default=None,
-        description="The longest wait, each lane's first request included. None with no requests.",
+        description="The longest wait, each lane's requests up to its first reply included. None with no requests.",
     )
     longest_after_first_s: NonNegativeFloat | None = Field(
         default=None,
-        description="The longest wait among requests after each lane's first, which the wait limit grades. None when "
-        "no lane sent a second request.",
+        description="The longest wait among requests after each lane's first reply, which the wait limit grades. "
+        "None when no lane sent one.",
     )
     over_flag: NonNegativeInt = Field(
         default=0,
-        description="Requests after their lane's first that waited longer than the limit's flag level.",
+        description="Requests after their lane's first reply that waited longer than the limit's flag level.",
     )
     over_invalid: NonNegativeInt = Field(
         default=0,
-        description="Requests after their lane's first that waited longer than the limit's invalid level.",
+        description="Requests after their lane's first reply that waited longer than the limit's invalid level.",
     )
 
 

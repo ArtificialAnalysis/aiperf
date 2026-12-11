@@ -409,7 +409,7 @@ class JsonExportData(AIPerfBaseModel):
     first_token_waits: FirstTokenWaits | None = Field(
         default=None,
         description="For a loop scenario, how long requests waited for a first token: the longest wait of the run, "
-        "and the longest after each lane's first request, which the wait limit grades.",
+        "and the longest after each lane's first reply, which the wait limit grades.",
     )
     run_diagnostics: RunDiagnostics | None = Field(
         default=None,

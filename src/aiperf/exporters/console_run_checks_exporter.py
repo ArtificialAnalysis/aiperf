@@ -59,7 +59,7 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         waits = self.first_token_waits
         if waits is not None and waits.longest_s is not None:
             console.print(
-                f"Longest wait for a first token: {waits.longest_s:,.1f} s, each user's first request included."
+                f"Longest wait for a first token: {waits.longest_s:,.1f} s, the requests up to each user's first reply included."
             )
         if self.pooled_speed is not None:
             counts = [

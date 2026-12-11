@@ -43,9 +43,9 @@ def make_manager(tmp_path: Path, writer: MagicMock | None) -> MagicMock:
 async def test_score_loop_run_reads_the_file_the_run_wrote(tmp_path: Path) -> None:
     manager = make_manager(tmp_path, writer=MagicMock(write_failed=False))
 
-    speed = await RecordsManager._score_loop_run(manager)
+    score = await RecordsManager._score_loop_run(manager)
 
-    assert speed.slice_requests.requests == 1
+    assert score.pooled_speed.slice_requests.requests == 1
 
 
 @pytest.mark.asyncio
