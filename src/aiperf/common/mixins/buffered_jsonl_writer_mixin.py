@@ -97,6 +97,8 @@ class BufferedJSONLWriterMixin(AIPerfLifecycleMixin, Generic[BaseModelT]):
         # The latest write failure is surfaced at finalization if retries have
         # not recovered the buffered records.
         self._write_error: Exception | None = None
+        # Records that never reached the buffer. Unlike a failed flush, a later write cannot make this good.
+        self._records_dropped = 0
 
     @on_init
     async def _open_file(self) -> None:
@@ -168,6 +170,7 @@ class BufferedJSONLWriterMixin(AIPerfLifecycleMixin, Generic[BaseModelT]):
                 task.add_done_callback(self._flush_tasks.discard)
 
         except Exception as e:
+            self._records_dropped += 1
             if self._write_error is None:
                 self._write_error = e
             self.error(f"Failed to write record: {e!r}")
@@ -264,8 +267,13 @@ class BufferedJSONLWriterMixin(AIPerfLifecycleMixin, Generic[BaseModelT]):
 
     @property
     def write_failed(self) -> bool:
-        """Whether a write failed and no later one made it good: the file may lack records."""
-        return self._write_error is not None
+        """Whether the file may lack records: a record was dropped, or a write failed and no later one made it
+        good."""
+        return self._write_error is not None or self._records_dropped > 0
+
+    def note_dropped_record(self) -> None:
+        """Count a record that its writer could not hand to the buffer."""
+        self._records_dropped += 1
 
     def _record_write_error(self, error: BaseException, context: str) -> None:
         """Remember a write failure without aborting the caller.
