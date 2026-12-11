@@ -329,6 +329,28 @@ def test_check_throughput_collapse_run_that_ended_by_slices_bins_between_measure
     assert "of 2 bins" in check.detail
 
 
+@pytest.mark.parametrize(
+    ("window_s", "bins"),
+    [
+        # A real 60-minute run measured 3,599.9993 s by the wall clock.
+        param(3599.9993, 12, id="an-hour-a-millisecond-short"),
+        param(3600.0, 12, id="an-hour"),
+        param(3598.0, 11, id="two-seconds-short"),
+    ],
+)  # fmt: skip
+def test_check_throughput_collapse_counts_the_last_bin_of_the_window(
+    window_s: float, bins: int
+) -> None:
+    replies = [reply(3000, start_s=300 * i, end_s=300 * (i + 1) - 1) for i in range(12)]
+    window = MeasuringWindow(start_ns=0, end_ns=round(window_s * S), ended_by="time")
+
+    check = check_throughput_collapse(
+        replies, replies, window, DEFAULT_LEVELS["throughput_collapse"]
+    )
+
+    assert f"of {bins} bins" in check.detail
+
+
 def test_check_throughput_collapse_under_two_bins_is_not_applicable() -> None:
     replies = [reply(start_s=0, end_s=10), reply(start_s=500, end_s=510)]
 
