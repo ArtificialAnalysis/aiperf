@@ -613,6 +613,19 @@ class TrajectorySource(ConversationSource):
     def loop_slice_ms(self) -> float:
         return self._loop_ms / self._concurrency
 
+    def loop_slice_turns(self) -> list[int]:
+        """How many of the loop's turns each lane can measure: those in_slice puts in its slice.
+
+        The loop's last turn sits on the seam where its end meets its start. No lane measures it, so it is in no
+        count.
+        """
+        counts = [0] * self._concurrency
+        for place_ms, _ in self._loop_turns:
+            if place_ms < self._loop_ms:
+                lane = min(int(place_ms / self.loop_slice_ms), self._concurrency - 1)
+                counts[lane] += 1
+        return counts
+
     def _loop_progress_ms(self, lane: int, timestamp_ms: float) -> float:
         place = self._loop_lanes[lane]
         loop_ms = timestamp_ms - self._loop_origin_ms

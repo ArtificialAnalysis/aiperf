@@ -17,7 +17,7 @@ from aiperf.analysis.sweepline import throughput_sweep_line
 from aiperf.analysis.sweepline_stats import compute_time_weighted_stats
 from aiperf.common.constants import NANOS_PER_SECOND
 from aiperf.common.enums import RunCheckStatus
-from aiperf.common.models.loop_slice_times import MeasuringWindow
+from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
 from aiperf.common.models.pooled_speed_models import FirstTokenWaits, LoopScore
 from aiperf.common.models.record_models import reply_capped
 from aiperf.common.models.run_check_models import CheckLevels, RunCheck
@@ -39,6 +39,9 @@ ALL_TRAFFIC_REPLIES = "replies in flight while measuring"
 LOOP_COMPRESSION_PCT = 80
 """A capped reply whose text zlib shrinks by more than this is a loop."""
 THROUGHPUT_BIN_SECONDS = 300
+BURST_MIN_TOKENS = 256
+BURST_TOKENS_PER_SECOND = 5000
+"""A reply of BURST_MIN_TOKENS or more that arrives faster than this was held back and sent at once."""
 
 DEFAULT_LEVELS: dict[str, CheckLevels] = {
     "output_vs_recorded": CheckLevels(flag_below=-15, flag_above=15, invalid_below=-20, invalid_above=30),
@@ -50,6 +53,10 @@ DEFAULT_LEVELS: dict[str, CheckLevels] = {
     "prompt_vs_recorded": CheckLevels(flag_below=-1, flag_above=1, invalid_below=-3, invalid_above=3),
     "failed_requests": CheckLevels(flag_above=0.5, invalid_above=1),
     "first_token_wait": WAIT_LEVELS,
+    "burst_delivery": CheckLevels(flag_above=10, invalid_above=50),
+    # Only a model known to reason has a floor: its settings file states it.
+    "reasoning_share": CheckLevels(),
+    "completion": CheckLevels(invalid_above=0),
 }  # fmt: skip
 """The levels of each check graded from the records, for a model whose settings file states none."""
 
@@ -236,6 +243,103 @@ def check_failed_requests(requests: list[RequestRow], levels: CheckLevels) -> Ru
     return _share("failed_requests", failed, len(requests), levels, detail=detail)
 
 
+def check_burst_delivery(
+    replies: list[RequestRow], levels: CheckLevels, noun: str = SLICE_REPLIES
+) -> RunCheck:
+    """Share of long replies that arrived faster than a model writes them.
+
+    A server that holds a reply back and sends it whole shows a short wait for its first token and none between
+    tokens, though the user waited for all of it. The time runs from the first token to the last chunk with content.
+    """
+    long = [
+        row
+        for row in replies
+        if row.output_tokens >= BURST_MIN_TOKENS
+        and row.first_token_ns is not None
+        and row.content_end_ns is not None
+    ]
+
+    def arrived_at_once(row: RequestRow) -> bool:
+        stream_ns = row.content_end_ns - row.first_token_ns
+        return (
+            stream_ns <= 0
+            or row.output_tokens * NANOS_PER_SECOND / stream_ns
+            > BURST_TOKENS_PER_SECOND
+        )
+
+    bursts = sum(arrived_at_once(row) for row in long)
+    detail = (
+        f"{bursts:,.0f} of {len(long):,.0f} {noun} of {BURST_MIN_TOKENS} tokens or more arrived faster than "
+        f"{BURST_TOKENS_PER_SECOND:,} tokens/s."
+    )
+    return _share("burst_delivery", bursts, len(long), levels, detail=detail)
+
+
+def check_reasoning_share(replies: list[RequestRow], levels: CheckLevels) -> RunCheck:
+    """Reasoning tokens as a share of output tokens, over the replies whose server reported a reasoning count.
+
+    A model that reasons and is served with reasoning off, or with its reasoning not told apart from its answer,
+    reads near zero and passes every other check.
+    """
+    reported = [row for row in replies if row.reasoning_tokens is not None]
+    reasoning = sum(row.reasoning_tokens for row in reported)
+    output = sum(row.output_tokens for row in reported)
+    detail = (
+        f"{reasoning:,.0f} of {output:,.0f} output tokens were reasoning, on the {len(reported):,.0f} of "
+        f"{len(replies):,.0f} replies whose server reported a reasoning count."
+    )
+    return _share("reasoning_share", reasoning, output, levels, detail=detail)
+
+
+def _completion(owed: list[int], completed: set[int | None], levels: CheckLevels, what: str) -> RunCheck:  # fmt: skip
+    """Grade how many of the lanes owed a completed request have none."""
+    if not owed:
+        detail = "No user was owed a completed request."
+        return _graded("completion", None, levels, unit=" users", detail=detail)
+    missing = [lane for lane in owed if lane not in completed]
+    detail = f"{len(owed) - len(missing):,} of {len(owed):,} {what}."
+    if missing:
+        shown = ", ".join(str(lane) for lane in missing[:10])
+        detail += (
+            f" Without one: user {shown}{' and others' if len(missing) > 10 else ''}."
+        )
+    return _graded("completion", len(missing), levels, unit=" users", detail=detail)
+
+
+def check_completion_in_slices(
+    replies: list[RequestRow], loop_run: LoopRun | None, levels: CheckLevels
+) -> RunCheck:
+    """Every user with a slice turn left to measure completes a measured request.
+
+    A user's first request goes out before measuring starts, and so does one sent again because the first failed.
+    A user whose slice holds no other turn has nothing to measure, and is owed nothing.
+    """
+    turns = loop_run and loop_run.slice_turns
+    unmeasured = loop_run and loop_run.slice_turns_before_measuring
+    if loop_run is None or loop_run.window is None or turns is None or unmeasured is None:  # fmt: skip
+        why = "Measuring never started, or the export does not give each user's slice."
+        return _graded("completion", None, levels, unit=" users", detail=why)
+    owed = [lane for lane, count in enumerate(turns) if count > unmeasured[lane]]
+    what = "users with a slice turn left to measure completed a measured request"
+    return _completion(owed, {row.lane for row in replies}, levels, what)
+
+
+def check_completion_in_window(
+    rows: list[RequestRow], loop_run: LoopRun, levels: CheckLevels
+) -> RunCheck:
+    """Every user completes a request inside the measuring window."""
+    window = loop_run.window
+    completed = {
+        row.lane
+        for row in rows
+        if row.replied
+        and not row.cancelled
+        and window.start_ns <= row.end_ns <= window.end_ns
+    }
+    what = "users completed a request inside the measuring window"
+    return _completion(list(range(loop_run.lanes)), completed, levels, what)
+
+
 def check_first_token_wait(
     waits: FirstTokenWaits | None, levels: CheckLevels
 ) -> RunCheck:
@@ -264,12 +368,14 @@ def reply_checks(
         check_looping_replies(replies, levels["looping_replies"], noun),
         check_time_after_last_content(replies, levels["time_after_last_content"]),
         check_prompt_vs_recorded(replies, levels["prompt_vs_recorded"]),
+        check_burst_delivery(replies, levels["burst_delivery"], noun),
+        check_reasoning_share(replies, levels["reasoning_share"]),
     ]
 
 
 def request_checks(
     rows: list[RequestRow],
-    window: MeasuringWindow | None,
+    loop_run: LoopRun | None,
     levels: dict[str, CheckLevels],
     *,
     waits: FirstTokenWaits | None,
@@ -279,6 +385,7 @@ def request_checks(
     The turn-by-turn checks grade the measured replies: successful requests in their lane's slice. A request cut
     off by the run's own stop counts nowhere.
     """
+    window = loop_run.window if loop_run else None
     requests = [row for row in rows if not row.cancelled]
     replies = [row for row in requests if row.measured and row.replied]
     checks = reply_checks(replies, levels, SLICE_REPLIES)
@@ -288,20 +395,22 @@ def request_checks(
         *checks,
         check_failed_requests(requests, levels["failed_requests"]),
         check_first_token_wait(waits, levels["first_token_wait"]),
+        check_completion_in_slices(replies, loop_run, levels["completion"]),
     ]
 
 
 def all_traffic_checks(
     rows: list[RequestRow],
-    window: MeasuringWindow | None,
+    loop_run: LoopRun | None,
     levels: dict[str, CheckLevels],
 ) -> list[RunCheck]:
-    """The turn-by-turn checks, graded on every reply in flight inside the measuring window: the requests that
-    pooled speed counts as all traffic.
+    """The turn-by-turn checks and the completion rule, graded on every reply in flight inside the measuring
+    window: the requests that pooled speed counts as all traffic.
 
     That adds the requests users send past their slices, which a server could treat differently if no check
     looked at them. Empty when measuring never started.
     """
+    window = loop_run.window if loop_run else None
     if window is None:
         return []
     replies = [
@@ -309,7 +418,10 @@ def all_traffic_checks(
         for row in rows
         if row.replied and not row.cancelled and waiting_inside(row, window) is not None
     ]
-    return reply_checks(replies, levels, ALL_TRAFFIC_REPLIES)
+    return [
+        *reply_checks(replies, levels, ALL_TRAFFIC_REPLIES),
+        check_completion_in_window(rows, loop_run, levels["completion"]),
+    ]
 
 
 def records_missing_check(why: str) -> RunCheck:
@@ -324,19 +436,21 @@ def records_missing_check(why: str) -> RunCheck:
 
 def score_export(
     requests_file: Path,
-    window: MeasuringWindow | None,
+    loop_run: LoopRun | None,
     levels: dict[str, CheckLevels] | None = None,
 ) -> LoopScore:
-    """A run's figures and checks, from its profile_export.jsonl and the measuring window in its results file.
+    """A run's figures and checks, from its profile_export.jsonl and the loop_run in its results file.
 
-    ``levels`` are the model's; left out, the checks use the levels the client ships with.
+    ``loop_run`` is None for a run that exported none. ``levels`` are the model's; left out, the checks use the
+    levels the client ships with.
     """
     levels = levels or DEFAULT_LEVELS
+    window = loop_run.window if loop_run else None
     rows = list(read_request_rows(requests_file))
     waits = first_token_waits(rows, window, levels["first_token_wait"])
     return LoopScore(
         pooled_speed=pooled_speed(rows, window),
         first_token_waits=waits,
-        checks=request_checks(rows, window, levels, waits=waits),
-        checks_all_traffic=all_traffic_checks(rows, window, levels),
+        checks=request_checks(rows, loop_run, levels, waits=waits),
+        checks_all_traffic=all_traffic_checks(rows, loop_run, levels),
     )

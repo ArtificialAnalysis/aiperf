@@ -34,6 +34,17 @@ class LoopRun(AIPerfBaseModel):
         description="Each idle skip of the phase as (wall clock time.time_ns(), seconds skipped): time with no "
         "request in flight or ready, which the run did not wait out. One can fall before the window starts.",
     )
+    slice_turns: list[NonNegativeInt] | None = Field(
+        default=None,
+        description="Per lane, how many of the loop's turns sit in its slice. None in an export from before this "
+        "was recorded.",
+    )
+    slice_turns_before_measuring: list[NonNegativeInt] | None = Field(
+        default=None,
+        description="Per lane, how many of its slice's turns went out before measuring started and so were not "
+        "measured: its first request, and any sent again because the first failed. A lane with every slice turn "
+        "among them has nothing left to measure.",
+    )
 
 
 class LoopSliceTimes(AIPerfBaseModel):

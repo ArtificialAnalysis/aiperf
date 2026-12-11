@@ -56,6 +56,16 @@
     "first_token_wait": {
       "flag_above": 300,
       "invalid_above": 600
+    },
+    "burst_delivery": {
+      "flag_above": 10,
+      "invalid_above": 50
+    },
+    "reasoning_share": {
+      "invalid_below": 10
+    },
+    "completion": {
+      "invalid_above": 0
     }
   }
 }

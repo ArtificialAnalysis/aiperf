@@ -63,12 +63,11 @@ def grade(artifact_dir: Path, *, profile_export_prefix: str | None = None) -> No
     if missing:
         sys.exit(f"Not a run's artifact directory, missing: {', '.join(missing)}")
     results = JsonExportData.model_validate_json(results_file.read_bytes())
-    window = results.loop_run.window if results.loop_run else None
     metadata = results.metadata or {}
     # The levels are this aiperf's for the model, whatever the run was graded with.
     settings = scenario_model_settings(metadata.get("scenario"), _run_model(results))
     try:
-        score = score_export(requests_file, window, levels_for(settings))
+        score = score_export(requests_file, results.loop_run, levels_for(settings))
     except (orjson.JSONDecodeError, KeyError, TypeError, ValueError) as e:
         sys.exit(f"Could not read {requests_file} as a run's per-request file: {e!r}")
     checks = score.checks + [
