@@ -365,8 +365,9 @@ def test_measuring_first_replies_back_after_sending_stopped_starts_no_measuring(
 @pytest.mark.parametrize(
     ("lanes", "slice_turns"),
     [
-        param(2, [8, 8], id="two-lanes-share-sixteen-turns"),
-        param(16, [1] * 16, id="one-turn-a-lane"),
+        # Sixteen turns; the last sits on the loop's seam, where no lane measures it.
+        param(2, [8, 7], id="two-lanes"),
+        param(16, [1] * 15 + [0], id="one-turn-a-lane"),
     ],
 )  # fmt: skip
 def test_loop_slice_turns_counts_the_loops_turns_in_each_lanes_slice(
@@ -377,8 +378,41 @@ def test_loop_slice_turns_counts_the_loops_turns_in_each_lanes_slice(
     assert source.loop_slice_turns() == slice_turns
 
 
+def test_loop_slice_turns_counts_the_turns_each_lane_measures() -> None:
+    source = make_loop_source(lanes=4, sessions=4, turns=4)
+    turns_ms = [1000.0 * turn for turn in range(16)]
+
+    measured = [
+        sum(source.in_slice(lane, turn_ms) for turn_ms in turns_ms) for lane in range(4)
+    ]
+
+    assert source.loop_slice_turns() == measured
+
+
 def test_loop_slice_times_carries_each_lanes_slice_turns() -> None:
-    assert make_loop_strategy(lanes=2).loop_slice_times().loop_run.slice_turns == [8, 8]
+    loop_run = make_loop_strategy(lanes=2).loop_slice_times().loop_run
+
+    assert loop_run.slice_turns == [8, 7]
+    assert loop_run.slice_turns_before_measuring == [0, 0]
+
+
+@pytest.mark.asyncio
+async def test_mark_outside_slice_slice_turn_sent_before_measuring_is_counted_for_its_lane() -> (
+    None
+):
+    strategy = make_loop_strategy(lanes=2)
+    strategy._correlation_to_lane["lane-0-request"] = 0
+    turn = TurnToSend(
+        conversation_id="session-0",
+        x_correlation_id="lane-0-request",
+        turn_index=1,
+        num_turns=4,
+    )
+
+    # First requests are still out, so measuring has not started.
+    strategy._mark_outside_slice(turn)
+
+    assert strategy.loop_slice_times().loop_run.slice_turns_before_measuring == [1, 0]
 
 
 def test_loop_slice_times_carries_the_idle_skips() -> None:

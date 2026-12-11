@@ -130,6 +130,6 @@ class LoopScore(AIPerfBaseModel):
     )
     checks_all_traffic: list[RunCheck] = Field(
         default_factory=list,
-        description="The turn-by-turn checks graded on every reply to a request sent while measuring. Not part "
+        description="The turn-by-turn checks graded on every reply in flight inside the measuring window. Not part "
         "of the verdict.",
     )

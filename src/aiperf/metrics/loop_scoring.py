@@ -157,6 +157,18 @@ def tokens_inside(row: RequestRow, start_ns: int, end_ns: int) -> float:
     return row.output_tokens * max(0, inside_ns) / (row.end_ns - row.first_token_ns)
 
 
+def waiting_inside(row: RequestRow, window: MeasuringWindow) -> int | None:
+    """Nanoseconds of a request's waiting that fall inside the measuring window; None for a request not in flight
+    inside it. This is what "all traffic" counts.
+
+    A request that only touches the window's edge is not in flight inside it, unless it lies wholly at that instant.
+    """
+    waiting_ns = min(row.end_ns, window.end_ns) - max(row.start_ns, window.start_ns)
+    if waiting_ns < 0 or (waiting_ns == 0 and row.end_ns > row.start_ns):
+        return None
+    return waiting_ns
+
+
 def pooled_speed(
     rows: Iterable[RequestRow], window: MeasuringWindow | None
 ) -> PooledSpeed:
@@ -176,9 +188,8 @@ def pooled_speed(
                 slice_by_lane[row.lane].add(row.output_tokens, waiting_ns)
         if window is None:
             continue
-        waiting_ns = min(row.end_ns, window.end_ns) - max(row.start_ns, window.start_ns)
-        # A request that only touches the window's edge still counts when it lies wholly at an instant inside it.
-        if waiting_ns < 0 or (waiting_ns == 0 and row.end_ns > row.start_ns):
+        waiting_ns = waiting_inside(row, window)
+        if waiting_ns is None:
             continue
         tokens = tokens_inside(row, window.start_ns, window.end_ns)
         all_total.add(tokens, waiting_ns)

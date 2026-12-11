@@ -156,6 +156,8 @@ class CheckLevels(AIPerfBaseModel):
         ]
         if self.min_count:
             words.append(f"from {self.min_count} capped replies")
+        if self.field_required:
+            words.append("fail when not reported")
         return ", ".join(words)
 
 
@@ -182,7 +184,8 @@ class RunCheck(AIPerfBaseModel):
     @classmethod
     def _read_older_status(cls, status: object) -> object:
         """Read 'unavailable', which older results files hold, as not applicable: it carried no flag."""
-        return "not_applicable" if status == "unavailable" else status
+        older = isinstance(status, str) and status.lower() == "unavailable"
+        return "not_applicable" if older else status
 
     limits: str = Field(description="The warn and fail limits, in words.")
     detail: str = Field(description="What was measured, with the counts behind it.")
