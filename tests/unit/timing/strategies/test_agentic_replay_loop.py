@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pytest import param
 
 from aiperf.common.enums import CreditPhase
 from aiperf.common.models import ConversationMetadata, DatasetMetadata, TurnMetadata
@@ -359,6 +360,25 @@ def test_measuring_first_replies_back_after_sending_stopped_starts_no_measuring(
     assert strategy._measuring() is False
     assert strategy.loop_slice_times().loop_run.window is None
     strategy.credit_issuer.replay_gate.release.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("lanes", "slice_turns"),
+    [
+        param(2, [8, 8], id="two-lanes-share-sixteen-turns"),
+        param(16, [1] * 16, id="one-turn-a-lane"),
+    ],
+)  # fmt: skip
+def test_loop_slice_turns_counts_the_loops_turns_in_each_lanes_slice(
+    lanes: int, slice_turns: list[int]
+) -> None:
+    source = make_loop_source(lanes=lanes, sessions=4, turns=4)
+
+    assert source.loop_slice_turns() == slice_turns
+
+
+def test_loop_slice_times_carries_each_lanes_slice_turns() -> None:
+    assert make_loop_strategy(lanes=2).loop_slice_times().loop_run.slice_turns == [8, 8]
 
 
 def test_loop_slice_times_carries_the_idle_skips() -> None:

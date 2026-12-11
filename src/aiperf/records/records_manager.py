@@ -2295,12 +2295,13 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 f"Not grading the run from {requests_file}: a write to it failed, so it may lack records"
             )
             return None
-        window = self.loop_run.window if self.loop_run else None
         try:
             if not await asyncio.to_thread(requests_file.is_file):
                 return None
             levels = levels_for(run_model_settings(self.run))
-            return await asyncio.to_thread(score_export, requests_file, window, levels)
+            return await asyncio.to_thread(
+                score_export, requests_file, self.loop_run, levels
+            )
         except Exception as e:  # noqa: BLE001 - a run that cannot be graded must still write its results
             self.error(f"Could not grade the run from {requests_file}: {e!r}")
             return None

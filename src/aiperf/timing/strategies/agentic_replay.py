@@ -998,6 +998,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                 lanes=len(source.trajectories),
                 window=window,
                 idle_skips=self._idle_skips,
+                slice_turns=source.loop_slice_turns(),
             ),
         )
 

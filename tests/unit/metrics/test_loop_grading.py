@@ -7,19 +7,23 @@ import pytest
 from pytest import approx, param
 
 from aiperf.common.enums import RunCheckStatus
-from aiperf.common.models.loop_slice_times import MeasuringWindow
+from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
 from aiperf.common.models.pooled_speed_models import FirstTokenWaits
 from aiperf.common.models.run_check_models import CheckLevels, RunCheck
 from aiperf.common.scenario.model_settings import ModelSettings
 from aiperf.metrics.loop_grading import (
     DEFAULT_LEVELS,
     all_traffic_checks,
+    check_burst_delivery,
+    check_completion_in_slices,
+    check_completion_in_window,
     check_failed_requests,
     check_first_token_wait,
     check_looping_replies,
     check_output_in_capped_replies,
     check_output_vs_recorded,
     check_prompt_vs_recorded,
+    check_reasoning_share,
     check_replies_at_cap,
     check_throughput_collapse,
     check_time_after_last_content,
@@ -347,8 +351,8 @@ def test_all_traffic_checks_count_replies_sent_past_slices_while_measuring() -> 
         reply(300, start_s=300, end_s=310, recorded_output=100, measured=False),
     ]
 
-    verdict = {check.name: check for check in request_checks(rows, window, DEFAULT_LEVELS)}  # fmt: skip
-    all_traffic = {check.name: check for check in all_traffic_checks(rows, window, DEFAULT_LEVELS)}  # fmt: skip
+    verdict = {check.name: check for check in request_checks(rows, LoopRun(lanes=1, window=window), DEFAULT_LEVELS)}  # fmt: skip
+    all_traffic = {check.name: check for check in all_traffic_checks(rows, LoopRun(lanes=1, window=window), DEFAULT_LEVELS)}  # fmt: skip
 
     assert status_and_value(verdict["output_vs_recorded"]) == (OK, approx(0))
     assert status_and_value(all_traffic["output_vs_recorded"]) == (FAIL, approx(100))
@@ -364,7 +368,7 @@ def test_all_traffic_checks_leave_out_requests_sent_before_measuring_or_after_it
         reply(900, start_s=1001, end_s=1100, recorded_output=100, measured=False),
     ]
 
-    all_traffic = {check.name: check for check in all_traffic_checks(rows, window, DEFAULT_LEVELS)}  # fmt: skip
+    all_traffic = {check.name: check for check in all_traffic_checks(rows, LoopRun(lanes=1, window=window), DEFAULT_LEVELS)}  # fmt: skip
 
     assert all_traffic["output_vs_recorded"].value == approx(0)
 
@@ -375,8 +379,8 @@ def test_all_traffic_checks_looping_reply_sent_past_a_slice_is_counted() -> None
         reply(10, max_tokens=64) for _ in range(9)
     ]
 
-    verdict = {check.name: check for check in request_checks(rows, window, DEFAULT_LEVELS)}  # fmt: skip
-    all_traffic = {check.name: check for check in all_traffic_checks(rows, window, DEFAULT_LEVELS)}  # fmt: skip
+    verdict = {check.name: check for check in request_checks(rows, LoopRun(lanes=1, window=window), DEFAULT_LEVELS)}  # fmt: skip
+    all_traffic = {check.name: check for check in all_traffic_checks(rows, LoopRun(lanes=1, window=window), DEFAULT_LEVELS)}  # fmt: skip
 
     assert verdict["looping_replies"].value == approx(0)
     assert status_and_value(all_traffic["looping_replies"]) == (FAIL, approx(10))
@@ -411,7 +415,7 @@ def test_score_export_reads_the_requests_file(tmp_path: Path) -> None:
     requests_file = tmp_path / "profile_export.jsonl"
     requests_file.write_bytes(orjson.dumps(line) + b"\n" + orjson.dumps(warmup) + b"\n")
 
-    score = score_export(requests_file, window=None)
+    score = score_export(requests_file, loop_run=None)
 
     # One profiling reply: 100 tokens in 2 s, against 80 recorded.
     assert score.pooled_speed.slice_requests.tokens_per_second == approx(50.0)
@@ -425,8 +429,11 @@ def test_score_export_reads_the_requests_file(tmp_path: Path) -> None:
         "throughput_collapse",
         "time_after_last_content",
         "prompt_vs_recorded",
+        "burst_delivery",
+        "reasoning_share",
         "failed_requests",
         "first_token_wait",
+        "completion",
     ]
 
 
@@ -445,6 +452,146 @@ def test_check_prompt_vs_recorded_levels(served: int, status: RunCheckStatus) ->
     check = check_prompt_vs_recorded(replies, DEFAULT_LEVELS["prompt_vs_recorded"])
 
     assert check.status == status
+
+
+@pytest.mark.parametrize(
+    ("stream_s", "at_once"),
+    [
+        param(0.0, True, id="one-chunk"),
+        param(0.05, True, id="faster-than-a-model-writes"),
+        param(0.2, False, id="2,500-tokens-a-second"),
+    ],
+)  # fmt: skip
+def test_check_burst_delivery_counts_long_replies_that_arrive_at_once(
+    stream_s: float, at_once: bool
+) -> None:
+    # 500 tokens between the first token and the last content chunk.
+    replies = [reply(500, start_s=0, content_end_s=stream_s, end_s=10)]
+
+    check = check_burst_delivery(replies, DEFAULT_LEVELS["burst_delivery"])
+
+    assert status_and_value(check) == (FAIL if at_once else OK, approx(100.0 * at_once))
+
+
+def test_check_burst_delivery_short_replies_are_left_out() -> None:
+    # A short reply can arrive in one chunk without being held back.
+    replies = [reply(255, start_s=0, content_end_s=0)]
+
+    assert check_burst_delivery(replies, DEFAULT_LEVELS["burst_delivery"]).status == UNAVAILABLE  # fmt: skip
+
+
+def test_check_burst_delivery_a_few_fast_replies_pass() -> None:
+    replies = [reply(500, content_end_s=0)] + [reply(500, content_end_s=5) for _ in range(9)]  # fmt: skip
+
+    check = check_burst_delivery(replies, DEFAULT_LEVELS["burst_delivery"])
+
+    assert status_and_value(check) == (OK, approx(10.0))
+
+
+REASONING_MODEL = CheckLevels(invalid_below=10)
+
+
+@pytest.mark.parametrize(
+    ("reasoning_tokens", "status"),
+    [
+        param(50.0, OK, id="half-the-output"),
+        param(10.0, OK, id="at-the-floor"),
+        param(9.0, FAIL, id="under-the-floor"),
+        param(0.0, FAIL, id="reasoning-off"),
+    ],
+)  # fmt: skip
+def test_check_reasoning_share_model_that_reasons_has_a_floor(
+    reasoning_tokens: float, status: RunCheckStatus
+) -> None:
+    replies = [reply(100, reasoning_tokens=reasoning_tokens)]
+
+    check = check_reasoning_share(replies, REASONING_MODEL)
+
+    assert status_and_value(check) == (status, approx(reasoning_tokens))
+
+
+def test_check_reasoning_share_model_with_no_floor_is_not_failed() -> None:
+    replies = [reply(100, reasoning_tokens=0.0)]
+
+    assert check_reasoning_share(replies, DEFAULT_LEVELS["reasoning_share"]).status == OK  # fmt: skip
+
+
+def test_check_reasoning_share_server_that_reports_no_count_is_unavailable() -> None:
+    replies = [reply(100, reasoning_tokens=None)]
+
+    assert check_reasoning_share(replies, REASONING_MODEL).status == UNAVAILABLE
+
+
+def lane_reply(lane: int, *, end_s: float = 10.0, measured: bool = True) -> RequestRow:
+    return RequestRow(
+        lane=lane,
+        measured=measured,
+        start_ns=0,
+        end_ns=round(end_s * S),
+        first_token_ns=0,
+        output_tokens=10.0,
+        failed=False,
+    )
+
+
+def test_check_completion_in_slices_user_with_two_turns_and_no_measured_reply_fails() -> (
+    None
+):
+    window = MeasuringWindow(start_ns=0, end_ns=100 * S, ended_by="slices")
+    # Lane 1's slice holds one turn, which goes out before measuring: nothing is owed.
+    loop_run = LoopRun(lanes=3, window=window, slice_turns=[5, 1, 4])
+    replies = [lane_reply(0)]
+
+    check = check_completion_in_slices(replies, loop_run, DEFAULT_LEVELS["completion"])
+
+    assert status_and_value(check) == (FAIL, 1)
+    assert "1 of 2 users" in check.detail and "user 2" in check.detail
+
+
+def test_check_completion_in_slices_every_user_owed_one_has_one_passes() -> None:
+    window = MeasuringWindow(start_ns=0, end_ns=100 * S, ended_by="slices")
+    loop_run = LoopRun(lanes=3, window=window, slice_turns=[5, 1, 4])
+
+    check = check_completion_in_slices(
+        [lane_reply(0), lane_reply(2)], loop_run, DEFAULT_LEVELS["completion"]
+    )
+
+    assert status_and_value(check) == (OK, 0)
+
+
+@pytest.mark.parametrize(
+    "loop_run",
+    [
+        param(None, id="no-loop-run"),
+        param(LoopRun(lanes=2, slice_turns=[3, 3]), id="never-measured"),
+        param(LoopRun(lanes=2, window=MeasuringWindow(start_ns=0, end_ns=S, ended_by="time")), id="export-with-no-slices"),
+    ],
+)  # fmt: skip
+def test_check_completion_in_slices_run_it_cannot_judge_is_unavailable(
+    loop_run: LoopRun | None,
+) -> None:
+    check = check_completion_in_slices([], loop_run, DEFAULT_LEVELS["completion"])
+
+    assert check.status == UNAVAILABLE
+
+
+def test_check_completion_in_window_every_user_must_complete_a_request_inside_it() -> (
+    None
+):
+    window = MeasuringWindow(start_ns=5 * S, end_ns=100 * S, ended_by="time")
+    loop_run = LoopRun(lanes=3, window=window)
+    rows = [
+        lane_reply(0, end_s=50),
+        # Past its slice, but a completed request all the same.
+        lane_reply(1, end_s=60, measured=False),
+        # Completed only after the window ended.
+        lane_reply(2, end_s=130),
+    ]
+
+    check = check_completion_in_window(rows, loop_run, DEFAULT_LEVELS["completion"])
+
+    assert status_and_value(check) == (FAIL, 1)
+    assert "2 of 3 users" in check.detail and "user 2" in check.detail
 
 
 def test_levels_for_models_stated_levels_replace_the_shipped_ones() -> None:

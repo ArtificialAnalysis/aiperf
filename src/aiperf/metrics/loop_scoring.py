@@ -50,6 +50,8 @@ class RequestRow:
     """When the last chunk with content arrived."""
     prompt_tokens: float | None = None
     """Prompt tokens the server reported."""
+    reasoning_tokens: float | None = None
+    """Reasoning tokens the server reported; None when it reported none."""
     max_tokens: int | None = None
     """The output cap sent with the request."""
     finish_reason: str | None = None
@@ -101,6 +103,7 @@ class RequestRow:
             replied=output is not None,
             content_end_ns=at_ns("request_latency"),
             prompt_tokens=value("usage_prompt_tokens"),
+            reasoning_tokens=value("usage_reasoning_tokens"),
             max_tokens=reply_end.get("max_tokens"),
             finish_reason=reply_end.get("finish_reason"),
             recorded_input=recorded.get("input"),
