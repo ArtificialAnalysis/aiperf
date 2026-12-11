@@ -22,6 +22,10 @@ from aiperf.common.models.dataset_models import (
     ThinkTimeSpec,
     Turn,
 )
+from aiperf.common.scenario.model_settings import (
+    differs_from_pinned,
+    run_model_settings,
+)
 from aiperf.common.validators.orchestrator_v1 import validate_for_orchestrator_v1
 from aiperf.dataset.loader._dag_jsonl_helpers import (
     DagLoadError,
@@ -136,6 +140,11 @@ class DagJsonlLoader(BaseFileLoader):
             cap_seconds = None
         self._path = Path(filename)
         self._delay_cap_tracker = DelayCapTracker(cap_seconds=cap_seconds)
+        settings = run_model_settings(self.run)
+        self._pinned_fields: dict[str, Any] = (
+            dict(settings.sampling) if settings else {}
+        )
+        self._warned_fields: set[str] = set()
         self._conversations: dict[str, Conversation] = {}
         # Per-session, per-turn list of normalized DagFork objects. Bare-string
         # entries normalize to DagFork(child=s, background=False) at parse time.
@@ -398,6 +407,26 @@ class DagJsonlLoader(BaseFileLoader):
             seen.add(child)
         return list(children)
 
+    def _turn_extra(self, t: DagTurn) -> dict[str, Any] | None:
+        """A turn's extra request fields, less any the run pins.
+
+        A turn's fields are merged over the run's on the wire, so a pinned field left on a turn would replace the
+        pinned value on every such request.
+        """
+        if t.extra is None:
+            return None
+        extra = dict(t.extra)
+        for field in self._pinned_fields.keys() & extra.keys():
+            given = extra.pop(field)
+            pinned = self._pinned_fields[field]
+            if differs_from_pinned(given, pinned) and field not in self._warned_fields:
+                self._warned_fields.add(field)
+                self.warning(
+                    f"The dataset sets {field}={given!r} on a turn, but the model's settings pin {pinned!r}; "
+                    f"the pinned value is sent."
+                )
+        return extra
+
     def _build_turn(self, t: DagTurn) -> Turn:
         has_recorded_tokens = t.input_tokens is not None or t.output_tokens is not None
         return Turn(
@@ -408,7 +437,7 @@ class DagJsonlLoader(BaseFileLoader):
             recorded_tokens=RecordedTokens(input=t.input_tokens, output=t.output_tokens)
             if has_recorded_tokens
             else None,
-            extra_body=dict(t.extra) if t.extra is not None else None,
+            extra_body=self._turn_extra(t),
             delay=self._delay_cap_tracker.clamp(t.delay),
             timestamp=t.timestamp,
         )

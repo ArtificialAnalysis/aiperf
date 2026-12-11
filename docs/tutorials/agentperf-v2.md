@@ -86,9 +86,11 @@ with, and neutral values for `top_k`, `min_p` and the three penalties, so that n
 as not a valid submission. A model with no settings file, or a file of your own, runs without them, with
 `model_settings_missing` in `metadata.submission_invalid_reasons`.
 
-`--extra-inputs` may not set a field that changes how long replies run: `max_tokens`, `max_completion_tokens`,
-`min_tokens`, `ignore_eos`, `stop` or `stop_token_ids`. Each turn's `max_tokens` comes from the dataset. These are
-refused in the same way, unless `--unsafe-override`.
+`--extra-inputs` may hold only `chat_template_kwargs`, for a server that needs a switch to reason as the recording
+did, and the sampling fields above: with the pinned values, or by hand for a model that has no settings file yet.
+Every other request field comes from the dataset, such as each turn's `max_tokens`, or from the scenario, such as
+streaming. Any other field is refused in the same way, unless `--unsafe-override`. So is an endpoint type other than
+`chat`.
 
 Each request carries the recording's reasoning settings and the `max_tokens` written on its turn in the dataset. Your
 server must reason as the recording did, or replies come out much shorter: if it needs another switch to think, pass it
