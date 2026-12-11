@@ -179,6 +179,17 @@ class DatasetSource(AIPerfBaseModel):
         description="SHA-256 of the file, when the Hugging Face cache stores it as an "
         "LFS blob named by its hash.",
     )
+    rung_hours: float | None = Field(
+        default=None,
+        gt=0,
+        description="Loop length, in hours, of the rung the run's user count replays, from the dataset's rungs.json. "
+        "None when the dataset names no rung.",
+    )
+    rung_requests: int | None = Field(
+        default=None,
+        ge=1,
+        description="Requests in that rung, as rungs.json counts them.",
+    )
 
 
 class TurnMetadata(AIPerfBaseModel):

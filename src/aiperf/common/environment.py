@@ -1007,13 +1007,14 @@ class _LoopSettings(BaseSettings):
     SET_HOURS: float | None = Field(
         default=None,
         gt=0,
-        description="Hours of the dataset rung to replay, from the dataset's rungs.json. Replaces the scenario's set "
-        "sizes.",
+        description="Hours of the loop to replay, for a dataset with no rungs.json. Replaces the scenario's set sizes. "
+        "With a rungs.json the rung comes from it, and a value that differs is refused.",
     )
     LONGEST_PASS_SECONDS: float | None = Field(
         default=None,
         gt=0,
-        description="Longest loop time one lane may have to replay. Replaces the scenario's.",
+        description="Longest loop time one lane may have to replay, for a dataset with no rungs.json. Replaces the "
+        "scenario's. With a rungs.json it comes from the rung, and a value that differs is refused.",
     )
     MEASURE_WAIT_CAP_SECONDS: float | None = Field(
         default=None,

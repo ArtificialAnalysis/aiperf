@@ -243,27 +243,24 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
                 else None
             )
             # The dataset rung and the wait for first replies are set per run
+            dataset_source = self._dataset_metadata.source
             if loop is not None:
                 settings = Environment.LOOP
-                overrides = {
-                    "set_hours": None
-                    if settings.SET_HOURS is None
-                    else (settings.SET_HOURS,),
-                    "longest_pass_seconds": settings.LONGEST_PASS_SECONDS,
-                    "measure_wait_cap_seconds": settings.MEASURE_WAIT_CAP_SECONDS,
-                }
-                loop = loop.model_copy(
-                    update={
-                        field: value
-                        for field, value in overrides.items()
-                        if value is not None
-                    }
+                loop = loop.for_run(
+                    users=config.concurrency,
+                    rung_hours=dataset_source and dataset_source.rung_hours,
+                    set_hours=settings.SET_HOURS,
+                    longest_pass_seconds=settings.LONGEST_PASS_SECONDS,
+                    measure_wait_cap_seconds=settings.MEASURE_WAIT_CAP_SECONDS,
                 )
             self._conversation_source = TrajectorySource(
                 dataset_metadata=self._dataset_metadata,
                 dataset_sampler=self._dataset_sampler,
                 concurrency=config.concurrency,
                 loop=loop,
+                loop_requests=dataset_source.rung_requests
+                if loop is not None and dataset_source
+                else None,
                 random_seed=config.random_seed if config.random_seed is not None else 0,
                 start_min_ratio=config.trajectory_start_min_ratio,
                 start_max_ratio=config.trajectory_start_max_ratio,
