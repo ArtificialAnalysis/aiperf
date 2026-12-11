@@ -228,8 +228,10 @@ def window_throughput(
     requests = without_recorded_input = 0
     for row in rows:
         output = tokens_inside(row, window.start_ns, window.end_ns)
+        # A reply with no token count is a failed request to the checks, and earns no tokens here either.
         prefilled = (
-            row.first_token_ns is not None
+            row.replied
+            and row.first_token_ns is not None
             and window.start_ns <= row.first_token_ns <= window.end_ns
         )
         if prefilled:
