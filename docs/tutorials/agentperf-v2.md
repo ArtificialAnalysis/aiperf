@@ -94,7 +94,7 @@ under `sampling_also_accepted`, so the run stays a valid submission.
 did, and the sampling fields above: with the pinned values, or by hand for a model that has no settings file yet.
 Every other request field comes from the dataset, such as each turn's `max_tokens`, or from the scenario, such as
 streaming. Any other field is refused in the same way, unless `--unsafe-override`. So is an endpoint type other than
-`chat`.
+`chat`, and so is `--inter-turn-delay-cap-seconds`: the recorded pauses are replayed as they were.
 
 The run must write its per-request file, `profile_export.jsonl`, because its figures are worked out from that file. So
 `--export-level summary` is refused in the same way.

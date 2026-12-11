@@ -301,3 +301,12 @@ def test_dag_loader_cap_among_a_turns_extra_fields_is_dropped(tmp_path: Path) ->
     loaded = DagJsonlLoader(filename=dataset, run=build_run()).load()[0].turns[0]
 
     assert (loaded.max_tokens, loaded.extra_body) == (32_768, {"reasoning_effort": "max"})  # fmt: skip
+
+
+def test_apply_scenario_cap_on_recorded_pauses_is_refused() -> None:
+    # The loop replays each recorded pause as it was; a cap would shorten the workload.
+    run = build_run(subset=None)
+    run.cfg.get_default_dataset().inter_turn_delay_cap_seconds = 5.0
+
+    with pytest.raises(ScenarioLockError, match="--inter-turn-delay-cap-seconds"):
+        apply_scenario(run)
