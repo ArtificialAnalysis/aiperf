@@ -26,6 +26,7 @@ from aiperf.common.scenario.model_settings import (
     differs_from_pinned,
     run_model_settings,
 )
+from aiperf.common.scenario.registry import SCENARIOS
 from aiperf.common.validators.orchestrator_v1 import validate_for_orchestrator_v1
 from aiperf.dataset.loader._dag_jsonl_helpers import (
     DagLoadError,
@@ -143,7 +144,13 @@ class DagJsonlLoader(BaseFileLoader):
             self.filename = str(filename)
             cap_seconds = None
         self._path = Path(filename)
-        self._delay_cap_tracker = DelayCapTracker(cap_seconds=cap_seconds)
+        scenario = SCENARIOS.get(
+            getattr(self.run and self.run.cfg, "scenario", None) or ""
+        )
+        self._delay_cap_tracker = DelayCapTracker(
+            cap_seconds=cap_seconds,
+            cap_forbidden=bool(scenario and scenario.forbid_inter_turn_delay_cap),
+        )
         settings = run_model_settings(self.run)
         self._pinned_fields: dict[str, Any] = (
             dict(settings.sampling) if settings else {}

@@ -261,6 +261,21 @@ class TestOSLMismatchCountMetric:
         # Should count 2 records with >20% absolute difference
         assert metric_results[OSLMismatchCountMetric.tag] == 2
 
+    def test_loop_scenario_request_is_not_a_mismatch(self):
+        # Its max_tokens caps the reply: a reply of 7 tokens under a cap of 32,768 is as it should be.
+        record = create_record_with_osl(requested_osl=32_768, actual_output_tokens=7)
+        record.request.request_info.lane = 3
+
+        metric_results = run_simple_metrics_pipeline(
+            [record],
+            RequestedOSLMetric.tag,
+            OutputSequenceLengthMetric.tag,
+            OSLMismatchDiffMetric.tag,
+            OSLMismatchCountMetric.tag,
+        )
+
+        assert not metric_results.get(OSLMismatchCountMetric.tag)
+
     def test_counts_positive_mismatches(self, monkeypatch):
         """Test that positive mismatches (generated more than requested) are also counted."""
         monkeypatch.setattr(Environment.METRICS, "OSL_MISMATCH_PCT_THRESHOLD", 10.0)
