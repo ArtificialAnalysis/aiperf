@@ -162,6 +162,13 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
 
   `agents` gives each user's tokens, waiting and requests on both counts. aiperf prints both speeds under the Run Checks
   table.
+- `window_throughput` in `profile_export_aiperf.json` is the server's rate over the measuring window, on all
+  traffic: input and output tokens per second, cached input included.
+  - A request's input tokens count once, when its first token arrives, so a request that is still queued adds none.
+    They are the recorded request's count. Where the dataset records none for a turn, they are the server's count,
+    and `requests_without_recorded_input` counts those requests.
+  - Output tokens are spread evenly from the first token to the end of the reply, as for pooled speed.
+  - The time is the window's length plus the idle time the run skipped inside it (`window_s` and `idle_skipped_s`).
 - `first_token_waits` in `profile_export_aiperf.json` holds the longest wait for a first token: `longest_s` over every
   request, and `longest_after_first_s` over the requests after each user's first reply, which the `first_token_wait`
   check grades. A user's first request carries its whole history and is sent with every other user's, so it is left
