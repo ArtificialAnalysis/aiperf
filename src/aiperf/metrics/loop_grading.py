@@ -183,7 +183,7 @@ def check_failed_requests(requests: list[RequestRow]) -> RunCheck:
 
 
 def check_first_token_wait(waits: FirstTokenWaits | None) -> RunCheck:
-    """The wait limit: no request after a lane's first waits too long for its first token."""
+    """The wait limit: no request after a lane's first reply waits too long for its first token."""
     limits = f"warn > {WAIT_FLAG_SECONDS} s, fail > {WAIT_INVALID_SECONDS} s"
     if waits is None:
         return RunCheck(
@@ -198,9 +198,9 @@ def check_first_token_wait(waits: FirstTokenWaits | None) -> RunCheck:
         warn=WAIT_FLAG_SECONDS,
         fail=WAIT_INVALID_SECONDS,
         unit=" s",
-        detail="No user sent a second request."
+        detail="No user sent a request after its first reply."
         if waits.longest_after_first_s is None
-        else f"The longest wait for a first token, after each user's first request, was "
+        else f"The longest wait for a first token, after each user's first reply, was "
         f"{waits.longest_after_first_s:,.0f} s; {waits.over_flag:,} requests waited over {WAIT_FLAG_SECONDS} s and "
         f"{waits.over_invalid:,} over {WAIT_INVALID_SECONDS} s.",
     )
@@ -225,7 +225,7 @@ def request_checks(
         check_time_after_last_content(replies),
         check_prompt_vs_recorded(replies),
         check_failed_requests(requests),
-        check_first_token_wait(first_token_waits(rows)),
+        check_first_token_wait(first_token_waits(rows, window)),
     ]
 
 
@@ -261,6 +261,6 @@ def score_export(requests_file: Path, window: MeasuringWindow | None) -> LoopSco
     rows = list(read_request_rows(requests_file))
     return LoopScore(
         pooled_speed=pooled_speed(rows, window),
-        first_token_waits=first_token_waits(rows),
+        first_token_waits=first_token_waits(rows, window),
         checks=request_checks(rows, window),
     )

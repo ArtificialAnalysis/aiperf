@@ -86,7 +86,9 @@ class RequestRow:
             return start_ns + round(metric["value"] * _NANOS_PER_UNIT[metric["unit"]])
 
         return cls(
-            lane=metadata.get("lane", metadata.get("slice_lane")),
+            lane=metadata.get("slice_lane")
+            if metadata.get("lane") is None
+            else metadata["lane"],
             measured=not metadata.get("outside_slice", False),
             start_ns=start_ns,
             end_ns=max(metadata["request_end_ns"], start_ns),
@@ -194,41 +196,51 @@ def pooled_speed(
 WAIT_FLAG_SECONDS, WAIT_INVALID_SECONDS = 300, 600
 
 
-def first_token_waits(rows: list[RequestRow]) -> FirstTokenWaits | None:
+def first_token_waits(
+    rows: list[RequestRow], window: MeasuringWindow | None
+) -> FirstTokenWaits | None:
     """Each request's wait for a first token, by the lane that sent it.
 
-    A lane's first request carries its whole history, so it is left out of the limit. A request that ended with no
-    first token is still a wait: it lasts until the lane's next first token, or the end of the run.
+    A lane's requests up to its first reply are left out of the limit: they carry its whole history, and go out
+    with every other lane's. That is its first request, and any sent again because the one before failed.
+
+    A request that ended with no first token is still a wait. It lasts until the lane's next first token after
+    the request ended, or until sending stopped: replies that other lanes still had in flight do not lengthen it.
 
     None when a row names no lane, as in an export from before every row did: its lanes' first requests cannot
     be told apart.
     """
     if any(row.lane is None for row in rows):
         return None
-    run_end_ns = max((row.end_ns for row in rows), default=0)
+    sending_stopped_ns = (
+        window.end_ns if window else max((row.end_ns for row in rows), default=0)
+    )
     by_lane: dict[int, list[RequestRow]] = defaultdict(list)
     for row in rows:
         by_lane[row.lane].append(row)
     first_waits_ns: list[int] = []
     later_waits_ns: list[int] = []
     for lane_rows in by_lane.values():
-        lane_rows.sort(key=lambda row: row.start_ns)
+        lane_rows.sort(key=lambda row: (row.start_ns, row.end_ns))
         first_tokens_ns = sorted(
             row.first_token_ns for row in lane_rows if row.first_token_ns is not None
         )
-        for index, row in enumerate(lane_rows):
+        had_first_reply = False
+        for row in lane_rows:
             if row.first_token_ns is not None:
                 waited_until_ns = row.first_token_ns
             else:
-                later = bisect.bisect_right(first_tokens_ns, row.start_ns)
+                # Not one that a request sent alongside it got while this one was still waiting.
+                later = bisect.bisect_left(first_tokens_ns, row.end_ns)
                 waited_until_ns = (
                     first_tokens_ns[later]
                     if later < len(first_tokens_ns)
-                    else run_end_ns
+                    else max(row.end_ns, sending_stopped_ns)
                 )
-            (later_waits_ns if index else first_waits_ns).append(
+            (later_waits_ns if had_first_reply else first_waits_ns).append(
                 max(0, waited_until_ns - row.start_ns)
             )
+            had_first_reply = had_first_reply or row.first_token_ns is not None
     every_wait_ns = first_waits_ns + later_waits_ns
     return FirstTokenWaits(
         longest_s=max(every_wait_ns) / NANOS_PER_SECOND if every_wait_ns else None,

@@ -412,6 +412,10 @@ aiperf grade ./results/kimi-k3.1-pro-c16/
 
 The run's artifact directory.
 
+### `--profile-export-prefix` `<str>`
+
+The run's --profile-export-prefix, if it set one.
+
 <hr/>
 
 ## `aiperf kube init`

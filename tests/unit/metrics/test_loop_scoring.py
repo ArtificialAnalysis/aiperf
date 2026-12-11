@@ -228,11 +228,27 @@ def test_first_token_waits_lanes_first_request_is_left_out_of_the_limit() -> Non
         row(30, 100, first_token_s=90, lane=1),
     ]
 
-    waits = first_token_waits(rows)
+    waits = first_token_waits(rows, window=None)
 
     assert waits.longest_s == approx(400)
     assert waits.longest_after_first_s == approx(60)
     assert (waits.over_flag, waits.over_invalid) == (0, 0)
+
+
+def test_first_token_waits_first_request_sent_again_after_failing_is_left_out_too() -> (
+    None
+):
+    rows = [
+        row(0, 2, failed=True, lane=0),
+        # Sent again with the lane's whole history, in the same crowd of first requests.
+        row(3, 700, first_token_s=605, lane=0),
+        row(700, 720, first_token_s=705, lane=0),
+    ]
+
+    waits = first_token_waits(rows, window=None)
+
+    assert waits.longest_after_first_s == approx(5)
+    assert waits.longest_s == approx(605)
 
 
 def test_first_token_waits_request_with_no_first_token_waits_for_the_lanes_next_one() -> (
@@ -244,28 +260,56 @@ def test_first_token_waits_request_with_no_first_token_waits_for_the_lanes_next_
         row(70, 400, first_token_s=380, lane=0),
     ]
 
-    waits = first_token_waits(rows)
+    waits = first_token_waits(rows, window=None)
 
     # The failed request is sent at 10 s; its lane next gets a first token at 380 s.
     assert waits.longest_after_first_s == approx(370)
     assert (waits.over_flag, waits.over_invalid) == (2, 0)
 
 
-def test_first_token_waits_lane_that_gets_no_more_first_tokens_waits_to_the_end_of_the_run() -> (
+def test_first_token_waits_first_token_of_a_request_sent_alongside_does_not_end_the_wait() -> (
     None
 ):
     rows = [
         row(0, 10, lane=0),
-        row(10, 70, failed=True, lane=0),
-        row(0, 10, lane=1),
-        row(10, 900, lane=1),
+        row(100, 130, first_token_s=105, lane=0),
+        # Sent alongside it, hangs for 20 minutes and times out.
+        row(101, 1301, failed=True, lane=0),
+        row(1301, 1320, first_token_s=1310, lane=0),
     ]
 
-    waits = first_token_waits(rows)
+    waits = first_token_waits(rows, window=None)
 
-    assert waits.longest_after_first_s == approx(890)
-    assert (waits.over_flag, waits.over_invalid) == (1, 1)
+    assert waits.longest_after_first_s == approx(1209)
+
+
+def test_first_token_waits_failure_just_before_sending_stops_waits_until_it_stops() -> (
+    None
+):
+    rows = [
+        row(0, 10, lane=0),
+        row(3595, 3596, failed=True, lane=0),
+        row(0, 10, lane=1),
+        # Another lane's reply is still in flight 12 minutes after sending stopped.
+        row(3590, 4320, lane=1),
+    ]
+
+    waits = first_token_waits(rows, window(0, 3600))
+
+    assert waits.longest_after_first_s == approx(5)
+
+
+def test_first_token_waits_request_still_waiting_when_sending_stops_counts_to_its_own_end() -> (
+    None
+):
+    rows = [row(0, 10, lane=0), row(3000, 3900, failed=True, lane=0)]
+
+    waits = first_token_waits(rows, window(0, 3600))
+
+    assert waits.longest_after_first_s == approx(900)
 
 
 def test_first_token_waits_export_that_names_no_lane_has_none() -> None:
-    assert first_token_waits([row(0, 10, lane=0), row(0, 10, lane=None)]) is None
+    rows = [row(0, 10, lane=0), row(0, 10, lane=None)]
+
+    assert first_token_waits(rows, window=None) is None

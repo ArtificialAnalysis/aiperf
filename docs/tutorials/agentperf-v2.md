@@ -92,6 +92,9 @@ Every other request field comes from the dataset, such as each turn's `max_token
 streaming. Any other field is refused in the same way, unless `--unsafe-override`. So is an endpoint type other than
 `chat`.
 
+The run must write its per-request file, `profile_export.jsonl`, because its figures are worked out from that file. So
+`--export-level summary` is refused in the same way.
+
 Each request carries the recording's reasoning settings and the `max_tokens` written on its turn in the dataset. Your
 server must reason as the recording did, or replies come out much shorter: if it needs another switch to think, pass it
 with `--extra-inputs`, for example `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. A field the
@@ -156,9 +159,9 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   `agents` gives each user's tokens, waiting and requests on both counts. aiperf prints both speeds under the Run Checks
   table.
 - `first_token_waits` in `profile_export_aiperf.json` holds the longest wait for a first token: `longest_s` over every
-  request, and `longest_after_first_s` over the requests after each user's first, which the `first_token_wait` check
-  grades. A user's first request carries its whole history and is sent with every other user's, so it is left out of
-  the check.
+  request, and `longest_after_first_s` over the requests after each user's first reply, which the `first_token_wait`
+  check grades. A user's first request carries its whole history and is sent with every other user's, so it is left
+  out of the check, as is one sent again because the first failed.
 - `aiperf grade <artifact dir>` grades a run again from `profile_export.jsonl` and `profile_export_aiperf.json`. It
   prints pooled speed, the waits, the run checks and whether the run is a valid submission. The run grades itself
   the same way, from the same file, so the two agree.
@@ -206,7 +209,7 @@ records are missing or cannot be read fails the `request_records` check.
 | `time_after_last_content` | Share of measured request time after the last chunk with content. | > 2% | > 10% |
 | `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the measured requests. | beyond ±3% | beyond ±10% |
 | `failed_requests` | Share of requests that failed or overflowed the context, measured or not. Requests cut off by the run's own stop do not count. | > 0.5% | > 1% |
-| `first_token_wait` | The longest wait for a first token among requests after each user's first, measured or not. A request that gets no first token waits until its user's next one, or the end of the run. | > 5 minutes | > 10 minutes |
+| `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops. | > 5 minutes | > 10 minutes |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | missing | – |
 
 `output_vs_recorded` and `prompt_vs_recorded` need the recorded token counts on each turn (see below). When

@@ -262,6 +262,11 @@ class BufferedJSONLWriterMixin(AIPerfLifecycleMixin, Generic[BaseModelT]):
                 self.exception(f"Failed to flush buffer: {e!r}")
                 raise
 
+    @property
+    def write_failed(self) -> bool:
+        """Whether a write failed and no later one made it good: the file may lack records."""
+        return self._write_error is not None
+
     def _record_write_error(self, error: BaseException, context: str) -> None:
         """Remember a write failure without aborting the caller.
 

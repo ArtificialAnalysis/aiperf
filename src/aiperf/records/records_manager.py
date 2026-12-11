@@ -2280,7 +2280,16 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         Reading the file back keeps one way of computing them: whoever holds the file gets the same ones.
         None when the run wrote no per-request file, or it cannot be read.
         """
+        # A run that writes no per-request file must not read one an earlier run left in the same directory.
+        writer = self._stream_exporters.get(StreamExporterType.RECORD_EXPORT)
+        if writer is None:
+            return None
         requests_file = self.run.cfg.artifacts.profile_export_jsonl_file
+        if getattr(writer, "write_failed", False):
+            self.error(
+                f"Not grading the run from {requests_file}: a write to it failed, so it may lack records"
+            )
+            return None
         window = self.loop_run.window if self.loop_run else None
         try:
             if not await asyncio.to_thread(requests_file.is_file):
