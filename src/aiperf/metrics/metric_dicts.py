@@ -166,7 +166,12 @@ class MetricRecordDict(BaseMetricDict[MetricValueTypeT]):
                 and not show_experimental
             ):
                 continue
-            if metric_class.has_flags(MetricFlags.INTERNAL) and not show_internal:
+            # The run checks are graded from each record, so a metric computed for them stays on it.
+            if (
+                metric_class.has_flags(MetricFlags.INTERNAL)
+                and not metric_class.has_flags(MetricFlags.RUN_CHECKS_ONLY)
+                and not show_internal
+            ):
                 continue
             if metric_class.has_flags(MetricFlags.NO_INDIVIDUAL_RECORDS):
                 continue

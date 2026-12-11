@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from pathlib import Path
 
+import orjson
 import pytest
 
 from aiperf.metrics.loop_grading import score_export
@@ -47,3 +48,13 @@ async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(
     # Every check but the one read from the server's metrics is graded from the per-request file.
     graded = [c for c in result.json.run_checks if c.name != "acceptance_length"]
     assert graded == score.checks
+    # The looping check reads each capped reply's compression from the file, so it must be there.
+    rows = [orjson.loads(line) for line in requests_file.read_bytes().splitlines()]
+    capped = [
+        row["metrics"]
+        for row in rows
+        if row.get("metrics", {}).get("output_sequence_length", {}).get("value", 0)
+        >= row["metadata"]["reply_end"]["max_tokens"]
+    ]
+    assert capped
+    assert all("capped_reply_compression" in metrics for metrics in capped)

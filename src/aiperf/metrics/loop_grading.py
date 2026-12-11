@@ -49,8 +49,11 @@ DEFAULT_LEVELS: dict[str, CheckLevels] = {
 }  # fmt: skip
 """The levels of each check graded from the records, for a model whose settings file states none."""
 
-GRADED_FROM_RECORDS = frozenset({*DEFAULT_LEVELS, "request_records"})
-"""Names of the checks that grading a saved export recomputes; any other check is carried over as the run left it."""
+GRADED_FROM_RECORDS = frozenset(DEFAULT_LEVELS)
+"""Names of the checks that grading a saved export recomputes; any other check is carried over as the run left it.
+
+That keeps a failed request_records: a file the run found short of records is still short when graded again.
+"""
 
 
 def levels_for(settings: ModelSettings | None) -> dict[str, CheckLevels]:
@@ -78,7 +81,8 @@ def _graded(name: str, value: float | None, levels: CheckLevels, *, unit: str, d
         status = RunCheckStatus.UNAVAILABLE
     elif counted is not None and counted < levels.min_count:
         status = RunCheckStatus.OK
-        detail += f" Not graded: fewer than {levels.min_count} capped replies."
+        if counted:
+            detail += f" Not graded: fewer than {levels.min_count} capped replies."
     else:
         status = levels.status(value)
     return RunCheck(
@@ -245,6 +249,8 @@ def request_checks(
     rows: list[RequestRow],
     window: MeasuringWindow | None,
     levels: dict[str, CheckLevels],
+    *,
+    waits: FirstTokenWaits | None,
 ) -> list[RunCheck]:
     """The checks graded from the per-request records, in the order they are shown.
 
@@ -253,7 +259,6 @@ def request_checks(
     """
     requests = [row for row in rows if not row.cancelled]
     replies = [row for row in requests if row.measured and row.replied]
-    waits = first_token_waits(rows, window, levels["first_token_wait"])
     return [
         check_output_vs_recorded(replies, levels["output_vs_recorded"]),
         check_replies_at_cap(replies, levels["replies_at_cap"]),
@@ -288,8 +293,9 @@ def score_export(
     """
     levels = levels or DEFAULT_LEVELS
     rows = list(read_request_rows(requests_file))
+    waits = first_token_waits(rows, window, levels["first_token_wait"])
     return LoopScore(
         pooled_speed=pooled_speed(rows, window),
-        first_token_waits=first_token_waits(rows, window, levels["first_token_wait"]),
-        checks=request_checks(rows, window, levels),
+        first_token_waits=waits,
+        checks=request_checks(rows, window, levels, waits=waits),
     )

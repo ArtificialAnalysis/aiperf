@@ -143,6 +143,13 @@ def test_check_replies_at_cap_fewer_capped_replies_than_the_minimum_is_not_grade
     assert "Not graded: fewer than 3 capped replies" in check.detail
 
 
+def test_check_replies_at_cap_run_with_no_capped_reply_is_not_called_ungraded() -> None:
+    check = check_replies_at_cap([reply(10, max_tokens=64)], DEFAULT_LEVELS["replies_at_cap"])  # fmt: skip
+
+    assert status_and_value(check) == (OK, approx(0))
+    assert "Not graded" not in check.detail
+
+
 def test_check_replies_at_cap_grades_against_the_models_own_levels() -> None:
     replies = [reply(64, max_tokens=64) for _ in range(3)] + [
         reply(10, max_tokens=64) for _ in range(2997)
@@ -324,7 +331,10 @@ def test_request_checks_requests_sent_for_load_count_only_as_requests() -> None:
         reply(failed=True, measured=False),
     ]
 
-    checks = {check.name: check for check in request_checks(rows, None, DEFAULT_LEVELS)}
+    checks = {
+        check.name: check
+        for check in request_checks(rows, None, DEFAULT_LEVELS, waits=None)
+    }
 
     assert checks["output_vs_recorded"].value == approx(0)
     assert checks["failed_requests"].value == approx(100 / 3)
@@ -333,7 +343,10 @@ def test_request_checks_requests_sent_for_load_count_only_as_requests() -> None:
 def test_request_checks_request_cut_off_by_the_runs_stop_counts_nowhere() -> None:
     rows = [reply(100, recorded_output=100), reply(failed=True, cancelled=True)]
 
-    checks = {check.name: check for check in request_checks(rows, None, DEFAULT_LEVELS)}
+    checks = {
+        check.name: check
+        for check in request_checks(rows, None, DEFAULT_LEVELS, waits=None)
+    }
 
     assert checks["failed_requests"].value == approx(0)
 
