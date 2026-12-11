@@ -221,7 +221,8 @@ A failed check makes the run an invalid submission:
 `run_checks` in the same file. A failed check does not change aiperf's exit code.
 
 Every check but `acceptance_length` is graded from `profile_export.jsonl`, the per-request records. A run whose
-records are missing or cannot be read fails the `request_records` check.
+records are missing or cannot be read fails the `request_records` check. The results file gives the number of requests
+the run wrote, `request_rows`, and `aiperf grade` fails the same check when the file it reads holds another number.
 
 | Check | What it measures | Warn | Fail |
 | --- | --- | --- | --- |

@@ -617,6 +617,11 @@ class ProfileResults(AIPerfBaseModel):
         description="For a loop scenario, the server's rate over the measuring window on all traffic: input and "
         "output tokens per second. None when measuring never started.",
     )
+    request_rows: NonNegativeInt | None = Field(
+        default=None,
+        description="For a scenario whose figures come from the per-request file, the profiling requests the run "
+        "wrote to it. Grading a saved export compares this with the file it reads.",
+    )
     run_diagnostics: RunDiagnostics | None = Field(
         default=None,
         description="Figures behind the run checks; None when the scenario runs none.",
