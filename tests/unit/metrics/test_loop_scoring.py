@@ -389,6 +389,15 @@ def test_window_throughput_failed_request_adds_nothing() -> None:
     assert (throughput.input_tokens, throughput.output_tokens, throughput.requests) == (0, 0, 0)  # fmt: skip
 
 
+def test_window_throughput_reply_with_no_token_count_adds_nothing() -> None:
+    # The server streamed a first token and reported no usage: the checks count that as a failed request.
+    no_usage = dataclasses.replace(row(10, 20), replied=False, recorded_input=900)
+
+    throughput = window_throughput([no_usage], measured_for(0, 100))
+
+    assert (throughput.input_tokens, throughput.requests) == (0, 0)
+
+
 def test_window_throughput_run_that_never_measured_has_none() -> None:
     assert window_throughput([row(0, 10)], LoopRun(lanes=1)) is None
     assert window_throughput([row(0, 10)], None) is None
