@@ -45,6 +45,10 @@ async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(
     score = score_export(requests_file, result.json.loop_run)
     assert score.pooled_speed == pooled
     assert score.first_token_waits == result.json.first_token_waits
+    assert score.window_throughput == result.json.window_throughput
+    # Throughput and pooled speed on all traffic count the same output tokens.
+    assert score.window_throughput.output_tokens == pooled.all_traffic.output_tokens
+    assert score.window_throughput.input_tokens > 0
     # Every check but the one read from the server's metrics is graded from the per-request file.
     graded = [c for c in result.json.run_checks if c.name != "acceptance_length"]
     assert graded == score.checks

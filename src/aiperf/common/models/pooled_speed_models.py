@@ -52,6 +52,41 @@ class PooledSpeed(AIPerfBaseModel):
     )
 
 
+class WindowThroughput(AIPerfBaseModel):
+    """The server's rate over the measuring window, on all traffic: the tokens it processed per second.
+
+    Input and output tokens both count, cached input included. A request's input tokens count once, when its first
+    token arrives. Its output tokens are spread evenly from the first token to the end of the reply.
+    """
+
+    tokens_per_second: NonNegativeFloat | None = Field(
+        default=None,
+        description="Input plus output tokens, divided by the window's length plus the idle time skipped inside it. "
+        "None when that time is zero.",
+    )
+    input_tokens: NonNegativeFloat = Field(
+        description="Input tokens of the requests whose first token arrived inside the window: the recorded "
+        "request's count, or the server's where the dataset records none."
+    )
+    output_tokens: NonNegativeFloat = Field(
+        description="Output tokens inside the window, reasoning included. A fraction where a reply is only partly "
+        "inside it."
+    )
+    window_s: NonNegativeFloat = Field(description="The measuring window's length.")
+    idle_skipped_s: NonNegativeFloat = Field(
+        description="Idle time the run skipped inside the window, which is added to the window's length: skipping "
+        "a pause between requests does not make a server faster."
+    )
+    requests: NonNegativeInt = Field(
+        description="Requests that add tokens to the count."
+    )
+    requests_without_recorded_input: NonNegativeInt = Field(
+        default=0,
+        description="Of those, the requests whose input tokens are the server's count, because the dataset records "
+        "none for the turn.",
+    )
+
+
 class FirstTokenWaits(AIPerfBaseModel):
     """How long requests waited for a first token, over every request of the run, measured or not.
 
@@ -84,6 +119,10 @@ class LoopScore(AIPerfBaseModel):
     first_token_waits: FirstTokenWaits | None = Field(
         default=None,
         description="Waits for a first token. None when the export does not name every request's lane.",
+    )
+    window_throughput: WindowThroughput | None = Field(
+        default=None,
+        description="The server's rate over the measuring window. None when measuring never started.",
     )
     checks: list[RunCheck] = Field(
         default_factory=list,

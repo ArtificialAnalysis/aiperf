@@ -47,11 +47,28 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         )
         self.run_stop = getattr(exporter_config.results, "run_stop", None)
         self.pooled_speed = getattr(exporter_config.results, "pooled_speed", None)
+        self.window_throughput = getattr(
+            exporter_config.results, "window_throughput", None
+        )
         self.first_token_waits = getattr(
             exporter_config.results, "first_token_waits", None
         )
 
     async def export(self, console: Console) -> None:
+        console.print()
+        console.print(self._checks_table())
+        for line in self._figures():
+            console.print(line)
+        if self.run_stop is not None:
+            console.print(
+                f"[bold red]The run was stopped early ({self.run_stop.reason}), which makes it invalid: "
+                f"{self.run_stop.detail}[/bold red]"
+            )
+        if any(check.status == RunCheckStatus.FAIL for check in self.run_checks):
+            console.print("[bold red]A failed check makes this run invalid.[/bold red]")
+        console.file.flush()
+
+    def _checks_table(self) -> Table:
         table = Table(title="Run Checks")
         table.add_column("Check", style="cyan", no_wrap=True)
         table.add_column("Status", no_wrap=True)
@@ -66,34 +83,38 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
                 twin = self.all_traffic.get(check.name)
                 cells.append(_status_cell(twin) if twin else "")
             table.add_row(*cells, check.detail, check.limits)
-        console.print()
-        console.print(table)
+        return table
+
+    def _figures(self) -> list[str]:
+        """The run's published figures, one line each, for those it has."""
+        lines = []
         if self.measuring_start_s is not None:
-            console.print(
+            lines.append(
                 f"Measuring started at minute {self.measuring_start_s / 60:.1f}."
             )
         waits = self.first_token_waits
         if waits is not None and waits.longest_s is not None:
-            console.print(
-                f"Longest wait for a first token: {waits.longest_s:,.1f} s, the requests up to each user's first reply included."
+            lines.append(
+                f"Longest wait for a first token: {waits.longest_s:,.1f} s, the requests up to each user's first "
+                "reply included."
             )
-        if self.pooled_speed is not None:
-            counts = [
-                ("slice requests", self.pooled_speed.slice_requests),
-                ("all traffic", self.pooled_speed.all_traffic),
-            ]
-            speeds = ", ".join(
-                f"{count.tokens_per_second:,.1f} tokens/s on {name}"
-                for name, count in counts
-                if count is not None and count.tokens_per_second is not None
+        speed = self.pooled_speed
+        counts = [
+            ("slice requests", speed and speed.slice_requests),
+            ("all traffic", speed and speed.all_traffic),
+        ]
+        speeds = ", ".join(
+            f"{count.tokens_per_second:,.1f} tokens/s on {name}"
+            for name, count in counts
+            if count and count.tokens_per_second is not None
+        )
+        if speeds:
+            lines.append(f"Pooled speed: {speeds}.")
+        throughput = self.window_throughput
+        if throughput is not None and throughput.tokens_per_second is not None:
+            lines.append(
+                f"Throughput: {throughput.tokens_per_second:,.0f} tokens/s on all traffic over the measuring "
+                f"window ({throughput.input_tokens:,.0f} input and {throughput.output_tokens:,.0f} output tokens "
+                f"in {throughput.window_s + throughput.idle_skipped_s:,.0f} s)."
             )
-            if speeds:
-                console.print(f"Pooled speed: {speeds}.")
-        if self.run_stop is not None:
-            console.print(
-                f"[bold red]The run was stopped early ({self.run_stop.reason}), which makes it invalid: "
-                f"{self.run_stop.detail}[/bold red]"
-            )
-        if any(check.status == RunCheckStatus.FAIL for check in self.run_checks):
-            console.print("[bold red]A failed check makes this run invalid.[/bold red]")
-        console.file.flush()
+        return lines

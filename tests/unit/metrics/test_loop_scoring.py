@@ -1,16 +1,18 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+import dataclasses
 from typing import Any
 
 import pytest
 from pytest import approx, param
 
-from aiperf.common.models.loop_slice_times import MeasuringWindow
+from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
 from aiperf.metrics.loop_scoring import (
     RequestRow,
     first_token_waits,
     pooled_speed,
     tokens_inside,
+    window_throughput,
 )
 
 S = 1_000_000_000
@@ -313,3 +315,80 @@ def test_first_token_waits_export_that_names_no_lane_has_none() -> None:
     rows = [row(0, 10, lane=0), row(0, 10, lane=None)]
 
     assert first_token_waits(rows, window=None) is None
+
+
+def measured_for(start_s: float, end_s: float, **loop_run: Any) -> LoopRun:
+    return LoopRun(lanes=1, window=window(start_s, end_s), **loop_run)
+
+
+def with_input(request: RequestRow, recorded: int | None, served: float | None = None) -> RequestRow:  # fmt: skip
+    """The request with its recorded prompt size and the prompt tokens the server reported."""
+    return dataclasses.replace(request, recorded_input=recorded, prompt_tokens=served)
+
+
+def test_window_throughput_counts_input_and_output_tokens_over_the_window() -> None:
+    rows = [with_input(row(10, 20, tokens=100), recorded=900)]
+
+    throughput = window_throughput(rows, measured_for(0, 100))
+
+    assert (throughput.input_tokens, throughput.output_tokens) == (900, 100)
+    assert throughput.tokens_per_second == approx(10.0)
+    assert throughput.requests == 1
+
+
+def test_window_throughput_input_counts_when_the_first_token_arrives_not_when_sent() -> (
+    None
+):
+    rows = [
+        # Sent before measuring, first token inside it: its prefill counts.
+        with_input(row(0, 60, tokens=100, first_token_s=50), recorded=900),
+        # Sent while measuring but still queued at its end: no prefill has happened.
+        with_input(row(90, 150, tokens=100, first_token_s=140), recorded=5000),
+    ]
+
+    throughput = window_throughput(rows, measured_for(40, 100))
+
+    assert throughput.input_tokens == 900
+    assert throughput.output_tokens == approx(100)
+
+
+def test_window_throughput_input_is_the_recorded_count_not_the_servers() -> None:
+    rows = [with_input(row(10, 20, tokens=100), recorded=900, served=450.0)]
+
+    throughput = window_throughput(rows, measured_for(0, 100))
+
+    assert throughput.input_tokens == 900
+    assert throughput.requests_without_recorded_input == 0
+
+
+def test_window_throughput_turn_with_no_recorded_count_uses_the_servers() -> None:
+    rows = [with_input(row(10, 20, tokens=100), recorded=None, served=450.0)]
+
+    throughput = window_throughput(rows, measured_for(0, 100))
+
+    assert throughput.input_tokens == 450
+    assert throughput.requests_without_recorded_input == 1
+
+
+def test_window_throughput_idle_time_skipped_inside_the_window_lengthens_it() -> None:
+    rows = [with_input(row(10, 20, tokens=100), recorded=900)]
+    # A skip of 100 s inside the window, and one before measuring started, which does not count.
+    skips = [(50 * S, 100.0), (5 * S, 400.0)]
+
+    throughput = window_throughput(rows, measured_for(10, 110, idle_skips=skips))
+
+    assert (throughput.window_s, throughput.idle_skipped_s) == (100, 100)
+    assert throughput.tokens_per_second == approx(5.0)
+
+
+def test_window_throughput_failed_request_adds_nothing() -> None:
+    rows = [with_input(row(10, 20, failed=True), recorded=900)]
+
+    throughput = window_throughput(rows, measured_for(0, 100))
+
+    assert (throughput.input_tokens, throughput.output_tokens, throughput.requests) == (0, 0, 0)  # fmt: skip
+
+
+def test_window_throughput_run_that_never_measured_has_none() -> None:
+    assert window_throughput([row(0, 10)], LoopRun(lanes=1)) is None
+    assert window_throughput([row(0, 10)], None) is None

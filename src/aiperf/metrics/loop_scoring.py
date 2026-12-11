@@ -18,12 +18,13 @@ from typing import Any
 import orjson
 
 from aiperf.common.constants import NANOS_PER_SECOND
-from aiperf.common.models.loop_slice_times import MeasuringWindow
+from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
 from aiperf.common.models.pooled_speed_models import (
     AgentSpeed,
     FirstTokenWaits,
     PooledSpeed,
     SpeedCount,
+    WindowThroughput,
 )
 from aiperf.common.models.run_check_models import CheckLevels
 
@@ -194,6 +195,55 @@ def pooled_speed(
             )
             for lane in sorted(slice_by_lane.keys() | all_by_lane.keys())
         ],
+    )
+
+
+def window_throughput(
+    rows: Iterable[RequestRow], loop_run: LoopRun | None
+) -> WindowThroughput | None:
+    """The server's rate over the measuring window, on all traffic. None when measuring never started.
+
+    A request's input tokens count when its first token arrives, not when it is sent: a request still queued has
+    had no prefill. They are the recorded request's count, which a server's own usage figures cannot shade.
+    Output tokens are spread as for pooled speed.
+
+    The time is the window's length plus the idle time the run skipped inside it, so that skipping a pause between
+    requests does not raise the rate.
+    """
+    window = loop_run.window if loop_run else None
+    if window is None:
+        return None
+    input_tokens = output_tokens = 0.0
+    requests = without_recorded_input = 0
+    for row in rows:
+        output = tokens_inside(row, window.start_ns, window.end_ns)
+        prefilled = (
+            row.first_token_ns is not None
+            and window.start_ns <= row.first_token_ns <= window.end_ns
+        )
+        if prefilled:
+            if row.recorded_input:
+                input_tokens += row.recorded_input
+            else:
+                input_tokens += row.prompt_tokens or 0.0
+                without_recorded_input += 1
+        output_tokens += output
+        requests += prefilled or output > 0
+    window_s = (window.end_ns - window.start_ns) / NANOS_PER_SECOND
+    idle_skipped_s = sum(
+        seconds
+        for at_ns, seconds in loop_run.idle_skips
+        if window.start_ns <= at_ns <= window.end_ns
+    )
+    seconds = window_s + idle_skipped_s
+    return WindowThroughput(
+        tokens_per_second=(input_tokens + output_tokens) / seconds if seconds else None,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        window_s=window_s,
+        idle_skipped_s=idle_skipped_s,
+        requests=requests,
+        requests_without_recorded_input=without_recorded_input,
     )
 
 
