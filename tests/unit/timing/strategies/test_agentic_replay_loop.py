@@ -56,6 +56,8 @@ def make_loop_strategy(
     issuer = AsyncMock()
     issuer.replay_gate = MagicMock()
     issuer.set_turn_annotator = MagicMock()
+    issuer.stop_issuing = MagicMock()
+    issuer.signal_sending_complete = MagicMock()
     lifecycle = MagicMock(is_sending_complete=False)
     return AgenticReplayStrategy(
         config=config,
@@ -76,10 +78,13 @@ async def test_end_if_not_settled_first_request_still_out_stops_run_with_reason(
     strategy.first_requests_out.add(("first-request", 0))
 
     strategy._end_if_not_settled()
-    await strategy._stop_task
 
-    strategy.credit_issuer.stop_phase.assert_awaited_once()
+    # Sending has stopped before the event loop runs anything else.
+    strategy.credit_issuer.stop_issuing.assert_called_once()
+    strategy.credit_issuer.signal_sending_complete.assert_called_once()
     strategy.lifecycle.finish_loop.assert_called_once()
+    await strategy._stop_task
+    strategy.credit_issuer.cancel_in_flight.assert_awaited_once()
     assert strategy.loop_slice_times().run_stop.reason == "first_reply_cap"
 
 
@@ -89,8 +94,20 @@ async def test_end_if_not_settled_every_first_reply_back_keeps_running() -> None
 
     strategy._end_if_not_settled()
 
-    strategy.credit_issuer.stop_phase.assert_not_awaited()
+    strategy.credit_issuer.stop_issuing.assert_not_called()
     assert strategy.loop_slice_times().run_stop is None
+
+
+@pytest.mark.asyncio
+async def test_stop_run_second_stop_keeps_first_reason() -> None:
+    strategy = make_loop_strategy()
+
+    strategy.stop_run("first_reply_cap", "First replies were not back in time.")
+    strategy.stop_run("another_reason", "A later stop.")
+    await strategy._stop_task
+
+    strategy.credit_issuer.cancel_in_flight.assert_awaited_once()
+    assert strategy.loop_slice_times().run_stop.reason == "first_reply_cap"
 
 
 @pytest.mark.asyncio
@@ -114,3 +131,28 @@ async def test_observe_credit_return_first_request_cancelled_by_stop_is_not_retr
     strategy.observe_credit_return(cancelled, failed=True)
 
     assert not strategy.lanes_retrying_first_request
+
+
+@pytest.mark.asyncio
+async def test_observe_credit_return_measured_request_cancelled_by_stop_finishes_no_slice() -> (
+    None
+):
+    strategy = make_loop_strategy()
+    strategy.lanes_scheduled_past.add(0)
+    strategy.measured_in_flight[0] = 1
+    strategy.stop_run("first_reply_cap", "First replies were not back in time.")
+    await strategy._stop_task
+    cancelled = Credit(
+        id=0,
+        phase=CreditPhase.PROFILING,
+        conversation_id="session-0",
+        x_correlation_id="last-measured-request",
+        turn_index=1,
+        num_turns=4,
+        issued_at_ns=0,
+        slice_lane=0,
+    )
+
+    strategy.observe_credit_return(cancelled, failed=True)
+
+    assert 0 in strategy._lanes_in_slice

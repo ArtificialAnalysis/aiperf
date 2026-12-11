@@ -919,12 +919,17 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
 
     def stop_run(self, reason: str, detail: str) -> None:
         """Stop the run before its end: no new requests go out and those in flight are cancelled. The results are
-        still written, as an invalid submission that carries the reason."""
+        still written, as an invalid submission that carries the reason. A second stop keeps the first reason."""
+        if self.run_stop is not None:
+            return
         self.error(detail)
         self.run_stop = RunStop(reason=reason, detail=detail)
         self.lifecycle.finish_loop()
+        # Sending stops before this returns; only the cancelling waits for the event loop.
+        self.credit_issuer.stop_issuing()
+        self.credit_issuer.signal_sending_complete()
         self._stop_task = asyncio.get_running_loop().create_task(
-            self.credit_issuer.stop_phase()
+            self.credit_issuer.cancel_in_flight()
         )
 
     def loop_slice_times(self) -> LoopSliceTimes | None:
@@ -1021,7 +1026,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                     f"Loop: the first request of lane {lane} failed; its next request goes out as its first"
                 )
             self._release_if_first_requests_back()
-        if self._lanes_in_slice:
+        # After a stop, a request that comes back cancelled finishes no slice.
+        if self._lanes_in_slice and self.run_stop is None:
             self._finish_lane_past_its_slice(credit)
         if not self._accelerated_warmup_started:
             return
