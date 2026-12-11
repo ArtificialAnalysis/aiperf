@@ -86,6 +86,10 @@ with, and neutral values for `top_k`, `min_p` and the three penalties, so that n
 as not a valid submission. A model with no settings file, or a file of your own, runs without them, with
 `model_settings_missing` in `metadata.submission_invalid_reasons`.
 
+Servers write "no top-k limit" differently: SGLang takes `top_k` -1 and refuses 0, TensorRT-LLM takes 0 and refuses -1,
+and vLLM takes either. aiperf sends -1. On TensorRT-LLM, pass `--extra-inputs top_k:0`: the settings file lists it
+under `sampling_also_accepted`, so the run stays a valid submission.
+
 Each request carries the recording's reasoning settings and the `max_tokens` written on its turn in the dataset. Your
 server must reason as the recording did, or replies come out much shorter: if it needs another switch to think, pass it
 with `--extra-inputs`, for example `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. A field the

@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import re
 from importlib import resources
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, model_validator
 
 from aiperf.common.finite import FiniteFloat
 from aiperf.common.models import AIPerfBaseModel
@@ -29,6 +29,26 @@ class ModelSettings(AIPerfBaseModel):
         description="Sampling fields sent on every request, so that no server default applies: the values the "
         "model's sessions were recorded with, and neutral values for the rest.",
     )
+    sampling_also_accepted: dict[str, list[int | FiniteFloat]] = Field(
+        default_factory=dict,
+        description="Other values a sampling field may be given with --extra-inputs, for a server that writes the "
+        "same setting another way. TensorRT-LLM takes top_k 0 for 'no limit' and refuses -1; SGLang takes -1 and "
+        "refuses 0.",
+    )
+
+    @model_validator(mode="after")
+    def _alternatives_are_for_sampling_fields(self) -> Self:
+        unknown = sorted(self.sampling_also_accepted.keys() - self.sampling.keys())
+        if unknown:
+            raise ValueError(
+                f"sampling_also_accepted names fields that sampling does not set: {', '.join(unknown)}"
+            )
+        return self
+
+    def accepts(self, field: str, given: Any) -> bool:
+        """Whether a value given for a sampling field is the pinned one, or another way of writing it."""
+        values = [self.sampling[field], *self.sampling_also_accepted.get(field, [])]
+        return not all(differs_from_pinned(given, value) for value in values)
 
 
 def load_model_settings(directory: str, model: str) -> ModelSettings | None:
