@@ -29,7 +29,11 @@ from aiperf.common.scenario.base import (
     ScenarioSpec,
     ScenarioViolation,
 )
-from aiperf.common.scenario.model_settings import load_model_settings
+from aiperf.common.scenario.model_settings import (
+    dataset_model,
+    differs_from_pinned,
+    run_model_settings,
+)
 from aiperf.common.scenario.registry import get_scenario
 from aiperf.plugin.enums import PhaseType, TimingMode
 
@@ -792,15 +796,6 @@ def _apply_system_idle_gap_cap(
         applied.append("system_idle_gap_cap")
 
 
-def _dataset_model(run: BenchmarkRun) -> str | None:
-    """The model folder of a public dataset's subset, such as 'kimi-k3.1-pro' for 'kimi-k3.1-pro/sets'."""
-    from aiperf.config.dataset import PublicDataset
-
-    dataset = run.cfg.get_default_dataset()
-    subset = dataset.hf_subset if isinstance(dataset, PublicDataset) else None
-    return subset.split("/")[0] if subset else None
-
-
 def _apply_model_settings(
     run: BenchmarkRun,
     spec: ScenarioSpec,
@@ -817,8 +812,8 @@ def _apply_model_settings(
     """
     if spec.model_settings_dir is None:
         return
-    model = _dataset_model(run)
-    settings = model and load_model_settings(spec.model_settings_dir, model)
+    model = dataset_model(run)
+    settings = run_model_settings(run)
     if not settings:
         _logger.warning(
             "Scenario %r: no settings file for %s, so no sampling fields are sent and the run is not a valid "
@@ -830,7 +825,7 @@ def _apply_model_settings(
         return
     extra = run.cfg.endpoint.extra
     for field, pinned in settings.sampling.items():
-        if field in extra and extra[field] != pinned:
+        if field in extra and differs_from_pinned(extra[field], pinned):
             violations.append(
                 ScenarioViolation(
                     flag=f"extra_inputs.{field}",
