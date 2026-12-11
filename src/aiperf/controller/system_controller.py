@@ -2382,7 +2382,12 @@ class SystemController(
             return
 
         results = self._profile_results.results
-        if results.successful_request_count == 0 and results.error_request_count > 0:
+        # A stopped run is written even when every request failed: its verdict says why.
+        if (
+            results.successful_request_count == 0
+            and results.error_request_count > 0
+            and not results.run_stop
+        ):
             self.error(
                 f"All {results.error_request_count} inference request(s) failed; "
                 "no successful responses were collected."
