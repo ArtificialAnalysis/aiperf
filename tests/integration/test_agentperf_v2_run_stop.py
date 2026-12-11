@@ -68,9 +68,10 @@ async def test_first_reply_cap_writes_invalid_result_with_reason(
     assert result.json is not None
     assert result.json.run_stop.reason == "first_reply_cap"
     assert result.json.metadata["submission_valid"] is False
-    assert result.json.metadata["submission_invalid_reasons"] == [
-        "run_stopped:first_reply_cap"
-    ]
+    reasons = result.json.metadata["submission_invalid_reasons"]
+    assert "run_stopped:first_reply_cap" in reasons
+    # A file of the user's own has no model settings, which is a reason too.
+    assert "model_settings_missing" in reasons
 
 
 @pytest.mark.integration
