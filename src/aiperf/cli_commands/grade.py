@@ -6,10 +6,24 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from cyclopts import App
 
+if TYPE_CHECKING:
+    from aiperf.common.models.export_models import JsonExportData
+
 app = App(name="grade")
+
+
+def _run_model(results: JsonExportData) -> str | None:
+    """The model folder of the run's dataset, from its results file: an older file gives it only in its config."""
+    dataset = (results.metadata or {}).get("dataset") or {}
+    subset = dataset.get("hf_subset")
+    if subset is None and results.input_config is not None:
+        datasets = results.input_config.model_dump().get("datasets") or [{}]
+        subset = datasets[0].get("hf_subset")
+    return subset.split("/")[0] if subset else None
 
 
 @app.default
@@ -51,9 +65,11 @@ def grade(artifact_dir: Path, *, profile_export_prefix: str | None = None) -> No
     results = JsonExportData.model_validate_json(results_file.read_bytes())
     metadata = results.metadata or {}
     # The levels are this aiperf's for the model, whatever the run was graded with.
-    subset = (metadata.get("dataset") or {}).get("hf_subset") or ""
-    settings = scenario_model_settings(metadata.get("scenario"), subset.split("/")[0])
-    score = score_export(requests_file, results.loop_run, levels_for(settings))
+    settings = scenario_model_settings(metadata.get("scenario"), _run_model(results))
+    try:
+        score = score_export(requests_file, results.loop_run, levels_for(settings))
+    except (orjson.JSONDecodeError, KeyError, TypeError, ValueError) as e:
+        sys.exit(f"Could not read {requests_file} as a run's per-request file: {e!r}")
     checks = score.checks + [
         check
         for check in results.run_checks or []

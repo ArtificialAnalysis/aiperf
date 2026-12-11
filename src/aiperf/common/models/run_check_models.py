@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import ConfigDict, Field, NonNegativeInt
+from pydantic import ConfigDict, Field, NonNegativeInt, model_validator
 
 from aiperf.common.enums import RunCheckStatus
 from aiperf.common.finite import FiniteFloat
@@ -95,6 +95,22 @@ class CheckLevels(AIPerfBaseModel):
         description="Grade only when the check counts at least this many: for the cap checks, capped replies. "
         "With fewer, the check passes.",
     )
+
+    @model_validator(mode="after")
+    def _levels_in_order(self) -> Self:
+        """Refuse levels that could not be meant, such as an invalid level inside the flag level."""
+        order = [
+            self.invalid_below,
+            self.flag_below,
+            self.flag_above,
+            self.invalid_above,
+        ]
+        stated = [level for level in order if level is not None]
+        if stated != sorted(stated):
+            raise ValueError(
+                f"levels out of order: invalid_below <= flag_below <= flag_above <= invalid_above, got {order}"
+            )
+        return self
 
     def status(self, value: float) -> RunCheckStatus:
         """Grade a value against the levels."""

@@ -91,6 +91,7 @@ class RecordExportJSONLWriter(
             await self.buffered_write(record_info)
 
         except Exception as e:  # noqa: BLE001 - per-record; skip bad record and continue
+            self.note_dropped_record()
             self.error(f"Failed to write record metrics: {e}")
 
     async def summarize(self) -> list[MetricResult]:
