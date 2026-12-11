@@ -222,8 +222,10 @@ warn or fail, or has no value for one of two reasons:
 - `not_reported`: the server left out a field the check reads on every reply: token usage, the prompt token count,
   the reasoning token count or the finish reason. This is a flag, like a warning, so that leaving a field out does not
   get a run past a check. A model's settings file can make it a failure for a check, with `field_required`.
-  A field left out on some replies is counted against the server instead: a reply with no token count is a failed
-  request, and one with no prompt or reasoning count adds none to those checks.
+  A field left out on some replies is counted against the server too. A reply with no token count is a failed
+  request, and any one flags `failed_requests`, because no other check can see such a reply. One with no prompt or
+  reasoning count adds none to those checks. A finish reason missing from any reply makes the two cap checks and
+  `looping_replies` `not_reported`, and so does a capped reply with no text to check for a loop.
 - `not_applicable`: the check cannot apply to the run, such as a share of replies in a run with none.
 
 A failed check makes the run an invalid submission:
@@ -248,7 +250,7 @@ holds another number.
 | `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the measured requests. | beyond ±1% | beyond ±3% |
 | `burst_delivery` | Share of measured replies of 256 tokens or more that arrived faster than 5,000 tokens/s, from the first token to the last content chunk. A server that holds replies back and sends each whole reads 100%. | > 10% | > 50% |
 | `reasoning_share` | Reasoning tokens as a share of output tokens, by the server's count, over the measured replies. A model that reasons, served with reasoning off or not told apart from its answer, reads near 0. | – | < 10% |
-| `failed_requests` | Share of requests that failed, overflowed the context, or succeeded with no token count, measured or not. A request that aiperf cancels when it stops a run writes no row, so it is not in the share. | > 0.5% | > 1% |
+| `failed_requests` | Share of requests that failed, overflowed the context, or succeeded with no token count, measured or not. A request that aiperf cancels when it stops a run writes no row, so it is not in the share. | > 0.5%, or any success with no token count | > 1% |
 | `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops; a reply that fails after its first token has waited only until that token. | > 5 minutes | > 10 minutes |
 | `completion` | Users with a slice turn left to measure who completed no measured request. A user's first request goes out before measuring starts, as does one sent again because the first failed, so a user whose slice holds no other turn is owed nothing. | – | any |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | not reported | – |

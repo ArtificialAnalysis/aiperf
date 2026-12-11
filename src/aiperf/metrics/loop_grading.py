@@ -170,31 +170,55 @@ def check_output_in_capped_replies(
     return _needing_finish_reasons(check, replies, levels)
 
 
+def _at_least_unreported(check: RunCheck, levels: CheckLevels, note: str) -> RunCheck:
+    """The check, when some replies lack a field it reads: not reported, or failed where the model's settings
+    require the field. A check that already warns or fails keeps the worse of the two. The note says what is
+    missing."""
+    unreported = _unreported(levels)
+    keeps_its_own = check.status == RunCheckStatus.FAIL or (
+        check.status == RunCheckStatus.WARN and unreported != RunCheckStatus.FAIL
+    )
+    status = check.status if keeps_its_own else unreported
+    return check.model_copy(
+        update={"status": status, "detail": f"{check.detail} {note}"}
+    )
+
+
 def _needing_finish_reasons(
     check: RunCheck, replies: list[RequestRow], levels: CheckLevels
 ) -> RunCheck:
-    """A passed cap check, as not reported when no reply carried a finish reason.
+    """A cap check, as not reported when any reply carried no finish reason.
 
-    The finish reason is how a cap the server applied below the one sent shows. With none on any reply, a pass
-    says only that no reply reached the cap sent.
+    The finish reason is how a cap the server applied below the one sent shows. A reply with none, which stopped
+    under the cap sent, counts as not capped; so one finish reason among many replies must not pass the check.
     """
-    reported = any(row.finish_reason is not None for row in replies)
-    if check.status != RunCheckStatus.OK or reported or not replies:
+    missing = sum(row.finish_reason is None for row in replies)
+    if not missing:
         return check
-    detail = f"{check.detail} No reply carried a finish reason, so a cap the server applied itself would not show."
-    return check.model_copy(update={"status": _unreported(levels), "detail": detail})
+    note = (
+        f"{missing:,} of {len(replies):,} replies carried no finish reason, so a cap the server applied itself "
+        "would not show on them."
+    )
+    return _at_least_unreported(check, levels, note)
 
 
 def check_looping_replies(
     replies: list[RequestRow], levels: CheckLevels, noun: str = SLICE_REPLIES
 ) -> RunCheck:
     """Share of replies that ran until their cap repeating themselves."""
-    loops = sum(
-        is_capped(row) and (row.compression_pct or 0) > LOOP_COMPRESSION_PCT
-        for row in replies
-    )
+    capped = [row for row in replies if is_capped(row)]
+    loops = sum((row.compression_pct or 0) > LOOP_COMPRESSION_PCT for row in capped)
     detail = f"{loops:,.0f} of {len(replies):,.0f} {noun} looped."
-    return _share("looping_replies", loops, len(replies), levels, detail=detail)
+    check = _share("looping_replies", loops, len(replies), levels, detail=detail)
+    # A capped reply with no figure had no text to compress, or comes from a file written before the figure was.
+    unchecked = sum(row.compression_pct is None for row in capped)
+    if unchecked:
+        note = (
+            f"{unchecked:,} of {len(capped):,} capped replies carry no compression figure, so they could not be "
+            "checked."
+        )
+        check = _at_least_unreported(check, levels, note)
+    return _needing_finish_reasons(check, replies, levels)
 
 
 def check_throughput_collapse(
@@ -289,7 +313,14 @@ def check_failed_requests(requests: list[RequestRow], levels: CheckLevels) -> Ru
         f"{failed + uncounted:,.0f} of {len(requests):,.0f} requests failed: {overflowed:,.0f} on context overflow, "
         f"and {uncounted:,.0f} that succeeded with no token count."
     )
-    return _share("failed_requests", failed + uncounted, len(requests), levels, detail=detail)  # fmt: skip
+    check = _share("failed_requests", failed + uncounted, len(requests), levels, detail=detail)  # fmt: skip
+    if uncounted and check.status == RunCheckStatus.OK:
+        # Such a reply is in no other check, so a server could keep a capped or looping reply out of them this way.
+        note = "A reply with no token count is in no other check, so any one is a flag."
+        check = check.model_copy(
+            update={"status": RunCheckStatus.WARN, "detail": f"{detail} {note}"}
+        )
+    return check
 
 
 def check_burst_delivery(
@@ -464,7 +495,9 @@ def request_checks(
     replies = [row for row in successes if row.replied]
     checks = reply_checks(successes, levels, SLICE_REPLIES)
     collapse = check_throughput_collapse(rows, replies, window, levels["throughput_collapse"])  # fmt: skip
-    if successes and not replies:
+    # The bins count every request, so they can fail on requests sent for load: a failure stands.
+    graded_low = collapse.status in (RunCheckStatus.WARN, RunCheckStatus.FAIL)
+    if successes and not replies and not graded_low:
         collapse = _without_usage(collapse, levels, len(successes), SLICE_REPLIES)
     checks.insert(4, collapse)
     return [

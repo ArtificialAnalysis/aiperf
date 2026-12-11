@@ -164,7 +164,37 @@ def test_check_replies_at_cap_run_with_no_finish_reason_is_not_reported() -> Non
     check = check_replies_at_cap(replies, DEFAULT_LEVELS["replies_at_cap"])
 
     assert status_and_value(check) == (NOT_REPORTED, approx(0))
-    assert "No reply carried a finish reason" in check.detail
+    assert "5 of 5 replies carried no finish reason" in check.detail
+
+
+def test_check_replies_at_cap_finish_reason_on_only_some_replies_is_not_reported() -> (
+    None
+):
+    # One reply that reports a finish reason must not vouch for the 999 that do not.
+    replies = [reply(10, max_tokens=64)] + [
+        reply(10, max_tokens=64, finish_reason=None) for _ in range(999)
+    ]
+
+    check = check_replies_at_cap(replies, DEFAULT_LEVELS["replies_at_cap"])
+
+    assert status_and_value(check) == (NOT_REPORTED, approx(0))
+    assert "999 of 1,000 replies carried no finish reason" in check.detail
+
+
+def test_check_replies_at_cap_required_finish_reason_fails_a_check_that_only_warns() -> (
+    None
+):
+    levels = DEFAULT_LEVELS["replies_at_cap"].model_copy(
+        update={"field_required": True}
+    )
+    replies = [reply(64, max_tokens=64, finish_reason=None) for _ in range(3)] + [
+        reply(10, max_tokens=64, finish_reason=None) for _ in range(497)
+    ]
+
+    check = check_replies_at_cap(replies, levels)
+
+    # 0.6% capped is a warning by itself.
+    assert status_and_value(check) == (FAIL, approx(0.6))
 
 
 def test_check_replies_at_cap_failure_stands_when_no_finish_reason_is_reported() -> (
@@ -214,7 +244,6 @@ def test_check_output_in_capped_replies_fewer_capped_replies_than_the_minimum_is
         param(64, 85.0, 1, id="capped-and-repetitive-is-a-loop"),
         param(64, 80.0, 0, id="capped-at-the-line-is-not"),
         param(10, 85.0, 0, id="repetitive-but-not-capped-is-not"),
-        param(64, None, 0, id="capped-with-no-text-is-not"),
     ],
 )  # fmt: skip
 def test_check_looping_replies_counts_capped_replies_that_repeat_themselves(
@@ -226,6 +255,38 @@ def test_check_looping_replies_counts_capped_replies_that_repeat_themselves(
 
     # One reply of one: any loop is over the 0.5% that invalidates.
     assert status_and_value(check) == (FAIL if loops else OK, approx(100.0 * loops))
+
+
+def test_check_looping_replies_capped_reply_with_no_compression_figure_is_not_reported() -> (
+    None
+):
+    # It had no text to compress, or the file was written before the figure was: it cannot be called "not a loop".
+    replies = [reply(64, max_tokens=64, compression_pct=None), reply(10, max_tokens=64)]
+
+    check = check_looping_replies(replies, DEFAULT_LEVELS["looping_replies"])
+
+    assert status_and_value(check) == (NOT_REPORTED, approx(0))
+    assert "1 of 1 capped replies carry no compression figure" in check.detail
+
+
+def test_check_looping_replies_loop_among_unchecked_replies_still_fails() -> None:
+    replies = [
+        reply(64, max_tokens=64, compression_pct=None),
+        reply(64, max_tokens=64, compression_pct=90.0),
+    ]
+
+    check = check_looping_replies(replies, DEFAULT_LEVELS["looping_replies"])
+
+    assert status_and_value(check) == (FAIL, approx(50.0))
+
+
+def test_check_looping_replies_run_with_no_finish_reason_is_not_reported() -> None:
+    # A reply the server cut at its own cap is not seen as capped, so it is not checked for a loop either.
+    replies = [reply(10, max_tokens=64, finish_reason=None) for _ in range(5)]
+
+    check = check_looping_replies(replies, DEFAULT_LEVELS["looping_replies"])
+
+    assert status_and_value(check) == (NOT_REPORTED, approx(0))
 
 
 def test_check_looping_replies_one_loop_in_many_replies_flags() -> None:
@@ -300,6 +361,26 @@ def test_check_failed_requests_reply_with_no_token_count_counts_as_failed() -> N
 
     assert status_and_value(check) == (FAIL, approx(2.0))
     assert "2 that succeeded with no token count" in check.detail
+
+
+def test_check_failed_requests_one_reply_with_no_token_count_is_a_flag() -> None:
+    # Under the 0.5% that flags failures, but it is a reply no other check can see.
+    requests = [reply() for _ in range(999)] + [no_usage_reply()]
+
+    check = check_failed_requests(requests, DEFAULT_LEVELS["failed_requests"])
+
+    assert status_and_value(check) == (WARN, approx(0.1))
+    assert "in no other check" in check.detail
+
+
+def test_check_failed_requests_few_failures_with_token_counts_on_every_reply_pass() -> (
+    None
+):
+    requests = [reply() for _ in range(999)] + [reply(failed=True)]
+
+    check = check_failed_requests(requests, DEFAULT_LEVELS["failed_requests"])
+
+    assert status_and_value(check) == (OK, approx(0.1))
 
 
 def test_check_throughput_collapse_counts_bins_under_half_the_median() -> None:
@@ -894,3 +975,26 @@ def test_check_rows_sound_whole_file_has_no_fault() -> None:
     assert (
         check_rows_sound([reply(100), reply(50)], every_row_names_its_lane=True) is None
     )
+
+
+def test_request_checks_low_throughput_bin_stands_when_no_measured_reply_has_a_token_count() -> (
+    None
+):
+    # The bins count requests sent for load too; the third of four carries a tenth of the others' tokens.
+    sent_for_load = [
+        reply(tokens, start_s=300 * i, end_s=300 * (i + 1), measured=False)
+        for i, tokens in enumerate([3000, 3000, 300, 3000])
+    ]
+    loop_run = LoopRun(
+        lanes=1,
+        window=MeasuringWindow(start_ns=0, end_ns=1200 * S, ended_by="time"),
+    )
+
+    checks = {
+        check.name: check
+        for check in request_checks(
+            [*sent_for_load, no_usage_reply()], loop_run, DEFAULT_LEVELS, waits=None
+        )
+    }
+
+    assert status_and_value(checks["throughput_collapse"]) == (WARN, 1)
