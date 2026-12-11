@@ -31,6 +31,7 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
             exporter_config.results, "measuring_start_s", None
         )
         self.run_stop = getattr(exporter_config.results, "run_stop", None)
+        self.pooled_speed = getattr(exporter_config.results, "pooled_speed", None)
 
     async def export(self, console: Console) -> None:
         table = Table(title="Run Checks")
@@ -52,6 +53,18 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
             console.print(
                 f"Measuring started at minute {self.measuring_start_s / 60:.1f}."
             )
+        if self.pooled_speed is not None:
+            counts = [
+                ("slice requests", self.pooled_speed.slice_requests),
+                ("all traffic", self.pooled_speed.all_traffic),
+            ]
+            speeds = ", ".join(
+                f"{count.tokens_per_second:,.1f} tokens/s on {name}"
+                for name, count in counts
+                if count is not None and count.tokens_per_second is not None
+            )
+            if speeds:
+                console.print(f"Pooled speed: {speeds}.")
         if self.run_stop is not None:
             console.print(
                 f"[bold red]The run was stopped early ({self.run_stop.reason}), which makes it invalid: "

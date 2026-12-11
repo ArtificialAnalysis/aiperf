@@ -1,0 +1,205 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+from pathlib import Path
+from typing import Any
+
+import orjson
+import pytest
+from pytest import approx, param
+
+from aiperf.common.models.loop_slice_times import MeasuringWindow
+from aiperf.metrics.loop_scoring import (
+    RequestRow,
+    pooled_speed,
+    score_export,
+    tokens_inside,
+)
+
+S = 1_000_000_000
+
+
+def row(
+    start_s: float,
+    end_s: float,
+    *,
+    tokens: float = 0.0,
+    first_token_s: float | None = None,
+    lane: int | None = 0,
+    measured: bool = True,
+    failed: bool = False,
+) -> RequestRow:
+    """A request; by default its first token arrives as it is sent."""
+    first = None if failed else (start_s if first_token_s is None else first_token_s)
+    return RequestRow(
+        lane=lane,
+        measured=measured,
+        start_ns=round(start_s * S),
+        end_ns=round(end_s * S),
+        first_token_ns=None if first is None else round(first * S),
+        output_tokens=0.0 if failed else tokens,
+        failed=failed,
+    )
+
+
+def window(start_s: float, end_s: float) -> MeasuringWindow:
+    return MeasuringWindow(
+        start_ns=round(start_s * S), end_ns=round(end_s * S), ended_by="time"
+    )
+
+
+def export_row(**overrides: Any) -> dict[str, Any]:
+    """One line of profile_export.jsonl for a reply of 100 tokens in 2 s, first token after 500 ms."""
+    exported: dict[str, Any] = {
+        "metadata": {
+            "benchmark_phase": "profiling",
+            "lane": 3,
+            "slice_lane": 3,
+            "outside_slice": False,
+            "request_start_ns": 10 * S,
+            "request_end_ns": 12 * S,
+        },
+        "metrics": {
+            "time_to_first_token": {"value": 500.0, "unit": "ms"},
+            "output_sequence_length": {"value": 100, "unit": "tokens"},
+        },
+    }
+    for key, value in overrides.items():
+        if key in ("metrics", "error"):
+            exported[key] = value
+        else:
+            exported["metadata"][key] = value
+    return exported
+
+
+def test_from_export_reads_times_tokens_and_lane() -> None:
+    assert RequestRow.from_export(export_row()) == RequestRow(
+        lane=3,
+        measured=True,
+        start_ns=10 * S,
+        end_ns=12 * S,
+        first_token_ns=10 * S + S // 2,
+        output_tokens=100.0,
+        failed=False,
+    )
+
+
+def test_from_export_failed_request_keeps_its_waiting_and_has_no_tokens() -> None:
+    failed = RequestRow.from_export(export_row(error={"message": "boom"}, metrics={}))
+
+    assert failed.failed
+    assert (failed.end_ns - failed.start_ns, failed.output_tokens) == (2 * S, 0.0)
+    assert failed.first_token_ns is None
+
+
+def test_from_export_request_sent_for_load_is_not_measured() -> None:
+    assert not RequestRow.from_export(export_row(outside_slice=True)).measured
+
+
+def test_from_export_request_outside_profiling_is_left_out() -> None:
+    assert RequestRow.from_export(export_row(benchmark_phase="warmup")) is None
+
+
+@pytest.mark.parametrize(
+    "window_s, expected",
+    [
+        param((0, 100), 100.0, id="reply-wholly-inside"),
+        param((0, 11), 50.0, id="window-ends-halfway-through-the-reply"),
+        param((11, 100), 50.0, id="window-starts-halfway-through-the-reply"),
+        param((0, 10), 0.0, id="window-ends-as-the-first-token-arrives"),
+        param((20, 30), 0.0, id="reply-before-the-window"),
+    ],
+)  # fmt: skip
+def test_tokens_inside_spreads_tokens_evenly_from_first_token_to_end(
+    window_s: tuple[float, float], expected: float
+) -> None:
+    reply = row(8, 12, tokens=100, first_token_s=10)
+
+    assert tokens_inside(reply, window_s[0] * S, window_s[1] * S) == approx(expected)
+
+
+def test_tokens_inside_reply_with_no_first_token_has_none() -> None:
+    assert tokens_inside(row(0, 5, failed=True), 0, 10 * S) == 0.0
+
+
+def test_pooled_speed_slice_requests_divides_all_tokens_by_all_waiting() -> None:
+    rows = [
+        row(0, 10, tokens=1000, lane=0),
+        row(0, 30, tokens=1000, lane=1),
+        row(40, 50, tokens=500, lane=1, measured=False),
+    ]
+
+    speed = pooled_speed(rows, window=None)
+
+    # 2,000 tokens over 40 s of waiting; the request sent for load is left out.
+    assert speed.slice_requests.tokens_per_second == approx(50.0)
+    assert speed.slice_requests.requests == 2
+    assert speed.all_traffic is None
+
+
+def test_pooled_speed_failed_request_adds_waiting_and_no_tokens() -> None:
+    rows = [row(0, 10, tokens=1000), row(10, 20, failed=True)]
+
+    speed = pooled_speed(rows, window=None)
+
+    assert speed.slice_requests.tokens_per_second == approx(50.0)
+
+
+def test_pooled_speed_two_requests_in_flight_at_once_both_count_their_waiting() -> None:
+    # A lane with a subagent: 2,000 tokens while two requests each wait 10 s.
+    rows = [row(0, 10, tokens=1000), row(0, 10, tokens=1000)]
+
+    speed = pooled_speed(rows, window=None)
+
+    assert speed.slice_requests.waiting_s == approx(20.0)
+    assert speed.slice_requests.tokens_per_second == approx(100.0)
+
+
+def test_pooled_speed_all_traffic_clips_to_the_window_and_counts_load_requests() -> (
+    None
+):
+    rows = [
+        row(0, 20, tokens=200, lane=0),  # 10 s and 100 tokens inside
+        row(10, 20, tokens=300, lane=1, measured=False),  # wholly inside, sent for load
+        row(25, 40, tokens=900, lane=0),  # 5 s and 300 tokens inside
+        row(40, 50, tokens=100, lane=1),  # after the window
+    ]
+
+    speed = pooled_speed(rows, window(10, 30))
+
+    assert speed.all_traffic.requests == 3
+    assert speed.all_traffic.waiting_s == approx(25.0)
+    assert speed.all_traffic.output_tokens == approx(700.0)
+    assert speed.all_traffic.tokens_per_second == approx(28.0)
+
+
+def test_pooled_speed_gives_each_lane_its_share_of_both_counts() -> None:
+    rows = [
+        row(0, 10, tokens=100, lane=0),
+        row(0, 10, tokens=300, lane=1),
+        row(10, 20, tokens=500, lane=1, measured=False),
+    ]
+
+    agents = pooled_speed(rows, window(0, 20)).agents
+
+    assert [agent.lane for agent in agents] == [0, 1]
+    assert agents[0].slice_requests.tokens_per_second == approx(10.0)
+    assert agents[1].slice_requests.tokens_per_second == approx(30.0)
+    assert agents[1].all_traffic.tokens_per_second == approx(40.0)
+
+
+def test_pooled_speed_no_requests_has_no_speed() -> None:
+    speed = pooled_speed([], window(0, 10))
+
+    assert speed.slice_requests.tokens_per_second is None
+    assert speed.all_traffic.tokens_per_second is None
+
+
+def test_score_export_reads_the_requests_file(tmp_path: Path) -> None:
+    requests_file = tmp_path / "profile_export.jsonl"
+    lines = [export_row(), export_row(benchmark_phase="warmup")]
+    requests_file.write_bytes(b"\n".join(orjson.dumps(line) for line in lines) + b"\n")
+
+    speed = score_export(requests_file, window=None)
+
+    # One profiling reply: 100 tokens in 2 s.
+    assert speed.slice_requests.tokens_per_second == approx(50.0)

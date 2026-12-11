@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+from pathlib import Path
+
+import pytest
+
+from aiperf.metrics.loop_scoring import score_export
+from tests.harness.utils import AIPerfCLI, AIPerfMockServer
+from tests.integration.test_agentperf_v2_run_stop import write_loop_dataset
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(
+    cli: AIPerfCLI, aiperf_mock_server: AIPerfMockServer, tmp_path: Path
+) -> None:
+    dataset = tmp_path / "loop.dag.jsonl"
+    write_loop_dataset(dataset, turns=6)
+
+    result = await cli.run(
+        f"""
+        aiperf profile
+            --scenario agentperf-v2
+            --input-file {dataset}
+            --custom-dataset-type dag_jsonl
+            --model test-model
+            --url {aiperf_mock_server.url}
+            --endpoint-type chat
+            --streaming
+            --use-server-token-count
+            --concurrency 2
+            --benchmark-duration 60
+            --ui none
+        """,
+        timeout=120.0,
+    )
+
+    pooled = result.json.pooled_speed
+    assert pooled.slice_requests.tokens_per_second > 0
+    assert pooled.all_traffic.tokens_per_second > 0
+    assert [agent.lane for agent in pooled.agents] == [0, 1]
+    # Anyone holding the two exported files gets the same figures.
+    requests_file = next(result.artifacts_dir.glob("**/profile_export.jsonl"))
+    assert score_export(requests_file, result.json.loop_run.window) == pooled
