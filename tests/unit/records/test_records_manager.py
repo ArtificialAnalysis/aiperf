@@ -330,6 +330,7 @@ class TestRecordsManagerMetricRecordDispatchErrors:
             CreditPhase.WARMUP: 0,
             CreditPhase.PROFILING: 0,
         }
+        manager._overflow_record_writer = None
         return manager
 
     def _records_message(self) -> RecordsMessage:
@@ -502,6 +503,27 @@ class TestRecordsManagerMetricRecordDispatchErrors:
 
         assert results is not None
         assert all(r.tag != "context_overflow_count" for r in results)
+
+    @pytest.mark.asyncio
+    async def test_context_overflow_skip_loop_scenario_writes_record_to_request_file(
+        self,
+    ) -> None:
+        manager = self._make_manager()
+        manager._dispatch_record = AsyncMock(return_value=[])
+        manager._overflow_record_writer = MagicMock(process_record=AsyncMock())
+        record = create_metric_record_data(1_000, 2_000)
+        record.metadata.context_overflow_skip = True
+        message = RecordsMessage(
+            service_id="rp",
+            metadata=record.metadata,
+            records=[record],
+            error=ErrorDetails(code=400, type="ContextOverflow", message="overflow"),
+        )
+
+        await manager._on_records(message)
+
+        manager._overflow_record_writer.process_record.assert_awaited_once_with(record)
+        manager._dispatch_record.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_warmup_summary_surfaces_overflow_when_all_requests_skipped(

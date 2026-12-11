@@ -70,6 +70,7 @@ from aiperf.common.models import (
 )
 from aiperf.common.models.run_check_models import RunStop
 from aiperf.common.results_markers import CHECKPOINTS_DIR_NAME
+from aiperf.common.scenario.registry import SCENARIOS
 from aiperf.common.types import MetricTagT
 from aiperf.common.utils import yield_to_event_loop
 from aiperf.config.comm import ZMQDualBindConfig
@@ -747,6 +748,13 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         self._stream_exporters: dict[StreamExporterType, StreamExporterProtocol] = (
             load_stream_exporters(self, excluded_record_types={"server_metrics"})
         )
+        # A loop scenario's per-request file keeps overflowed requests; nothing else sees them.
+        scenario = SCENARIOS.get(self.run.cfg.scenario or "")
+        self._overflow_record_writer = (
+            self._stream_exporters.get(StreamExporterType.RECORD_EXPORT)
+            if scenario is not None and scenario.loop is not None
+            else None
+        )
         # Summarize-time cross-accumulator analyzers (e.g. energy efficiency),
         # each carrying its live-instance and summary dependencies.
         self._analyzers: list[LoadedAnalyzer] = load_analyzers(self)
@@ -1084,6 +1092,10 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         self._skipped_context_overflow_counts_by_phase[phase] = (
             self._skipped_context_overflow_counts_by_phase.get(phase, 0) + 1
         )
+        if self._overflow_record_writer is not None:
+            for record in message.records:
+                if isinstance(record, MetricRecordsData):
+                    await self._overflow_record_writer.process_record(record)
         # Intentional skip: count as success so --failed-request-threshold and
         # console error counts stay honest. message.error (if any) describes
         # the overflow classification, not a failed request.
