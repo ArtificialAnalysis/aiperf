@@ -42,7 +42,7 @@ Validate an AIPerf config file.
 
 ### [`grade`](#aiperf-grade)
 
-Recompute a loop run's figures from the files it exported.
+Grade a run again from the files it exported.
 
 ### [`kube init`](#aiperf-kube-init)
 
@@ -396,9 +396,11 @@ Path to an AIPerf YAML config to validate.
 
 ## `aiperf grade`
 
-Recompute a loop run's figures from the files it exported.
+Grade a run again from the files it exported.
 
-Reads ``profile_export.jsonl`` and the measuring window in ``profile_export_aiperf.json``, and prints pooled speed, the waits for a first token and the checks graded from them, as JSON. The run computes them the same way, from the same file, so the two agree.
+Reads ``profile_export.jsonl`` and ``profile_export_aiperf.json``, and prints as JSON the run's figures, its checks and whether it is a valid submission. The run grades itself the same way, from the same file, so the two agree; a later aiperf grades an older run by its own rules.
+
+A check that is not graded from the per-request records, such as ``acceptance_length``, is carried over as the run left it. So is a reason that is not a failed check, such as ``run_stopped:dead_server``.
 
 **Examples:**
 

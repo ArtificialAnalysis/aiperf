@@ -1,21 +1,15 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-from pathlib import Path
 from typing import Any
 
-import orjson
 import pytest
 from pytest import approx, param
 
-from aiperf.common.enums import RunCheckStatus
 from aiperf.common.models.loop_slice_times import MeasuringWindow
-from aiperf.common.models.pooled_speed_models import FirstTokenWaits
 from aiperf.metrics.loop_scoring import (
     RequestRow,
-    check_first_token_wait,
     first_token_waits,
     pooled_speed,
-    score_export,
     tokens_inside,
 )
 
@@ -85,6 +79,34 @@ def test_from_export_reads_times_tokens_and_lane() -> None:
         output_tokens=100.0,
         failed=False,
     )
+
+
+def test_from_export_reads_what_the_checks_grade() -> None:
+    exported = export_row(
+        reply_end={"max_tokens": 64, "finish_reason": "length"},
+        recorded_tokens={"input": 60, "output": 20},
+        context_overflow_skip=False,
+        was_cancelled=False,
+    )
+    exported["metrics"] |= {
+        "request_latency": {"value": 1500.0, "unit": "ms"},
+        "usage_prompt_tokens": {"value": 61, "unit": "tokens"},
+        "capped_reply_compression": {"value": 12.5, "unit": "%"},
+    }
+
+    read = RequestRow.from_export(exported)
+
+    assert (read.max_tokens, read.finish_reason) == (64, "length")
+    assert (read.recorded_input, read.recorded_output) == (60, 20)
+    assert read.content_end_ns == round(11.5 * S)
+    assert (read.prompt_tokens, read.compression_pct) == (61, 12.5)
+    assert read.replied and not read.cancelled and not read.context_overflow
+
+
+def test_from_export_row_from_before_these_fields_were_recorded_has_none() -> None:
+    read = RequestRow.from_export(export_row())
+
+    assert (read.max_tokens, read.recorded_output, read.prompt_tokens) == (None,) * 3
 
 
 def test_from_export_failed_request_keeps_its_waiting_and_has_no_tokens() -> None:
@@ -198,18 +220,6 @@ def test_pooled_speed_no_requests_has_no_speed() -> None:
     assert speed.all_traffic.tokens_per_second is None
 
 
-def test_score_export_reads_the_requests_file(tmp_path: Path) -> None:
-    requests_file = tmp_path / "profile_export.jsonl"
-    lines = [export_row(), export_row(benchmark_phase="warmup")]
-    requests_file.write_bytes(b"\n".join(orjson.dumps(line) for line in lines) + b"\n")
-
-    score = score_export(requests_file, window=None)
-
-    # One profiling reply: 100 tokens in 2 s.
-    assert score.pooled_speed.slice_requests.tokens_per_second == approx(50.0)
-    assert [check.name for check in score.checks] == ["first_token_wait"]
-
-
 def test_first_token_waits_lanes_first_request_is_left_out_of_the_limit() -> None:
     rows = [
         row(0, 500, first_token_s=400, lane=0),
@@ -303,25 +313,3 @@ def test_first_token_waits_export_that_names_no_lane_has_none() -> None:
     rows = [row(0, 10, lane=0), row(0, 10, lane=None)]
 
     assert first_token_waits(rows, window=None) is None
-
-
-@pytest.mark.parametrize(
-    ("longest_after_first_s", "status"),
-    [
-        param(300.0, RunCheckStatus.OK, id="five-minutes-is-ok"),
-        param(300.5, RunCheckStatus.WARN, id="over-five-minutes-flags"),
-        param(600.0, RunCheckStatus.WARN, id="ten-minutes-flags"),
-        param(600.5, RunCheckStatus.FAIL, id="over-ten-minutes-is-invalid"),
-        param(None, RunCheckStatus.UNAVAILABLE, id="no-second-request"),
-    ],
-)  # fmt: skip
-def test_check_first_token_wait_grades_the_longest_wait_after_each_lanes_first(
-    longest_after_first_s: float | None, status: RunCheckStatus
-) -> None:
-    waits = FirstTokenWaits(longest_after_first_s=longest_after_first_s)
-
-    assert check_first_token_wait(waits).status == status
-
-
-def test_check_first_token_wait_export_that_names_no_lane_is_unavailable() -> None:
-    assert check_first_token_wait(None).status == RunCheckStatus.UNAVAILABLE

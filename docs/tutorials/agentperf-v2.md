@@ -166,8 +166,9 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   request, and `longest_after_first_s` over the requests after each user's first reply, which the `first_token_wait`
   check grades. A user's first request carries its whole history and is sent with every other user's, so it is left
   out of the check, as is one sent again because the first failed.
-- `aiperf grade <artifact dir>` recomputes pooled speed, the waits and the `first_token_wait` check from
-  `profile_export.jsonl` and the window in `profile_export_aiperf.json`, which is how the run computes them.
+- `aiperf grade <artifact dir>` grades a run again from `profile_export.jsonl` and `profile_export_aiperf.json`. It
+  prints pooled speed, the waits, the run checks and whether the run is a valid submission. The run grades itself
+  the same way, from the same file, so the two agree.
 - `loop_run` in `profile_export_aiperf.json` holds what the figures need besides the per-request records: `lanes`, the
   number of users; `window`, when measuring started and ended (`start_ns`, `end_ns`, as Unix time in nanoseconds) and
   what ended it (`ended_by`: `time`, `slices`, `stop` or `run_limit`); and `idle_skips`, each stretch of idle time the
@@ -198,6 +199,9 @@ warn, fail, or unavailable when the run lacks the data it needs. A failed check 
 `profile_export_aiperf.json` still holds every result, with `metadata.submission_valid` set to false and one
 `run_check_failed:<check>` entry in `metadata.submission_invalid_reasons` per failed check. The checks themselves are under
 `run_checks` in the same file. A failed check does not change aiperf's exit code.
+
+Every check but `acceptance_length` is graded from `profile_export.jsonl`, the per-request records. A run whose
+records are missing or cannot be read fails the `request_records` check.
 
 | Check | What it measures | Warn | Fail |
 | --- | --- | --- | --- |

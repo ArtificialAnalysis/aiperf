@@ -40,28 +40,28 @@ def make_manager(tmp_path: Path, writer: MagicMock | None) -> MagicMock:
 
 
 @pytest.mark.asyncio
-async def test_score_loop_run_reads_the_file_the_run_wrote(tmp_path: Path) -> None:
+async def test_score_run_reads_the_file_the_run_wrote(tmp_path: Path) -> None:
     manager = make_manager(tmp_path, writer=MagicMock(write_failed=False))
 
-    score = await RecordsManager._score_loop_run(manager)
+    score = await RecordsManager._score_run(manager)
 
     assert score.pooled_speed.slice_requests.requests == 1
 
 
 @pytest.mark.asyncio
-async def test_score_loop_run_file_left_by_an_earlier_run_is_not_read(
+async def test_score_run_file_left_by_an_earlier_run_is_not_read(
     tmp_path: Path,
 ) -> None:
     # This run writes no per-request file; the one on disk is another run's.
     manager = make_manager(tmp_path, writer=None)
 
-    assert await RecordsManager._score_loop_run(manager) is None
+    assert await RecordsManager._score_run(manager) is None
 
 
 @pytest.mark.asyncio
-async def test_score_loop_run_file_that_lost_records_to_a_failed_write_is_not_scored(
+async def test_score_run_file_that_lost_records_to_a_failed_write_is_not_scored(
     tmp_path: Path,
 ) -> None:
     manager = make_manager(tmp_path, writer=MagicMock(write_failed=True))
 
-    assert await RecordsManager._score_loop_run(manager) is None
+    assert await RecordsManager._score_run(manager) is None
