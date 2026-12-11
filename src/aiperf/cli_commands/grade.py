@@ -17,7 +17,8 @@ def grade(artifact_dir: Path, *, profile_export_prefix: str | None = None) -> No
     """Recompute a loop run's figures from the files it exported.
 
     Reads ``profile_export.jsonl`` and the measuring window in ``profile_export_aiperf.json``, and prints pooled
-    speed as JSON. The run computes the figure the same way, from the same file, so the two agree.
+    speed, the waits for a first token and the checks graded from them, as JSON. The run computes them the same
+    way, from the same file, so the two agree.
 
     Examples:
         aiperf grade ./results/kimi-k3.1-pro-c16/
@@ -43,11 +44,8 @@ def grade(artifact_dir: Path, *, profile_export_prefix: str | None = None) -> No
         sys.exit(
             f"{results_file} has no loop_run: not a loop run, or one from before it was exported."
         )
-    pooled = score_export(requests_file, results.loop_run.window)
+    score = score_export(requests_file, results.loop_run.window)
     sys.stdout.write(
-        orjson.dumps(
-            {"pooled_speed": pooled.model_dump(mode="json")},
-            option=orjson.OPT_INDENT_2,
-        ).decode()
+        orjson.dumps(score.model_dump(mode="json"), option=orjson.OPT_INDENT_2).decode()
         + "\n"
     )

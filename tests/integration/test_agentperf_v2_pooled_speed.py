@@ -41,4 +41,8 @@ async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(
     assert [agent.lane for agent in pooled.agents] == [0, 1]
     # Anyone holding the two exported files gets the same figures.
     requests_file = next(result.artifacts_dir.glob("**/profile_export.jsonl"))
-    assert score_export(requests_file, result.json.loop_run.window) == pooled
+    score = score_export(requests_file, result.json.loop_run.window)
+    assert score.pooled_speed == pooled
+    assert score.first_token_waits == result.json.first_token_waits
+    wait_checks = [c for c in result.json.run_checks if c.name == "first_token_wait"]
+    assert wait_checks == score.checks
