@@ -280,6 +280,11 @@ class ScenarioSpec(AIPerfBaseModel):
         description="Run the end-of-run checks; a failed check stamps "
         "submission_valid=false.",
     )
+    model_settings_dir: str | None = Field(
+        default=None,
+        description="Folder, beside the scenario modules, of one settings file per model. When set, a model's "
+        "sampling fields are sent on every request, and a run of a model with no file is not a valid submission.",
+    )
 
 
 class ScenarioViolation(AIPerfBaseModel):

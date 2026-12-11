@@ -79,6 +79,17 @@ The other settings:
 - At high concurrency, cap aiperf's session cache so finished sessions cannot use up the client's memory: set
   `AIPERF_WORKER_SESSION_CACHE_MAX_ENTRIES` to about 8 × users ÷ workers. The default was fine at 16 users.
 
+aiperf sends the model's sampling settings on every request: the `temperature` and `top_p` its sessions were recorded
+with, and neutral values for `top_k`, `min_p` and the three penalties, so that no server default applies. They are in
+`src/aiperf/common/scenario/agentperf_v2_models/<model>.json`, and your server must not override them. An
+`--extra-inputs` value that differs from one of them is refused; `--unsafe-override` lets it through and marks the run
+as not a valid submission. A model with no settings file, or a file of your own, runs without them, with
+`model_settings_missing` in `metadata.submission_invalid_reasons`.
+
+Servers write "no top-k limit" differently: SGLang takes `top_k` -1 and refuses 0, TensorRT-LLM takes 0 and refuses -1,
+and vLLM takes either. aiperf sends -1. On TensorRT-LLM, pass `--extra-inputs top_k:0`: the settings file lists it
+under `sampling_also_accepted`, so the run stays a valid submission.
+
 Each request carries the recording's reasoning settings and the `max_tokens` written on its turn in the dataset. Your
 server must reason as the recording did, or replies come out much shorter: if it needs another switch to think, pass it
 with `--extra-inputs`, for example `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. A field the

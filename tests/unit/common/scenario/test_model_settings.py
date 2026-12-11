@@ -1,0 +1,191 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+import orjson
+import pytest
+from pytest import param
+
+from aiperf.common.scenario import ScenarioLockError, apply_scenario
+from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
+from aiperf.common.scenario.model_settings import ModelSettings, load_model_settings
+from aiperf.config.config import BenchmarkConfig
+from aiperf.config.resolution.plan import BenchmarkRun
+from aiperf.dataset.loader.dag_jsonl import DagJsonlLoader
+
+SETTINGS_DIR = AGENTPERF_V2.model_settings_dir
+SETTINGS_FILES = sorted(
+    file.name.removesuffix(".json")
+    for file in (resources.files("aiperf.common.scenario") / SETTINGS_DIR).iterdir()
+    if file.name.endswith(".json")
+)
+KIMI_SAMPLING = load_model_settings(SETTINGS_DIR, "kimi-k3.1-pro").sampling
+
+
+def build_run(
+    subset: str | None = "kimi-k3.1-pro/sets",
+    extra: dict[str, Any] | None = None,
+    unsafe_override: bool = False,
+) -> BenchmarkRun:
+    """An agentperf-v2 run of the published dataset, or of a file of the user's own when ``subset`` is None."""
+    dataset: dict[str, Any] = (
+        {"name": "main", "type": "public", "dataset": "agentperf_v2", "hf_subset": subset}
+        if subset
+        else {"name": "main", "type": "file", "path": "own.dag.jsonl", "format": "dag_jsonl"}
+    )  # fmt: skip
+    body = {
+        "models": ["served-model"],
+        "endpoint": {
+            "urls": ["http://localhost:8000/v1/chat/completions"],
+            "type": "chat",
+            "streaming": True,
+            "extra": extra or {},
+        },
+        "datasets": [dataset],
+        "phases": [
+            {"name": "profiling", "type": "concurrency", "concurrency": 16, "duration": 7200}
+        ],
+        "scenario": "agentperf-v2",
+        "unsafe_override": unsafe_override,
+    }  # fmt: skip
+    run = BenchmarkRun(
+        benchmark_id="test-run",
+        cfg=BenchmarkConfig.model_validate(body),
+        artifact_dir=Path("/tmp/aiperf-model-settings-test"),
+    )
+    if subset is None:
+        # The resolver chain, which these tests skip, detects a file's loader.
+        run.resolved.dataset_types = {"main": "dag_jsonl"}
+    return run
+
+
+@pytest.mark.parametrize("model", SETTINGS_FILES)
+def test_load_model_settings_every_file_loads_and_names_its_own_model(
+    model: str,
+) -> None:
+    settings = load_model_settings(SETTINGS_DIR, model)
+
+    assert settings.model == model
+    assert {"temperature", "top_p"} <= settings.sampling.keys()
+
+
+def test_load_model_settings_model_without_a_file_has_none() -> None:
+    assert load_model_settings(SETTINGS_DIR, "no-such-model") is None
+
+
+def test_apply_scenario_sends_the_models_sampling_fields() -> None:
+    run = build_run()
+
+    outcome = apply_scenario(run)
+
+    assert KIMI_SAMPLING.items() <= run.cfg.endpoint.extra.items()
+    assert outcome.submission_valid is True
+
+
+def test_apply_scenario_extra_input_equal_to_the_pinned_value_is_accepted() -> None:
+    run = build_run(extra={"temperature": KIMI_SAMPLING["temperature"]})
+
+    assert apply_scenario(run).submission_valid is True
+
+
+def test_apply_scenario_extra_input_that_differs_from_a_pinned_value_is_refused() -> (
+    None
+):
+    with pytest.raises(ScenarioLockError, match="temperature"):
+        apply_scenario(build_run(extra={"temperature": 0.5}))
+
+
+def test_apply_scenario_unsafe_override_keeps_the_users_value_and_invalidates() -> None:
+    run = build_run(extra={"temperature": 0.5}, unsafe_override=True)
+
+    outcome = apply_scenario(run)
+
+    assert run.cfg.endpoint.extra["temperature"] == 0.5
+    assert outcome.submission_valid is False
+    assert "unsafe_override" in outcome.submission_invalid_reasons
+
+
+@pytest.mark.parametrize(
+    "subset",
+    [
+        param("no-such-model/sets", id="model-with-no-settings-file"),
+        param(None, id="a-file-of-the-users-own"),
+    ],
+)  # fmt: skip
+def test_apply_scenario_no_settings_file_runs_as_an_invalid_submission(
+    subset: str | None,
+) -> None:
+    run = build_run(subset=subset)
+
+    outcome = apply_scenario(run)
+
+    assert "temperature" not in run.cfg.endpoint.extra
+    assert outcome.submission_valid is False
+    assert outcome.submission_invalid_reasons == ["model_settings_missing"]
+
+
+def test_load_model_settings_name_that_is_not_a_plain_folder_has_none() -> None:
+    assert load_model_settings(SETTINGS_DIR, "../agentperf_v2_models/ergo") is None
+
+
+def test_apply_scenario_another_way_of_writing_a_pinned_value_is_sent_as_given() -> (
+    None
+):
+    # TensorRT-LLM takes top_k 0 for "no limit" and refuses the -1 that SGLang needs.
+    run = build_run(extra={"top_k": 0})
+
+    outcome = apply_scenario(run)
+
+    assert run.cfg.endpoint.extra["top_k"] == 0
+    assert outcome.submission_valid is True
+
+
+def test_apply_scenario_value_the_settings_do_not_accept_is_still_refused() -> None:
+    with pytest.raises(ScenarioLockError, match="top_k"):
+        apply_scenario(build_run(extra={"top_k": 40}))
+
+
+def test_model_settings_alternative_for_a_field_that_is_not_set_is_refused() -> None:
+    with pytest.raises(ValueError, match="sampling_also_accepted"):
+        ModelSettings(model="m", sampling={"top_k": -1}, sampling_also_accepted={"top_n": [0]})  # fmt: skip
+
+
+def test_apply_scenario_boolean_given_for_a_pinned_number_is_refused() -> None:
+    # True equals 1.0 in Python, so a plain comparison would let it pass as the pinned temperature.
+    with pytest.raises(ScenarioLockError, match="temperature"):
+        apply_scenario(build_run(extra={"temperature": True}))
+
+
+def test_dag_loader_pinned_field_on_a_turn_gives_way_to_the_pinned_value(
+    tmp_path: Path,
+) -> None:
+    turn = {
+        "messages": [{"role": "user", "content": "hello"}],
+        "extra": {"temperature": 0.6, "reasoning_effort": "max"},
+    }
+    dataset = tmp_path / "sets.dag.jsonl"
+    dataset.write_bytes(orjson.dumps({"session_id": "root", "turns": [turn]}))
+
+    conversation = DagJsonlLoader(filename=dataset, run=build_run()).load()[0]
+
+    # A turn's fields are merged over the run's on the wire; the recorded reasoning field still is.
+    assert conversation.turns[0].extra_body == {"reasoning_effort": "max"}
+
+
+def test_dag_loader_run_with_no_model_settings_keeps_a_turns_fields(
+    tmp_path: Path,
+) -> None:
+    turn = {
+        "messages": [{"role": "user", "content": "hello"}],
+        "extra": {"temperature": 0.6},
+    }
+    dataset = tmp_path / "own.dag.jsonl"
+    dataset.write_bytes(orjson.dumps({"session_id": "root", "turns": [turn]}))
+
+    conversation = DagJsonlLoader(filename=dataset, run=build_run(subset=None)).load()[
+        0
+    ]
+
+    assert conversation.turns[0].extra_body == {"temperature": 0.6}
