@@ -68,7 +68,11 @@ from aiperf.common.constants import MILLIS_PER_SECOND
 from aiperf.common.enums import CacheBustTarget, CreditPhase
 from aiperf.common.environment import Environment
 from aiperf.common.mixins import AIPerfLoggerMixin
-from aiperf.common.models.loop_slice_times import LoopSliceTimes
+from aiperf.common.models.loop_slice_times import (
+    LoopRun,
+    LoopSliceTimes,
+    MeasuringWindow,
+)
 from aiperf.common.models.run_check_models import RunStop
 from aiperf.common.scenario.base import TrajectoryWarmupFailedError
 from aiperf.common.scenario.context_overflow import is_context_overflow_response
@@ -224,6 +228,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.measuring_started_at: float | None = None
         self.measuring_started_wall_ns: int | None = None
         self.measured_window_ns: tuple[int, int] | None = None
+        # When measuring ended and what ended it; the first ending counts
+        self.measuring_ended: tuple[int, str] | None = None
         self.lanes_measured_to_stop: list[int] = []
         self.run_stop: RunStop | None = None
         self._stop_task: asyncio.Task | None = None
@@ -901,6 +907,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         if self.lifecycle.is_sending_complete:
             return
         self.measured_window_ns = (self.measuring_started_wall_ns, time.time_ns())
+        self._end_measuring("time", at_ns=self.measured_window_ns[1])
         self.lanes_measured_to_stop = sorted(self._lanes_in_slice)
         self.info(
             f"Loop: measured for {self.conversation_source.loop_rules.measure_for_seconds:.0f} s; stopping with "
@@ -932,6 +939,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             return
         self.error(detail)
         self.run_stop = RunStop(reason=reason, detail=detail)
+        self._end_measuring("stop")
         self.lifecycle.finish_loop()
         # Sending stops before this returns; only the cancelling waits for the event loop.
         self.credit_issuer.stop_issuing()
@@ -940,11 +948,28 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.credit_issuer.cancel_in_flight()
         )
 
+    def _end_measuring(self, ended_by: str, at_ns: int | None = None) -> None:
+        """Note when measuring ended and why, unless it already has."""
+        if self.measuring_ended is None:
+            self.measuring_ended = (at_ns or time.time_ns(), ended_by)
+
     def loop_slice_times(self) -> LoopSliceTimes | None:
-        """Each lane's slice edges and the idle skips, for the throughput time base."""
+        """Each lane's slice edges and the idle skips, for the throughput time base, and the run's measuring window.
+
+        Called as the phase completes: measuring that nothing else ended, ends here.
+        """
         if not self._is_loop or self.config.phase != CreditPhase.PROFILING:
             return None
         source = self.conversation_source
+        self._end_measuring("run_limit")
+        window = None
+        if self.measuring_started_wall_ns is not None:
+            end_ns, ended_by = self.measuring_ended
+            window = MeasuringWindow(
+                start_ns=self.measuring_started_wall_ns,
+                end_ns=max(end_ns, self.measuring_started_wall_ns),
+                ended_by=ended_by,
+            )
         return LoopSliceTimes(
             edge_ms=[
                 source.loop_slice_edge_ms(lane, self._first_measured.get(lane))
@@ -957,6 +982,11 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             else self.measuring_started_at - self.phase_started_at,
             window_lanes=self.lanes_measured_to_stop,
             run_stop=self.run_stop,
+            loop_run=LoopRun(
+                lanes=len(source.trajectories),
+                window=window,
+                idle_skips=self._idle_skips,
+            ),
         )
 
     def _finish_lane_past_its_slice(self, credit: Credit) -> None:
@@ -1014,6 +1044,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                 f"Loop: {self.late_measured_turns} measured turns were sent after their lane passed its slice; "
                 f"{self.early_slice_turns} slice turns were sent before measuring started and not measured"
             )
+            self._end_measuring("slices")
             self.lifecycle.finish_loop()
             self.credit_issuer.signal_sending_complete()
 

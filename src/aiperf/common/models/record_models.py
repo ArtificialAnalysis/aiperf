@@ -39,6 +39,7 @@ from aiperf.common.models.branch_stats import BranchStats
 from aiperf.common.models.dataset_models import DatasetSource, RecordedTokens, Turn
 from aiperf.common.models.error_models import ErrorDetails, ErrorDetailsCount
 from aiperf.common.models.export_models import JsonMetricResult, TelemetryExportData
+from aiperf.common.models.loop_slice_times import LoopRun
 from aiperf.common.models.model_endpoint_info import ModelEndpointInfo
 from aiperf.common.models.run_check_models import (
     RunCheck,
@@ -574,6 +575,10 @@ class ProfileResults(AIPerfBaseModel):
     run_stop: RunStop | None = Field(
         default=None,
         description="Why the run was stopped before its end; None when it ran to its end.",
+    )
+    loop_run: LoopRun | None = Field(
+        default=None,
+        description="For a loop scenario, the run's lanes, measuring window and idle skips.",
     )
     run_diagnostics: RunDiagnostics | None = Field(
         default=None,

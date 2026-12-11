@@ -274,3 +274,53 @@ def test_loop_source_rung_is_chosen_even_when_the_whole_file_fits_one_pass() -> 
     source = make_loop_source(lanes=8, sessions=4, turns=4, rung_hours=11 / 3600)
 
     assert len(source._loop_roots) == 3
+
+
+def test_loop_slice_times_measuring_never_started_has_no_window() -> None:
+    loop_run = make_loop_strategy(lanes=2).loop_slice_times().loop_run
+
+    assert loop_run.lanes == 2
+    assert loop_run.window is None
+
+
+def test_loop_slice_times_every_slice_finished_ends_the_window_by_slices() -> None:
+    strategy = make_loop_strategy(lanes=2)
+    strategy.measuring_started_wall_ns = 1_000
+    strategy.lanes_scheduled_past.update({0, 1})
+
+    strategy.finish_lane_if_done(0)
+    strategy.finish_lane_if_done(1)
+
+    window = strategy.loop_slice_times().loop_run.window
+    assert window.ended_by == "slices"
+    assert window.start_ns == 1_000 < window.end_ns
+
+
+@pytest.mark.asyncio
+async def test_loop_slice_times_stopped_run_ends_the_window_by_stop() -> None:
+    strategy = make_loop_strategy(lanes=2)
+    strategy.measuring_started_wall_ns = 1_000
+    strategy.stop_run("dead_server", "The server stopped answering.")
+    await strategy._stop_task
+    # Lanes that retire afterwards do not move the end.
+    strategy.lanes_scheduled_past.update({0, 1})
+    strategy.finish_lane_if_done(0)
+    strategy.finish_lane_if_done(1)
+
+    assert strategy.loop_slice_times().loop_run.window.ended_by == "stop"
+
+
+def test_loop_slice_times_phase_ending_some_other_way_ends_the_window_by_run_limit() -> (
+    None
+):
+    strategy = make_loop_strategy(lanes=2)
+    strategy.measuring_started_wall_ns = 1_000
+
+    assert strategy.loop_slice_times().loop_run.window.ended_by == "run_limit"
+
+
+def test_loop_slice_times_carries_the_idle_skips() -> None:
+    strategy = make_loop_strategy(lanes=2)
+    strategy._idle_skips.append((5_000, 12.5))
+
+    assert strategy.loop_slice_times().loop_run.idle_skips == [(5_000, 12.5)]
