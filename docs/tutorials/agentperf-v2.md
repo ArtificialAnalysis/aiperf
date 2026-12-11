@@ -214,8 +214,9 @@ records are missing or cannot be read fails the `request_records` check.
 
 `run_checks_all_traffic` in the same file holds the turn-by-turn checks (`output_vs_recorded`, `replies_at_cap`,
 `output_in_capped_replies`, `looping_replies`, `time_after_last_content` and `prompt_vs_recorded`) graded a second
-time, on every reply to a request sent while measuring. That adds the requests users send past their slices. These are
-shown in the table's `All traffic` column and are not part of the verdict.
+time, on every reply in flight inside the measuring window: the requests pooled speed counts as all traffic. That adds
+the requests users send past their slices. These are shown in the table's `All traffic` column, with the value where
+the status differs, and are not part of the verdict.
 
 A reply ran until its cap when the server reports `finish_reason` `length`, or when it reaches the `max_tokens` sent
 with its request. The first catches a server that applies a lower cap of its own.

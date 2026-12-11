@@ -2550,7 +2550,9 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                     summary_ctx
                 ),
                 run_checks=run_checks,
-                run_checks_all_traffic=score.checks_all_traffic if score else None,
+                run_checks_all_traffic=score.checks_all_traffic
+                if runs_checks and score
+                else None,
                 measuring_start_s=self.measuring_start_s,
                 run_stop=self.run_stop,
                 loop_run=self.loop_run,

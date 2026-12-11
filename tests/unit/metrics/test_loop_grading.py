@@ -367,19 +367,30 @@ def test_all_traffic_checks_count_replies_sent_past_slices_while_measuring() -> 
     assert status_and_value(all_traffic["output_vs_recorded"]) == (FAIL, approx(100))
 
 
-def test_all_traffic_checks_leave_out_requests_sent_before_measuring_or_after_it() -> (
+def test_all_traffic_checks_leave_out_requests_not_in_flight_inside_the_window() -> (
     None
 ):
     window = MeasuringWindow(start_ns=100 * S, end_ns=1000 * S, ended_by="time")
     rows = [
-        reply(900, start_s=0, end_s=150, recorded_output=100, measured=False),
-        reply(100, start_s=200, end_s=210, recorded_output=100),
+        # Ended before measuring started, and sent after it ended.
+        reply(900, start_s=0, end_s=90, recorded_output=100, measured=False),
         reply(900, start_s=1001, end_s=1100, recorded_output=100, measured=False),
+        reply(100, start_s=200, end_s=210, recorded_output=100),
     ]
 
     all_traffic = {check.name: check for check in all_traffic_checks(rows, window, DEFAULT_LEVELS)}  # fmt: skip
 
     assert all_traffic["output_vs_recorded"].value == approx(0)
+
+
+def test_all_traffic_checks_count_a_reply_in_flight_when_measuring_starts() -> None:
+    # Pooled speed counts its waiting inside the window, so the checks look at it too.
+    window = MeasuringWindow(start_ns=100 * S, end_ns=1000 * S, ended_by="time")
+    rows = [reply(300, start_s=50, end_s=150, recorded_output=100, measured=False)]
+
+    all_traffic = {check.name: check for check in all_traffic_checks(rows, window, DEFAULT_LEVELS)}  # fmt: skip
+
+    assert status_and_value(all_traffic["output_vs_recorded"]) == (FAIL, approx(200))
 
 
 def test_all_traffic_checks_looping_reply_sent_past_a_slice_is_counted() -> None:

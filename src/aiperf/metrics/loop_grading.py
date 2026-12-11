@@ -27,13 +27,14 @@ from aiperf.metrics.loop_scoring import (
     first_token_waits,
     pooled_speed,
     read_request_rows,
+    waiting_inside,
 )
 
 if TYPE_CHECKING:
     from aiperf.common.scenario.model_settings import ModelSettings
 
 SLICE_REPLIES = "measured replies"
-ALL_TRAFFIC_REPLIES = "replies to requests sent while measuring"
+ALL_TRAFFIC_REPLIES = "replies in flight while measuring"
 
 LOOP_COMPRESSION_PCT = 80
 """A capped reply whose text zlib shrinks by more than this is a loop."""
@@ -295,7 +296,8 @@ def all_traffic_checks(
     window: MeasuringWindow | None,
     levels: dict[str, CheckLevels],
 ) -> list[RunCheck]:
-    """The turn-by-turn checks, graded on every reply to a request sent while measuring.
+    """The turn-by-turn checks, graded on every reply in flight inside the measuring window: the requests that
+    pooled speed counts as all traffic.
 
     That adds the requests users send past their slices, which a server could treat differently if no check
     looked at them. Empty when measuring never started.
@@ -305,9 +307,7 @@ def all_traffic_checks(
     replies = [
         row
         for row in rows
-        if row.replied
-        and not row.cancelled
-        and window.start_ns <= row.start_ns <= window.end_ns
+        if row.replied and not row.cancelled and waiting_inside(row, window) is not None
     ]
     return reply_checks(replies, levels, ALL_TRAFFIC_REPLIES)
 
