@@ -59,7 +59,9 @@ class RequestRow:
         output = None if failed else metrics.get("output_sequence_length")
         start_ns = metadata["request_start_ns"]
         return cls(
-            lane=metadata.get("lane", metadata.get("slice_lane")),
+            lane=metadata.get("slice_lane")
+            if metadata.get("lane") is None
+            else metadata["lane"],
             measured=not metadata.get("outside_slice", False),
             start_ns=start_ns,
             end_ns=max(metadata["request_end_ns"], start_ns),

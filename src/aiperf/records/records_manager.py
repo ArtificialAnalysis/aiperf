@@ -2283,7 +2283,16 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         """
         if self.loop_run is None:
             return None
+        # A run that writes no per-request file must not read one an earlier run left in the same directory.
+        writer = self._stream_exporters.get(StreamExporterType.RECORD_EXPORT)
+        if writer is None:
+            return None
         requests_file = self.run.cfg.artifacts.profile_export_jsonl_file
+        if getattr(writer, "write_failed", False):
+            self.error(
+                f"Not scoring the run from {requests_file}: a write to it failed, so it may lack records"
+            )
+            return None
         try:
             if not await asyncio.to_thread(requests_file.is_file):
                 return None
