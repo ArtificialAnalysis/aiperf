@@ -149,6 +149,10 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   if that came later.
 - `measuring_start_s` in `profile_export_aiperf.json` is the time from the run's first request to the start of
   measuring. aiperf also prints it, in minutes, under the Run Checks table.
+- `loop_run` in `profile_export_aiperf.json` holds what the figures need besides the per-request records: `lanes`, the
+  number of users; `window`, when measuring started and ended (`start_ns`, `end_ns`, as Unix time in nanoseconds) and
+  what ended it (`ended_by`: `time`, `slices`, `stop` or `run_limit`); and `idle_skips`, each stretch of idle time the
+  run skipped, as a time and the seconds skipped.
 - `run_stop` in `profile_export_aiperf.json` is present when the run was stopped before its end, with a `reason` and a
   `detail`. A stopped run is an invalid submission, with `run_stopped:<reason>` in
   `metadata.submission_invalid_reasons`. The reasons are `first_reply_cap` and `dead_server`.

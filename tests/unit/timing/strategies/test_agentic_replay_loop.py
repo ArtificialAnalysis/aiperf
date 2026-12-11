@@ -274,3 +274,95 @@ def test_loop_source_rung_is_chosen_even_when_the_whole_file_fits_one_pass() -> 
     source = make_loop_source(lanes=8, sessions=4, turns=4, rung_hours=11 / 3600)
 
     assert len(source._loop_roots) == 3
+
+
+def test_loop_slice_times_measuring_never_started_has_no_window() -> None:
+    loop_run = make_loop_strategy(lanes=2).loop_slice_times().loop_run
+
+    assert loop_run.lanes == 2
+    assert loop_run.window is None
+
+
+def test_loop_slice_times_every_slice_finished_ends_the_window_by_slices() -> None:
+    strategy = make_loop_strategy(lanes=2)
+    strategy.measuring_started_wall_ns = 1_000
+    strategy.lanes_scheduled_past.update({0, 1})
+
+    strategy.finish_lane_if_done(0)
+    strategy.finish_lane_if_done(1)
+
+    window = strategy.loop_slice_times().loop_run.window
+    assert window.ended_by == "slices"
+    assert window.start_ns == 1_000 < window.end_ns
+
+
+@pytest.mark.asyncio
+async def test_loop_slice_times_stopped_run_ends_the_window_by_stop() -> None:
+    strategy = make_loop_strategy(lanes=2)
+    strategy.measuring_started_wall_ns = 1_000
+    strategy.stop_run("dead_server", "The server stopped answering.")
+    await strategy._stop_task
+    # Lanes that retire afterwards do not move the end.
+    strategy.lanes_scheduled_past.update({0, 1})
+    strategy.finish_lane_if_done(0)
+    strategy.finish_lane_if_done(1)
+
+    assert strategy.loop_slice_times().loop_run.window.ended_by == "stop"
+
+
+@pytest.mark.asyncio
+async def test_loop_slice_times_run_limit_ends_the_window_when_sending_stopped() -> (
+    None
+):
+    strategy = make_loop_strategy(lanes=2)
+    strategy.measuring_started_wall_ns = 1_000
+    strategy.lifecycle.is_sending_complete = True
+    strategy.lifecycle.sending_complete_at_ns = 5_000
+    # While requests in flight finish, the last lanes retire and the server dies: neither moves the end.
+    strategy.lanes_scheduled_past.update({0, 1})
+    strategy.finish_lane_if_done(0)
+    strategy.finish_lane_if_done(1)
+    strategy.stop_run("dead_server", "The server stopped answering.")
+    await strategy._stop_task
+
+    window = strategy.loop_slice_times().loop_run.window
+    assert (window.end_ns, window.ended_by) == (5_000, "run_limit")
+
+
+@pytest.mark.asyncio
+async def test_loop_slice_times_measuring_time_passing_ends_the_window_by_time() -> (
+    None
+):
+    strategy = make_loop_strategy(lanes=2)
+    strategy.conversation_source._loop = HELD_START.model_copy(
+        update={"measure_for_seconds": 3600.0}
+    )
+    strategy.measuring_started_wall_ns = 1_000
+
+    strategy._stop_measuring()
+
+    window = strategy.loop_slice_times().loop_run.window
+    assert window.ended_by == "time"
+    assert (window.start_ns, window.end_ns) == strategy.measured_window_ns
+
+
+def test_measuring_first_replies_back_after_sending_stopped_starts_no_measuring() -> (
+    None
+):
+    strategy = make_loop_strategy(lanes=2)
+    strategy.dispatching_first_requests = False
+    strategy.lifecycle.is_sending_complete = True
+    strategy.lifecycle.sending_complete_at_ns = 5_000
+
+    strategy._release_if_first_requests_back()
+
+    assert strategy._measuring() is False
+    assert strategy.loop_slice_times().loop_run.window is None
+    strategy.credit_issuer.replay_gate.release.assert_not_called()
+
+
+def test_loop_slice_times_carries_the_idle_skips() -> None:
+    strategy = make_loop_strategy(lanes=2)
+    strategy._idle_skips.append((5_000, 12.5))
+
+    assert strategy.loop_slice_times().loop_run.idle_skips == [(5_000, 12.5)]

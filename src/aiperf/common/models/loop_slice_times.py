@@ -1,10 +1,39 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+from typing import Literal
+
 from pydantic import Field, NonNegativeFloat, NonNegativeInt
 
 from aiperf.common.finite import FiniteFloat
 from aiperf.common.models.base_models import AIPerfBaseModel
 from aiperf.common.models.run_check_models import RunStop
+
+
+class MeasuringWindow(AIPerfBaseModel):
+    """When a loop run measured, as wall clock time.time_ns()."""
+
+    start_ns: NonNegativeInt = Field(
+        description="When measuring started: every lane had had a successful first reply."
+    )
+    end_ns: NonNegativeInt = Field(description="When measuring ended.")
+    ended_by: Literal["time", "slices", "stop", "run_limit"] = Field(
+        description="What ended it: the measuring time ran out; every lane finished its slice; the run was stopped "
+        "early; or the phase ended some other way, such as at --benchmark-duration.",
+    )
+
+
+class LoopRun(AIPerfBaseModel):
+    """What a loop run's figures need besides its per-request records."""
+
+    lanes: NonNegativeInt = Field(description="Lanes, one per user.")
+    window: MeasuringWindow | None = Field(
+        default=None, description="None when measuring never started."
+    )
+    idle_skips: list[tuple[NonNegativeInt, NonNegativeFloat]] = Field(
+        default_factory=list,
+        description="Each idle skip of the phase as (wall clock time.time_ns(), seconds skipped): time with no "
+        "request in flight or ready, which the run did not wait out. One can fall before the window starts.",
+    )
 
 
 class LoopSliceTimes(AIPerfBaseModel):
@@ -36,4 +65,8 @@ class LoopSliceTimes(AIPerfBaseModel):
     run_stop: RunStop | None = Field(
         default=None,
         description="Why the run was stopped before its end; None when it ran to its end.",
+    )
+    loop_run: LoopRun | None = Field(
+        default=None,
+        description="The run's lanes, measuring window and idle skips, for the results file.",
     )
