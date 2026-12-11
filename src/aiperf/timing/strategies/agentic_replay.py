@@ -234,6 +234,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.run_stop: RunStop | None = None
         self._stop_task: asyncio.Task | None = None
         self.early_slice_turns = 0
+        self.early_slice_turns_by_lane: Counter[int] = Counter()
         self.measured_in_flight: dict[int, int] = {}
         self.lanes_scheduled_past: set[int] = set()
         self.late_measured_turns = 0
@@ -857,6 +858,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         measurable = source.in_slice(lane, timestamp_ms)
         if measurable and not self._measuring():
             self.early_slice_turns += 1
+            self.early_slice_turns_by_lane[lane] += 1
         elif measurable:
             self._first_measured.setdefault(
                 lane, (turn.conversation_id, turn.turn_index)
@@ -999,6 +1001,10 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                 window=window,
                 idle_skips=self._idle_skips,
                 slice_turns=source.loop_slice_turns(),
+                slice_turns_before_measuring=[
+                    self.early_slice_turns_by_lane[lane]
+                    for lane in range(len(source.trajectories))
+                ],
             ),
         )
 

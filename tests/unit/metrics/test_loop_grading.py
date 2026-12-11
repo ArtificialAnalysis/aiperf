@@ -51,7 +51,9 @@ def reply(
     failed: bool = False,
     **fields: object,
 ) -> RequestRow:
-    """A reply whose first token arrives as it is sent and whose content runs to its end."""
+    """A reply whose first token arrives as it is sent and whose content runs to its end, and which the server
+    ended of its own accord."""
+    fields.setdefault("finish_reason", "stop")
     return RequestRow(
         lane=0,
         measured=measured,
@@ -153,6 +155,24 @@ def test_check_replies_at_cap_run_with_no_capped_reply_is_not_called_ungraded() 
     assert "Not graded" not in check.detail
 
 
+def test_check_replies_at_cap_run_with_no_finish_reason_is_not_reported() -> None:
+    # A cap the server applies below the one sent shows only in the finish reason.
+    replies = [reply(10, max_tokens=64, finish_reason=None) for _ in range(5)]
+
+    check = check_replies_at_cap(replies, DEFAULT_LEVELS["replies_at_cap"])
+
+    assert status_and_value(check) == (NOT_REPORTED, approx(0))
+    assert "No reply carried a finish reason" in check.detail
+
+
+def test_check_replies_at_cap_failure_stands_when_no_finish_reason_is_reported() -> (
+    None
+):
+    replies = [reply(64, max_tokens=64, finish_reason=None) for _ in range(5)]
+
+    assert check_replies_at_cap(replies, DEFAULT_LEVELS["replies_at_cap"]).status == FAIL  # fmt: skip
+
+
 def test_check_replies_at_cap_grades_against_the_models_own_levels() -> None:
     replies = [reply(64, max_tokens=64) for _ in range(3)] + [
         reply(10, max_tokens=64) for _ in range(2997)
@@ -237,14 +257,25 @@ def test_check_prompt_vs_recorded_grades_served_prompt_tokens_against_the_record
 ):
     replies = [
         reply(prompt_tokens=1015, recorded_input=1000),
-        # Left out: the server reported no prompt count, or the turn has no recorded one.
-        reply(prompt_tokens=None, recorded_input=1000),
+        # Left out: the turn has no recorded prompt size to compare with.
         reply(prompt_tokens=5000, recorded_input=None),
     ]
 
     check = check_prompt_vs_recorded(replies, DEFAULT_LEVELS["prompt_vs_recorded"])
 
     assert status_and_value(check) == (WARN, approx(1.5))
+
+
+def test_check_prompt_vs_recorded_reply_with_no_prompt_count_adds_none() -> None:
+    # A server that reports the count on a few replies must not pass on those alone.
+    replies = [reply(prompt_tokens=1000, recorded_input=1000)] + [
+        reply(prompt_tokens=None, recorded_input=1000) for _ in range(9)
+    ]
+
+    check = check_prompt_vs_recorded(replies, DEFAULT_LEVELS["prompt_vs_recorded"])
+
+    assert status_and_value(check) == (FAIL, approx(-90.0))
+    assert "no prompt token count on 9 of 10 replies" in check.detail
 
 
 def test_check_failed_requests_counts_failures_and_names_the_overflows() -> None:
@@ -256,7 +287,17 @@ def test_check_failed_requests_counts_failures_and_names_the_overflows() -> None
     check = check_failed_requests(requests, DEFAULT_LEVELS["failed_requests"])
 
     assert status_and_value(check) == (FAIL, approx(2.0))
-    assert "2 of 100 requests failed, 1 on context overflow" in check.detail
+    assert "2 of 100 requests failed: 1 on context overflow" in check.detail
+
+
+def test_check_failed_requests_reply_with_no_token_count_counts_as_failed() -> None:
+    # It can be counted in no figure and graded by no check.
+    requests = [reply() for _ in range(98)] + [no_usage_reply(), no_usage_reply()]
+
+    check = check_failed_requests(requests, DEFAULT_LEVELS["failed_requests"])
+
+    assert status_and_value(check) == (FAIL, approx(2.0))
+    assert "2 that succeeded with no token count" in check.detail
 
 
 def test_check_throughput_collapse_counts_bins_under_half_the_median() -> None:
@@ -369,19 +410,30 @@ def test_all_traffic_checks_count_replies_sent_past_slices_while_measuring() -> 
     assert status_and_value(all_traffic["output_vs_recorded"]) == (FAIL, approx(100))
 
 
-def test_all_traffic_checks_leave_out_requests_sent_before_measuring_or_after_it() -> (
+def test_all_traffic_checks_leave_out_requests_not_in_flight_inside_the_window() -> (
     None
 ):
     window = MeasuringWindow(start_ns=100 * S, end_ns=1000 * S, ended_by="time")
     rows = [
-        reply(900, start_s=0, end_s=150, recorded_output=100, measured=False),
-        reply(100, start_s=200, end_s=210, recorded_output=100),
+        # Ended before measuring started, and sent after it ended.
+        reply(900, start_s=0, end_s=90, recorded_output=100, measured=False),
         reply(900, start_s=1001, end_s=1100, recorded_output=100, measured=False),
+        reply(100, start_s=200, end_s=210, recorded_output=100),
     ]
 
     all_traffic = {check.name: check for check in all_traffic_checks(rows, LoopRun(lanes=1, window=window), DEFAULT_LEVELS)}  # fmt: skip
 
     assert all_traffic["output_vs_recorded"].value == approx(0)
+
+
+def test_all_traffic_checks_count_a_reply_in_flight_when_measuring_starts() -> None:
+    # Pooled speed counts its waiting inside the window, so the checks look at it too.
+    window = MeasuringWindow(start_ns=100 * S, end_ns=1000 * S, ended_by="time")
+    rows = [reply(300, start_s=50, end_s=150, recorded_output=100, measured=False)]
+
+    all_traffic = {check.name: check for check in all_traffic_checks(rows, LoopRun(lanes=1, window=window), DEFAULT_LEVELS)}  # fmt: skip
+
+    assert status_and_value(all_traffic["output_vs_recorded"]) == (FAIL, approx(200))
 
 
 def test_all_traffic_checks_looping_reply_sent_past_a_slice_is_counted() -> None:
@@ -521,6 +573,18 @@ def test_check_reasoning_share_model_that_reasons_has_a_floor(
     assert status_and_value(check) == (status, approx(reasoning_tokens))
 
 
+def test_check_reasoning_share_count_on_a_few_replies_does_not_pass_the_floor() -> None:
+    # Half the output is reasoning on the one reply that reports a count; the other nine report none.
+    replies = [reply(100, reasoning_tokens=50.0)] + [
+        reply(100, reasoning_tokens=None) for _ in range(9)
+    ]
+
+    check = check_reasoning_share(replies, REASONING_MODEL)
+
+    assert status_and_value(check) == (FAIL, approx(5.0))
+    assert "on 1 of 10 replies" in check.detail
+
+
 def test_check_reasoning_share_model_with_no_floor_is_not_failed() -> None:
     replies = [reply(100, reasoning_tokens=0.0)]
 
@@ -561,7 +625,12 @@ def test_check_completion_in_slices_user_with_two_turns_and_no_measured_reply_fa
 ):
     window = MeasuringWindow(start_ns=0, end_ns=100 * S, ended_by="slices")
     # Lane 1's slice holds one turn, which goes out before measuring: nothing is owed.
-    loop_run = LoopRun(lanes=3, window=window, slice_turns=[5, 1, 4])
+    loop_run = LoopRun(
+        lanes=3,
+        window=window,
+        slice_turns=[5, 1, 4],
+        slice_turns_before_measuring=[1, 1, 1],
+    )
     replies = [lane_reply(0)]
 
     check = check_completion_in_slices(replies, loop_run, DEFAULT_LEVELS["completion"])
@@ -570,9 +639,50 @@ def test_check_completion_in_slices_user_with_two_turns_and_no_measured_reply_fa
     assert "1 of 2 users" in check.detail and "user 2" in check.detail
 
 
+def test_check_completion_in_slices_user_whose_first_request_was_sent_again_is_owed_nothing() -> (
+    None
+):
+    window = MeasuringWindow(start_ns=0, end_ns=100 * S, ended_by="slices")
+    # Lane 1's first request failed, so its second and last slice turn also went out before measuring.
+    loop_run = LoopRun(
+        lanes=2,
+        window=window,
+        slice_turns=[5, 2],
+        slice_turns_before_measuring=[1, 2],
+    )
+
+    check = check_completion_in_slices(
+        [lane_reply(0)], loop_run, DEFAULT_LEVELS["completion"]
+    )
+
+    assert status_and_value(check) == (OK, 0)
+    assert "1 of 1 users" in check.detail
+
+
+def test_check_completion_in_slices_no_user_with_a_turn_to_measure_is_not_applicable() -> (
+    None
+):
+    window = MeasuringWindow(start_ns=0, end_ns=100 * S, ended_by="slices")
+    loop_run = LoopRun(
+        lanes=2,
+        window=window,
+        slice_turns=[1, 1],
+        slice_turns_before_measuring=[1, 1],
+    )
+
+    check = check_completion_in_slices([], loop_run, DEFAULT_LEVELS["completion"])
+
+    assert check.status == NOT_APPLICABLE
+
+
 def test_check_completion_in_slices_every_user_owed_one_has_one_passes() -> None:
     window = MeasuringWindow(start_ns=0, end_ns=100 * S, ended_by="slices")
-    loop_run = LoopRun(lanes=3, window=window, slice_turns=[5, 1, 4])
+    loop_run = LoopRun(
+        lanes=3,
+        window=window,
+        slice_turns=[5, 1, 4],
+        slice_turns_before_measuring=[1, 1, 1],
+    )
 
     check = check_completion_in_slices(
         [lane_reply(0), lane_reply(2)], loop_run, DEFAULT_LEVELS["completion"]
@@ -585,7 +695,7 @@ def test_check_completion_in_slices_every_user_owed_one_has_one_passes() -> None
     "loop_run",
     [
         param(None, id="no-loop-run"),
-        param(LoopRun(lanes=2, slice_turns=[3, 3]), id="never-measured"),
+        param(LoopRun(lanes=2, slice_turns=[3, 3], slice_turns_before_measuring=[1, 1]), id="never-measured"),
         param(LoopRun(lanes=2, window=MeasuringWindow(start_ns=0, end_ns=S, ended_by="time")), id="export-with-no-slices"),
     ],
 )  # fmt: skip
@@ -655,10 +765,36 @@ def test_reply_checks_server_that_reports_no_usage_gets_every_check_not_reported
     None
 ):
     # Every one of these checks reads token counts: with none, a plain 'no replies' would let the run through.
-    checks = reply_checks([no_usage_reply()], DEFAULT_LEVELS, "measured replies")
+    checks = {
+        check.name: check
+        for check in reply_checks(
+            [no_usage_reply()], DEFAULT_LEVELS, "measured replies"
+        )
+    }
+    # The one check with no level for this model could not have flagged the run anyway.
+    reasoning = checks.pop("reasoning_share")
 
-    assert {check.status for check in checks} == {NOT_REPORTED}
-    assert "reported no token usage on the 1 measured replies" in checks[0].detail
+    assert {check.status for check in checks.values()} == {NOT_REPORTED}
+    assert reasoning.status == NOT_APPLICABLE
+    assert "reported no token usage on the 1 measured replies" in checks["replies_at_cap"].detail  # fmt: skip
+
+
+def test_request_checks_server_that_reports_no_usage_gets_the_throughput_bins_not_reported() -> (
+    None
+):
+    window = MeasuringWindow(start_ns=0, end_ns=1200 * S, ended_by="time")
+    loop_run = LoopRun(lanes=1, window=window)
+
+    checks = {
+        check.name: check
+        for check in request_checks(
+            [no_usage_reply()], loop_run, DEFAULT_LEVELS, waits=None
+        )
+    }
+
+    # With no token counts every bin reads zero, which is not a healthy run.
+    assert checks["throughput_collapse"].status == NOT_REPORTED
+    assert checks["failed_requests"].status == FAIL
 
 
 def test_reply_checks_run_with_no_successful_request_is_not_applicable() -> None:

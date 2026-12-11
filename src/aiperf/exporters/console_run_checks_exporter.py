@@ -26,6 +26,15 @@ def _status_cell(check: RunCheck) -> str:
     return f"[{style}]{check.status.replace('_', ' ').upper()}[/{style}]"
 
 
+def _all_traffic_cell(check: RunCheck, twin: RunCheck | None) -> str:
+    """The same check's status on all traffic, with its value where the status differs from the verdict's."""
+    if twin is None:
+        return ""
+    if twin.status == check.status or twin.value is None:
+        return _status_cell(twin)
+    return f"{_status_cell(twin)} ({twin.value:.3g})"
+
+
 class ConsoleRunChecksExporter(AIPerfLoggerMixin):
     """Prints the end-of-run checks."""
 
@@ -63,8 +72,7 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         for check in self.run_checks:
             cells = [check.name, _status_cell(check)]
             if self.all_traffic:
-                twin = self.all_traffic.get(check.name)
-                cells.append(_status_cell(twin) if twin else "")
+                cells.append(_all_traffic_cell(check, self.all_traffic.get(check.name)))
             table.add_row(*cells, check.detail, check.limits)
         console.print()
         console.print(table)
