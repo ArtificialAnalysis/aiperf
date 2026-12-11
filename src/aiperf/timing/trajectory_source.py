@@ -524,16 +524,23 @@ class TrajectorySource(ConversationSource):
         starts = [start - origin_ms for (start, _), _ in timed]
         ends = [end - origin_ms for (_, end), _ in timed]
 
-        sizes = {
-            min(range(len(ends)), key=lambda k: abs(ends[k] - hours * 3_600_000)) + 1
-            for hours in self._loop.set_hours
-        }
-        sizes.add(len(ends))
-        longest_pass_ms = self._loop.longest_pass_seconds * MILLIS_PER_SECOND
-        fitting = [
-            k for k in sizes if ends[k - 1] / self._concurrency <= longest_pass_ms
-        ]
-        size = max(fitting, default=min(sizes))
+        def set_ending_nearest(hours: float) -> int:
+            return (
+                min(range(len(ends)), key=lambda k: abs(ends[k] - hours * 3_600_000))
+                + 1
+            )
+
+        if self._loop.rung_hours is not None:
+            # The dataset names the rung, so no other set competes with it.
+            size = set_ending_nearest(self._loop.rung_hours)
+        else:
+            sizes = {set_ending_nearest(hours) for hours in self._loop.set_hours}
+            sizes.add(len(ends))
+            longest_pass_ms = self._loop.longest_pass_seconds * MILLIS_PER_SECOND
+            fitting = [
+                k for k in sizes if ends[k - 1] / self._concurrency <= longest_pass_ms
+            ]
+            size = max(fitting, default=min(sizes))
         self._loop_roots = [root for _, root in timed[:size]]
         self._loop_ms = ends[size - 1]
         # Every loop turn as (place on the loop, pause the replay waits before it)

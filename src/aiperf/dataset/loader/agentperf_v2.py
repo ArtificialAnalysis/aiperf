@@ -11,8 +11,9 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import orjson
 from huggingface_hub import hf_hub_download
-from huggingface_hub.errors import EntryNotFoundError
+from huggingface_hub.errors import LocalEntryNotFoundError, RemoteEntryNotFoundError
 
+from aiperf.common.aiperf_logger import AIPerfLogger
 from aiperf.common.exceptions import DatasetLoaderError
 from aiperf.common.models import Conversation
 from aiperf.common.models.dataset_models import DatasetSource
@@ -21,6 +22,8 @@ from aiperf.plugin.enums import DatasetSamplingStrategy
 
 if TYPE_CHECKING:
     from aiperf.config.resolution.plan import BenchmarkRun
+
+_logger = AIPerfLogger(__name__)
 
 
 class AgentPerfV2Loader:
@@ -59,7 +62,8 @@ class AgentPerfV2Loader:
     def _users(self) -> int | None:
         """The run's user count, when it has a single one."""
         phases = self.run.cfg.get_profiling_phases() if self.run is not None else []
-        users = getattr(phases[0], "concurrency", None) if len(phases) == 1 else None
+        # The first profiling phase, as the replay itself takes its user count from.
+        users = getattr(phases[0], "concurrency", None) if phases else None
         return users if isinstance(users, int) else None
 
     def _find_rung(self) -> tuple[str, float, int] | None:
@@ -84,8 +88,17 @@ class AgentPerfV2Loader:
                     repo_type="dataset",
                 )
             )
-        except EntryNotFoundError:
+        except RemoteEntryNotFoundError:
+            _logger.warning(
+                f"{self.hf_dataset_name} has no {rungs_file}, so the loop follows the scenario's own rules."
+            )
             return None
+        except LocalEntryNotFoundError as e:
+            # Offline, a missing rungs.json must not pass for a dataset that has none: that replays another rung.
+            raise DatasetLoaderError(
+                f"{rungs_file} is not in the local Hugging Face cache and the Hub cannot be reached. Download it "
+                f"first: hf download {self.hf_dataset_name} {rungs_file} --repo-type dataset"
+            ) from e
         rungs = orjson.loads(path.read_bytes())["rungs"]
         for rung in rungs:
             if users in rung["points"]:
