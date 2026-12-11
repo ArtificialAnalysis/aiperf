@@ -71,6 +71,10 @@ def _resolve_delay_cap_seconds(run: BenchmarkRun | None) -> float | None:
     return None
 
 
+_CAP_FIELDS = frozenset({"max_tokens", "max_completion_tokens"})
+"""Request fields that cap a reply's length, by either name."""
+
+
 class DagJsonlLoader(BaseFileLoader):
     """Plugin loader for DAG-shaped conversation JSONL files.
 
@@ -427,6 +431,16 @@ class DagJsonlLoader(BaseFileLoader):
                     f"The dataset sets {field}={given!r} on a turn, but the model's settings pin {pinned!r}; "
                     f"the pinned value is sent."
                 )
+        if self._max_output_tokens is not None:
+            # A cap among a turn's extra fields would replace the turn's own on the wire, unheld and unrecorded.
+            for field in _CAP_FIELDS & extra.keys():
+                given = extra.pop(field)
+                if field not in self._warned_fields:
+                    self._warned_fields.add(field)
+                    self.warning(
+                        f"The dataset sets {field}={given!r} among a turn's extra fields; the turn's max_tokens "
+                        "is its cap, so the field is dropped."
+                    )
         return extra
 
     def _capped(self, max_tokens: int | None) -> int | None:
@@ -440,9 +454,10 @@ class DagJsonlLoader(BaseFileLoader):
             return max_tokens
         if not self._warned_of_cap:
             self._warned_of_cap = True
+            asks = "no max_tokens" if max_tokens is None else f"max_tokens {max_tokens}"
             self.warning(
-                f"The dataset has a turn with max_tokens {max_tokens}, but the model's settings allow at most "
-                f"{cap}; such turns are sent with {cap}."
+                f"The dataset has a turn with {asks}, but the model's settings allow at most {cap}; such turns "
+                f"are sent with {cap}."
             )
         return cap
 
