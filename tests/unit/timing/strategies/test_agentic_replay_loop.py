@@ -8,7 +8,7 @@ from aiperf.common.enums import CreditPhase
 from aiperf.common.models import ConversationMetadata, DatasetMetadata, TurnMetadata
 from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
 from aiperf.common.scenario.base import LoopRules
-from aiperf.credit.structs import Credit
+from aiperf.credit.structs import Credit, TurnToSend
 from aiperf.dataset.dataset_samplers import SequentialSampler
 from aiperf.plugin.enums import DatasetSamplingStrategy
 from aiperf.timing.strategies.agentic_replay import AgenticReplayStrategy
@@ -222,3 +222,26 @@ async def test_observe_credit_return_credit_that_sent_no_request_is_not_counted(
 
     assert strategy._dead_server_watch.in_a_row == 10
     assert len(strategy._dead_server_watch.span) == 10
+
+
+async def test_mark_outside_slice_stamps_sending_lane_on_measured_and_overrun_turns() -> (
+    None
+):
+    # Two lanes share 16 one-second turns, so lane 0's slice is the first 8.
+    strategy = make_loop_strategy(lanes=2)
+    strategy.dispatching_first_requests = False
+    strategy._correlation_to_lane["lane-0-request"] = 0
+
+    def turn(conversation_id: str) -> TurnToSend:
+        return TurnToSend(
+            conversation_id=conversation_id,
+            x_correlation_id="lane-0-request",
+            turn_index=1,
+            num_turns=4,
+        )
+
+    in_slice = strategy._mark_outside_slice(turn("session-0"))
+    overrun = strategy._mark_outside_slice(turn("session-2"))
+
+    assert (in_slice.lane, in_slice.slice_lane, in_slice.outside_slice) == (0, 0, False)
+    assert (overrun.lane, overrun.slice_lane, overrun.outside_slice) == (0, None, True)

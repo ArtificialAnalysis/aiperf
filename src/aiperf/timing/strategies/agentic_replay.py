@@ -827,7 +827,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.scheduler.execute_async(send())
 
     def _mark_outside_slice(self, turn: TurnToSend) -> TurnToSend:
-        """Flag a turn outside its lane's slice, so metrics leave it out."""
+        """Stamp a turn with the lane that sends it, and flag one outside that lane's slice, so metrics leave it
+        out."""
         source = self.conversation_source
         lane = self._lane_of(turn.effective_root_correlation_id, turn.x_correlation_id)
         timestamp_ms = source.turn_timestamp_ms(turn.conversation_id, turn.turn_index)
@@ -835,7 +836,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.warning(
                 f"No loop place for {turn.conversation_id!r}; not measuring it."
             )
-            return _struct_replace(turn, outside_slice=True)
+            return _struct_replace(turn, outside_slice=True, lane=lane)
         if self.phase_started_at is None:
             self.phase_started_at = time.monotonic()
             if (
@@ -855,11 +856,11 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.measured_in_flight[lane] = self.measured_in_flight.get(lane, 0) + 1
             if lane not in self._lanes_in_slice:
                 self.late_measured_turns += 1
-            return _struct_replace(turn, slice_lane=lane)
+            return _struct_replace(turn, slice_lane=lane, lane=lane)
         if source.past_slice(lane, timestamp_ms):
             self.lanes_scheduled_past.add(lane)
             self.finish_lane_if_done(lane)
-        return _struct_replace(turn, outside_slice=True)
+        return _struct_replace(turn, outside_slice=True, lane=lane)
 
     def _measuring(self) -> bool:
         """Whether measuring has started: once every lane has had a successful first reply, where the loop asks for
