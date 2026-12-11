@@ -90,7 +90,7 @@ from aiperf.metrics.cache_reporting_hint import (
     CACHE_REPORTING_HINT,
     usage_without_cache_in_record,
 )
-from aiperf.metrics.loop_scoring import score_export, unscored_checks
+from aiperf.metrics.loop_grading import records_missing_check, score_export
 from aiperf.metrics.run_checks import RunChecksAccumulator
 from aiperf.network_latency.accumulator import NetworkLatencyAccumulator
 from aiperf.plugin import plugins
@@ -2274,24 +2274,20 @@ class RecordsManager(PullClientMixin, BaseComponentService):
 
         return records_results or None
 
-    async def _score_loop_run(self) -> LoopScore | None:
-        """Work out a loop run's figures, and the checks graded from them, from the per-request file it has just
-        written.
+    async def _score_run(self) -> LoopScore | None:
+        """Work out the run's figures and checks from the per-request file it has just written.
 
         Reading the file back keeps one way of computing them: whoever holds the file gets the same ones.
-        None off the loop, or when the run writes no per-request file.
+        None when the run wrote no per-request file, or it cannot be read.
         """
-        if self.loop_run is None:
-            return None
         requests_file = self.run.cfg.artifacts.profile_export_jsonl_file
+        window = self.loop_run.window if self.loop_run else None
         try:
             if not await asyncio.to_thread(requests_file.is_file):
                 return None
-            return await asyncio.to_thread(
-                score_export, requests_file, self.loop_run.window
-            )
-        except Exception as e:  # noqa: BLE001 - a figure that cannot be computed must not cost the run its results
-            self.error(f"Could not score the run from {requests_file}: {e!r}")
+            return await asyncio.to_thread(score_export, requests_file, window)
+        except Exception as e:  # noqa: BLE001 - a run that cannot be graded must still write its results
+            self.error(f"Could not grade the run from {requests_file}: {e!r}")
             return None
 
     async def _finalize_stream_exporters(self) -> list[ErrorDetails]:
@@ -2473,7 +2469,6 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         warmup_records_results = await self._summarize_warmup_metric_records()
 
         error_results.extend(await self._finalize_stream_exporters())
-        score = await RecordsManager._score_loop_run(self)
 
         phase_stats = RecordsManager._create_result_stats_for_phase(self, phase)
         phase_records = await RecordsManager._build_phase_profile_results(
@@ -2491,22 +2486,22 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             AccumulatorType.RUN_CHECKS
         )
         runs_checks = isinstance(run_checks_accumulator, RunChecksAccumulator)
-        run_checks = (
-            run_checks_accumulator.run_checks(
-                self._skipped_context_overflow_counts_by_phase.get(phase, 0)
+        # After the stream exporters are flushed: the checks are graded from the file they wrote.
+        score = await RecordsManager._score_run(self) if runs_checks else None
+        run_checks = None
+        if runs_checks:
+            run_checks = (
+                score.checks
+                if score is not None
+                else [
+                    records_missing_check(
+                        "The run's per-request file is missing or could not be read, so the run could not be graded."
+                    )
+                ]
             )
-            if runs_checks
-            else None
-        )
         run_diagnostics = (
             run_checks_accumulator.run_diagnostics() if runs_checks else None
         )
-        if run_checks is not None and self.loop_run is not None:
-            run_checks.extend(
-                score.checks
-                if score is not None
-                else unscored_checks("The run's per-request file could not be read.")
-            )
 
         # Set by the stall watchdog when it forced finalization on a run that
         # never received all of its records.

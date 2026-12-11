@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from aiperf.metrics.loop_scoring import score_export
+from aiperf.metrics.loop_grading import score_export
 from tests.harness.utils import AIPerfCLI, AIPerfMockServer
 from tests.integration.test_agentperf_v2_run_stop import write_loop_dataset
 
@@ -44,5 +44,6 @@ async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(
     score = score_export(requests_file, result.json.loop_run.window)
     assert score.pooled_speed == pooled
     assert score.first_token_waits == result.json.first_token_waits
-    wait_checks = [c for c in result.json.run_checks if c.name == "first_token_wait"]
-    assert wait_checks == score.checks
+    # Every check but the one read from the server's metrics is graded from the per-request file.
+    graded = [c for c in result.json.run_checks if c.name != "acceptance_length"]
+    assert graded == score.checks

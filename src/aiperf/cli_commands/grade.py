@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""CLI command that recomputes a loop run's figures from its saved export."""
+"""CLI command that grades a run again from its saved export."""
 
 from __future__ import annotations
 
@@ -14,11 +14,14 @@ app = App(name="grade")
 
 @app.default
 def grade(artifact_dir: Path) -> None:
-    """Recompute a loop run's figures from the files it exported.
+    """Grade a run again from the files it exported.
 
-    Reads ``profile_export.jsonl`` and the measuring window in ``profile_export_aiperf.json``, and prints pooled
-    speed, the waits for a first token and the checks graded from them, as JSON. The run computes them the same
-    way, from the same file, so the two agree.
+    Reads ``profile_export.jsonl`` and ``profile_export_aiperf.json``, and prints as JSON the run's figures, its
+    checks and whether it is a valid submission. The run grades itself the same way, from the same file, so the
+    two agree; a later aiperf grades an older run by its own rules.
+
+    A check that is not graded from the per-request records, such as ``acceptance_length``, is carried over as the
+    run left it. So is a reason that is not a failed check, such as ``run_stopped:dead_server``.
 
     Examples:
         aiperf grade ./results/kimi-k3.1-pro-c16/
@@ -28,8 +31,9 @@ def grade(artifact_dir: Path) -> None:
     """
     import orjson
 
+    from aiperf.common.enums import RunCheckStatus
     from aiperf.common.models.export_models import JsonExportData
-    from aiperf.metrics.loop_scoring import score_export
+    from aiperf.metrics.loop_grading import GRADED_FROM_RECORDS, score_export
 
     results_file = artifact_dir / "profile_export_aiperf.json"
     requests_file = artifact_dir / "profile_export.jsonl"
@@ -37,12 +41,43 @@ def grade(artifact_dir: Path) -> None:
     if missing:
         sys.exit(f"Not a run's artifact directory, missing: {', '.join(missing)}")
     results = JsonExportData.model_validate_json(results_file.read_bytes())
-    if results.loop_run is None:
-        sys.exit(
-            f"{results_file} has no loop_run: not a loop run, or one from before it was exported."
-        )
-    score = score_export(requests_file, results.loop_run.window)
+    window = results.loop_run.window if results.loop_run else None
+    score = score_export(requests_file, window)
+    checks = score.checks + [
+        check
+        for check in results.run_checks or []
+        if check.name not in GRADED_FROM_RECORDS
+    ]
+    metadata = results.metadata or {}
+    reasons = [
+        reason
+        for reason in metadata.get("submission_invalid_reasons") or []
+        if not reason.startswith("run_check_failed:")
+    ] + [
+        f"run_check_failed:{check.name}"
+        for check in checks
+        if check.status == RunCheckStatus.FAIL
+    ]
+    graded = {
+        "pooled_speed": score.pooled_speed,
+        "first_token_waits": score.first_token_waits,
+        "run_checks": checks,
+        # None for a run with no scenario, which has no verdict.
+        "submission_valid": None
+        if metadata.get("submission_valid") is None
+        else not reasons,
+        "submission_invalid_reasons": reasons,
+    }
     sys.stdout.write(
-        orjson.dumps(score.model_dump(mode="json"), option=orjson.OPT_INDENT_2).decode()
+        orjson.dumps(
+            {
+                key: value.model_dump(mode="json")
+                if hasattr(value, "model_dump")
+                else value
+                for key, value in graded.items()
+            },
+            default=lambda value: value.model_dump(mode="json"),
+            option=orjson.OPT_INDENT_2,
+        ).decode()
         + "\n"
     )

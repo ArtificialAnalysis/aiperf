@@ -18,17 +18,13 @@ from typing import Any
 import orjson
 
 from aiperf.common.constants import NANOS_PER_SECOND
-from aiperf.common.enums import RunCheckStatus
 from aiperf.common.models.loop_slice_times import MeasuringWindow
 from aiperf.common.models.pooled_speed_models import (
     AgentSpeed,
     FirstTokenWaits,
-    LoopScore,
     PooledSpeed,
     SpeedCount,
 )
-from aiperf.common.models.run_check_models import RunCheck
-from aiperf.metrics.run_checks import grade
 
 _NANOS_PER_UNIT = {"ns": 1, "us": 1_000, "ms": 1_000_000, "s": NANOS_PER_SECOND, "sec": NANOS_PER_SECOND}  # fmt: skip
 
@@ -47,6 +43,24 @@ class RequestRow:
     output_tokens: float
     """Output tokens the reply carried; 0 for a failed request."""
     failed: bool
+    replied: bool = True
+    """Succeeded and reported its output tokens: a reply the checks can count."""
+    content_end_ns: int | None = None
+    """When the last chunk with content arrived."""
+    prompt_tokens: float | None = None
+    """Prompt tokens the server reported."""
+    max_tokens: int | None = None
+    """The output cap sent with the request."""
+    finish_reason: str | None = None
+    recorded_input: int | None = None
+    """Prompt tokens of the recorded request this one replays."""
+    recorded_output: int | None = None
+    """Output tokens of the recorded reply."""
+    compression_pct: float | None = None
+    """Share of a capped reply's text that zlib removes."""
+    context_overflow: bool = False
+    cancelled: bool = False
+    """Cut off by the run's own stop: not a failure of the server."""
 
     @classmethod
     def from_export(cls, row: dict[str, Any]) -> RequestRow | None:
@@ -58,6 +72,19 @@ class RequestRow:
         first_token = None if failed else metrics.get("time_to_first_token")
         output = None if failed else metrics.get("output_sequence_length")
         start_ns = metadata["request_start_ns"]
+        reply_end = metadata.get("reply_end") or {}
+        recorded = metadata.get("recorded_tokens") or {}
+
+        def value(tag: str) -> float | None:
+            metric = metrics.get(tag)
+            return None if metric is None else metric["value"]
+
+        def at_ns(tag: str) -> int | None:
+            metric = metrics.get(tag)
+            if metric is None:
+                return None
+            return start_ns + round(metric["value"] * _NANOS_PER_UNIT[metric["unit"]])
+
         return cls(
             lane=metadata.get("lane", metadata.get("slice_lane")),
             measured=not metadata.get("outside_slice", False),
@@ -65,10 +92,19 @@ class RequestRow:
             end_ns=max(metadata["request_end_ns"], start_ns),
             first_token_ns=None
             if first_token is None
-            else start_ns
-            + round(first_token["value"] * _NANOS_PER_UNIT[first_token["unit"]]),
+            else at_ns("time_to_first_token"),
             output_tokens=float(output["value"]) if output else 0.0,
             failed=failed,
+            replied=output is not None,
+            content_end_ns=at_ns("request_latency"),
+            prompt_tokens=value("usage_prompt_tokens"),
+            max_tokens=reply_end.get("max_tokens"),
+            finish_reason=reply_end.get("finish_reason"),
+            recorded_input=recorded.get("input"),
+            recorded_output=recorded.get("output"),
+            compression_pct=value("capped_reply_compression"),
+            context_overflow=bool(metadata.get("context_overflow_skip")),
+            cancelled=bool(metadata.get("was_cancelled")),
         )
 
 
@@ -203,48 +239,4 @@ def first_token_waits(rows: list[RequestRow]) -> FirstTokenWaits | None:
         over_invalid=sum(
             w > WAIT_INVALID_SECONDS * NANOS_PER_SECOND for w in later_waits_ns
         ),
-    )
-
-
-def check_first_token_wait(waits: FirstTokenWaits | None) -> RunCheck:
-    """The wait limit: no request after a lane's first waits too long for its first token."""
-    if waits is None:
-        return unscored_checks(
-            "Some requests in the export do not name the user that sent them."
-        )[0]
-    return grade(
-        "first_token_wait",
-        waits.longest_after_first_s,
-        warn=WAIT_FLAG_SECONDS,
-        fail=WAIT_INVALID_SECONDS,
-        unit=" s",
-        detail="No user sent a second request."
-        if waits.longest_after_first_s is None
-        else f"The longest wait for a first token, after each user's first request, was "
-        f"{waits.longest_after_first_s:,.0f} s; {waits.over_flag:,} requests waited over {WAIT_FLAG_SECONDS} s and "
-        f"{waits.over_invalid:,} over {WAIT_INVALID_SECONDS} s.",
-    )
-
-
-def unscored_checks(why: str) -> list[RunCheck]:
-    """The checks graded from the records, as unavailable, for a run whose records cannot be read."""
-    return [
-        RunCheck(
-            name="first_token_wait",
-            status=RunCheckStatus.UNAVAILABLE,
-            limits=f"warn > {WAIT_FLAG_SECONDS} s, fail > {WAIT_INVALID_SECONDS} s",
-            detail=why,
-        )
-    ]
-
-
-def score_export(requests_file: Path, window: MeasuringWindow | None) -> LoopScore:
-    """A run's figures and the checks graded from them, from its profile_export.jsonl and the measuring window in
-    its results file."""
-    rows = list(read_request_rows(requests_file))
-    waits = first_token_waits(rows)
-    return LoopScore(
-        pooled_speed=pooled_speed(rows, window),
-        first_token_waits=waits,
-        checks=[check_first_token_wait(waits)],
     )
