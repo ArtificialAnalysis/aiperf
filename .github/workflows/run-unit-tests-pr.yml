@@ -42,7 +42,7 @@ jobs:
         enable-cache: true
         cache-dependency-glob: "uv.lock"
 
-    # make ci-install resolves afresh, so a new release of a dependency can fail tests.
+    # Some tests call `uv run`, which syncs .venv to uv.lock mid-run; make ci-install ignores the lock.
     - name: Install dependencies from the lockfile
       run: |
         uv sync --locked --extra dev --python 3.13
