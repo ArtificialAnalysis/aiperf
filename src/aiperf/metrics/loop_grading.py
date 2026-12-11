@@ -27,10 +27,14 @@ from aiperf.metrics.loop_scoring import (
     first_token_waits,
     pooled_speed,
     read_request_rows,
+    waiting_inside,
 )
 
 if TYPE_CHECKING:
     from aiperf.common.scenario.model_settings import ModelSettings
+
+SLICE_REPLIES = "measured replies"
+ALL_TRAFFIC_REPLIES = "replies in flight while measuring"
 
 LOOP_COMPRESSION_PCT = 80
 """A capped reply whose text zlib shrinks by more than this is a loop."""
@@ -115,7 +119,9 @@ def check_output_vs_recorded(
     return _share("output_vs_recorded", served - recorded, recorded, levels, detail=detail)  # fmt: skip
 
 
-def check_replies_at_cap(replies: list[RequestRow], levels: CheckLevels) -> RunCheck:
+def check_replies_at_cap(
+    replies: list[RequestRow], levels: CheckLevels, noun: str = SLICE_REPLIES
+) -> RunCheck:
     """Share of replies that ran until their cap."""
     capped = [row for row in replies if is_capped(row)]
     recording_capped = sum(
@@ -123,7 +129,7 @@ def check_replies_at_cap(replies: list[RequestRow], levels: CheckLevels) -> RunC
         for row in capped
     )
     detail = (
-        f"{len(capped):,.0f} of {len(replies):,.0f} measured replies ran until their cap; the recording reached it "
+        f"{len(capped):,.0f} of {len(replies):,.0f} {noun} ran until their cap; the recording reached it "
         f"on {recording_capped:,.0f} of those turns."
     )
     return _share("replies_at_cap", len(capped), len(replies), levels, detail=detail, counted=len(capped))  # fmt: skip
@@ -142,13 +148,15 @@ def check_output_in_capped_replies(
     return _share("output_in_capped_replies", capped_output, output, levels, detail=detail, counted=len(capped))  # fmt: skip
 
 
-def check_looping_replies(replies: list[RequestRow], levels: CheckLevels) -> RunCheck:
+def check_looping_replies(
+    replies: list[RequestRow], levels: CheckLevels, noun: str = SLICE_REPLIES
+) -> RunCheck:
     """Share of replies that ran until their cap repeating themselves."""
     loops = sum(
         is_capped(row) and (row.compression_pct or 0) > LOOP_COMPRESSION_PCT
         for row in replies
     )
-    detail = f"{loops:,.0f} of {len(replies):,.0f} measured replies looped."
+    detail = f"{loops:,.0f} of {len(replies):,.0f} {noun} looped."
     return _share("looping_replies", loops, len(replies), levels, detail=detail)
 
 
@@ -245,6 +253,20 @@ def check_first_token_wait(
     return _graded("first_token_wait", longest, levels, unit=" s", detail=detail)
 
 
+def reply_checks(
+    replies: list[RequestRow], levels: dict[str, CheckLevels], noun: str
+) -> list[RunCheck]:
+    """The checks that grade a set of replies turn by turn."""
+    return [
+        check_output_vs_recorded(replies, levels["output_vs_recorded"]),
+        check_replies_at_cap(replies, levels["replies_at_cap"], noun),
+        check_output_in_capped_replies(replies, levels["output_in_capped_replies"]),
+        check_looping_replies(replies, levels["looping_replies"], noun),
+        check_time_after_last_content(replies, levels["time_after_last_content"]),
+        check_prompt_vs_recorded(replies, levels["prompt_vs_recorded"]),
+    ]
+
+
 def request_checks(
     rows: list[RequestRow],
     window: MeasuringWindow | None,
@@ -252,24 +274,42 @@ def request_checks(
     *,
     waits: FirstTokenWaits | None,
 ) -> list[RunCheck]:
-    """The checks graded from the per-request records, in the order they are shown.
+    """The checks that make the run's verdict, in the order they are shown.
 
-    Most grade the measured replies: successful requests in their lane's slice. A request cut off by the run's own
-    stop counts nowhere.
+    The turn-by-turn checks grade the measured replies: successful requests in their lane's slice. A request cut
+    off by the run's own stop counts nowhere.
     """
     requests = [row for row in rows if not row.cancelled]
     replies = [row for row in requests if row.measured and row.replied]
+    checks = reply_checks(replies, levels, SLICE_REPLIES)
+    collapse = check_throughput_collapse(requests, replies, window, levels["throughput_collapse"])  # fmt: skip
+    checks.insert(4, collapse)
     return [
-        check_output_vs_recorded(replies, levels["output_vs_recorded"]),
-        check_replies_at_cap(replies, levels["replies_at_cap"]),
-        check_output_in_capped_replies(replies, levels["output_in_capped_replies"]),
-        check_looping_replies(replies, levels["looping_replies"]),
-        check_throughput_collapse(requests, replies, window, levels["throughput_collapse"]),
-        check_time_after_last_content(replies, levels["time_after_last_content"]),
-        check_prompt_vs_recorded(replies, levels["prompt_vs_recorded"]),
+        *checks,
         check_failed_requests(requests, levels["failed_requests"]),
         check_first_token_wait(waits, levels["first_token_wait"]),
-    ]  # fmt: skip
+    ]
+
+
+def all_traffic_checks(
+    rows: list[RequestRow],
+    window: MeasuringWindow | None,
+    levels: dict[str, CheckLevels],
+) -> list[RunCheck]:
+    """The turn-by-turn checks, graded on every reply in flight inside the measuring window: the requests that
+    pooled speed counts as all traffic.
+
+    That adds the requests users send past their slices, which a server could treat differently if no check
+    looked at them. Empty when measuring never started.
+    """
+    if window is None:
+        return []
+    replies = [
+        row
+        for row in rows
+        if row.replied and not row.cancelled and waiting_inside(row, window) is not None
+    ]
+    return reply_checks(replies, levels, ALL_TRAFFIC_REPLIES)
 
 
 def records_missing_check(why: str) -> RunCheck:
@@ -298,4 +338,5 @@ def score_export(
         pooled_speed=pooled_speed(rows, window),
         first_token_waits=waits,
         checks=request_checks(rows, window, levels, waits=waits),
+        checks_all_traffic=all_traffic_checks(rows, window, levels),
     )

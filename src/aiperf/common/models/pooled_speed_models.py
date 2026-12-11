@@ -86,5 +86,11 @@ class LoopScore(AIPerfBaseModel):
         description="Waits for a first token. None when the export does not name every request's lane.",
     )
     checks: list[RunCheck] = Field(
-        default_factory=list, description="Run checks graded from the records."
+        default_factory=list,
+        description="Run checks graded from the records, which make the verdict.",
+    )
+    checks_all_traffic: list[RunCheck] = Field(
+        default_factory=list,
+        description="The turn-by-turn checks graded on every reply in flight inside the measuring window. Not part "
+        "of the verdict.",
     )

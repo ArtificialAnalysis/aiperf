@@ -8,6 +8,7 @@ from rich.table import Table
 from aiperf.common.enums import RunCheckStatus
 from aiperf.common.exceptions import ConsoleExporterDisabled
 from aiperf.common.mixins import AIPerfLoggerMixin
+from aiperf.common.models.run_check_models import RunCheck
 from aiperf.exporters.exporter_config import ExporterConfig
 
 STATUS_STYLES = {
@@ -16,6 +17,20 @@ STATUS_STYLES = {
     RunCheckStatus.FAIL: "bold red",
     RunCheckStatus.UNAVAILABLE: "dim",
 }
+
+
+def _status_cell(check: RunCheck) -> str:
+    style = STATUS_STYLES[check.status]
+    return f"[{style}]{check.status.upper()}[/{style}]"
+
+
+def _all_traffic_cell(check: RunCheck, twin: RunCheck | None) -> str:
+    """The same check's status on all traffic, with its value where the status differs from the verdict's."""
+    if twin is None:
+        return ""
+    if twin.status == check.status or twin.value is None:
+        return _status_cell(twin)
+    return f"{_status_cell(twin)} ({twin.value:.3g})"
 
 
 class ConsoleRunChecksExporter(AIPerfLoggerMixin):
@@ -27,6 +42,13 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         if not run_checks:
             raise ConsoleExporterDisabled("The scenario runs no checks.")
         self.run_checks = run_checks
+        self.all_traffic = {
+            check.name: check
+            for check in getattr(
+                exporter_config.results, "run_checks_all_traffic", None
+            )
+            or []
+        }
         self.measuring_start_s = getattr(
             exporter_config.results, "measuring_start_s", None
         )
@@ -40,16 +62,16 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         table = Table(title="Run Checks")
         table.add_column("Check", style="cyan", no_wrap=True)
         table.add_column("Status", no_wrap=True)
+        if self.all_traffic:
+            # The same check on every reply to a request sent while measuring; not part of the verdict.
+            table.add_column("All traffic", no_wrap=True)
         table.add_column("Result")
         table.add_column("Limits", style="dim")
         for check in self.run_checks:
-            style = STATUS_STYLES[check.status]
-            table.add_row(
-                check.name,
-                f"[{style}]{check.status.upper()}[/{style}]",
-                check.detail,
-                check.limits,
-            )
+            cells = [check.name, _status_cell(check)]
+            if self.all_traffic:
+                cells.append(_all_traffic_cell(check, self.all_traffic.get(check.name)))
+            table.add_row(*cells, check.detail, check.limits)
         console.print()
         console.print(table)
         if self.measuring_start_s is not None:

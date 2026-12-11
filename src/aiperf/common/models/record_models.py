@@ -581,6 +581,12 @@ class ProfileResults(AIPerfBaseModel):
         default=None,
         description="End-of-run checks; None when the scenario runs none.",
     )
+    run_checks_all_traffic: list[RunCheck] | None = Field(
+        default=None,
+        description="The turn-by-turn run checks graded again on every reply in flight inside the measuring window, "
+        "the requests users send past their slices included. Not part of the verdict while the count the x axis "
+        "uses is undecided.",
+    )
     measuring_start_s: FiniteFloat | None = Field(
         default=None,
         description="For a loop scenario, seconds from the phase's first request to the start of measuring; None "
