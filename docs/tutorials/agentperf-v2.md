@@ -99,7 +99,9 @@ streaming. Any other field is refused in the same way, unless `--unsafe-override
 The run must write its per-request file, `profile_export.jsonl`, because its figures are worked out from that file. So
 `--export-level summary` is refused in the same way.
 
-Each request carries the recording's reasoning settings and the `max_tokens` written on its turn in the dataset. Your
+Each request carries the recording's reasoning settings and the `max_tokens` written on its turn in the dataset. The
+model's settings file gives the most any turn may ask for, `max_output_tokens`; a turn that asks for more, or names no
+cap, is sent with that. No turn of the published datasets does. Your
 server must reason as the recording did, or replies come out much shorter: if it needs another switch to think, pass it
 with `--extra-inputs`, for example `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. A field the
 recording also sets keeps the recording's value. Your server must also report cached tokens in its usage figures for the

@@ -251,3 +251,53 @@ def test_apply_scenario_export_level_that_writes_no_per_request_file_is_refused(
 
     with pytest.raises(ScenarioLockError, match="--export-level"):
         apply_scenario(run)
+
+
+@pytest.mark.parametrize(
+    ("max_tokens", "sent"),
+    [
+        param(32_768, 32_768, id="under-the-cap-is-kept"),
+        param(131_072, 131_072, id="at-the-cap-is-kept"),
+        param(500_000, 131_072, id="over-the-cap-is-held-to-it"),
+        param(None, 131_072, id="no-cap-gets-the-cap"),
+    ],
+)  # fmt: skip
+def test_dag_loader_turns_output_cap_is_held_to_the_models_maximum(
+    tmp_path: Path, max_tokens: int | None, sent: int
+) -> None:
+    turn = {"messages": [{"role": "user", "content": "hello"}]}
+    if max_tokens is not None:
+        turn["max_tokens"] = max_tokens
+    dataset = tmp_path / "sets.dag.jsonl"
+    dataset.write_bytes(orjson.dumps({"session_id": "root", "turns": [turn]}))
+
+    conversation = DagJsonlLoader(filename=dataset, run=build_run()).load()[0]
+
+    assert conversation.turns[0].max_tokens == sent
+
+
+def test_dag_loader_run_with_no_model_settings_keeps_a_turns_output_cap(
+    tmp_path: Path,
+) -> None:
+    turn = {"messages": [{"role": "user", "content": "hello"}], "max_tokens": 500_000}
+    dataset = tmp_path / "own.dag.jsonl"
+    dataset.write_bytes(orjson.dumps({"session_id": "root", "turns": [turn]}))
+
+    conversation = DagJsonlLoader(filename=dataset, run=build_run(subset=None)).load()[0]  # fmt: skip
+
+    assert conversation.turns[0].max_tokens == 500_000
+
+
+def test_dag_loader_cap_among_a_turns_extra_fields_is_dropped(tmp_path: Path) -> None:
+    # It would replace the turn's own cap on the wire, past the maximum and past the record of what was sent.
+    turn = {
+        "messages": [{"role": "user", "content": "hello"}],
+        "max_tokens": 32_768,
+        "extra": {"max_completion_tokens": 500_000, "reasoning_effort": "max"},
+    }
+    dataset = tmp_path / "sets.dag.jsonl"
+    dataset.write_bytes(orjson.dumps({"session_id": "root", "turns": [turn]}))
+
+    loaded = DagJsonlLoader(filename=dataset, run=build_run()).load()[0].turns[0]
+
+    assert (loaded.max_tokens, loaded.extra_body) == (32_768, {"reasoning_effort": "max"})  # fmt: skip

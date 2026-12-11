@@ -8,7 +8,7 @@ import re
 from importlib import resources
 from typing import TYPE_CHECKING, Any, Self
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, PositiveInt, model_validator
 
 from aiperf.common.finite import FiniteFloat
 from aiperf.common.models import AIPerfBaseModel
@@ -46,6 +46,11 @@ class ModelSettings(AIPerfBaseModel):
         description="Other values a sampling field may be given with --extra-inputs, for a server that writes the "
         "same setting another way. TensorRT-LLM takes top_k 0 for 'no limit' and refuses -1; SGLang takes -1 and "
         "refuses 0.",
+    )
+    max_output_tokens: PositiveInt | None = Field(
+        default=None,
+        description="The most output tokens any request may ask for: the top of the dataset's cap formula. A turn "
+        "that asks for more, or names no cap, is sent with this one.",
     )
     checks: dict[str, CheckLevels] = Field(
         default_factory=dict,
