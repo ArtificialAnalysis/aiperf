@@ -18,21 +18,19 @@ NO_SETTINGS = {
 }
 
 
-def test_for_run_dataset_rung_decides_the_loop() -> None:
-    # Kimi K3.1 Pro at 16 users: a 21.339-hour rung, so one lane's share is 4,802 s.
+def test_for_run_dataset_rung_is_the_loop() -> None:
     rules = RULES.for_run(users=16, rung_hours=21.339, **NO_SETTINGS)
 
-    assert rules.set_hours == (21.339,)
-    assert rules.longest_pass_seconds == 4803
+    assert rules.rung_hours == 21.339
 
 
 def test_for_run_settings_that_match_the_rung_are_accepted() -> None:
+    # Kimi K3.1 Pro at 16 users, as the earlier tutorial set them: one lane's share of 21.339 hours, plus a second.
     settings = NO_SETTINGS | {"set_hours": 21.339, "longest_pass_seconds": 4803}
 
     rules = RULES.for_run(users=16, rung_hours=21.339, **settings)
 
-    assert rules.set_hours == (21.339,)
-    assert rules.longest_pass_seconds == 4803
+    assert rules.rung_hours == 21.339
 
 
 @pytest.mark.parametrize(
@@ -56,6 +54,7 @@ def test_for_run_dataset_without_rungs_takes_the_settings() -> None:
 
     assert rules.set_hours == (8.0,)
     assert rules.longest_pass_seconds == 600
+    assert rules.rung_hours is None
 
 
 def test_for_run_dataset_without_rungs_or_settings_keeps_the_scenario_rules() -> None:

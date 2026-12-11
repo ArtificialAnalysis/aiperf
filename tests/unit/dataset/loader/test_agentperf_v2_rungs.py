@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import orjson
 import pytest
-from huggingface_hub.errors import EntryNotFoundError
+from huggingface_hub.errors import LocalEntryNotFoundError, RemoteEntryNotFoundError
 
 from aiperf.common.exceptions import DatasetLoaderError
 from aiperf.dataset.loader import agentperf_v2
@@ -62,6 +62,24 @@ def test_find_rung_file_other_than_sets_has_no_rung(hub: MagicMock) -> None:
 
 
 def test_find_rung_dataset_without_rungs_json_has_no_rung(hub: MagicMock) -> None:
-    hub.side_effect = EntryNotFoundError("no rungs.json in this folder")
+    hub.side_effect = RemoteEntryNotFoundError("404", response=MagicMock())
 
     assert make_loader(users=16)._find_rung() is None
+
+
+def test_find_rung_offline_without_rungs_json_in_the_cache_is_refused(
+    hub: MagicMock,
+) -> None:
+    hub.side_effect = LocalEntryNotFoundError("not cached, and the Hub is unreachable")
+
+    with pytest.raises(DatasetLoaderError, match="hf download"):
+        make_loader(users=16)._find_rung()
+
+
+def test_find_rung_takes_the_user_count_of_the_first_profiling_phase(
+    hub: MagicMock,
+) -> None:
+    loader = make_loader(users=4)
+    loader.run.cfg.get_profiling_phases.return_value.append(MagicMock(concurrency=32))
+
+    assert loader._find_rung() == (COMMIT, 11.3, 2855)
