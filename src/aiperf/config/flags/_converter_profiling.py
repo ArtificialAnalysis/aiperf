@@ -576,11 +576,18 @@ def _validate_profiling(prof: dict[str, Any], cli: CLIConfig) -> None:
         not any(k in prof for k in ("requests", "duration", "sessions"))
         and prof["type"] != PhaseType.FIXED_SCHEDULE
     ):
-        # Why: when no bound is given for an unbounded run, default to
-        # 10 requests so the run terminates in a reasonable time.
-        # Deliberate override of the PhaseConfig default (which would
-        # leave it unbounded).
-        prof.setdefault("requests", 10)
+        from aiperf.common.scenario.registry import SCENARIOS
+
+        scenario = SCENARIOS.get(cli.scenario or "")
+        if scenario and scenario.default_benchmark_duration_seconds:
+            # A scenario's own default bounds the run; 10 requests would end it first.
+            prof["duration"] = float(scenario.default_benchmark_duration_seconds)
+        else:
+            # Why: when no bound is given for an unbounded run, default to
+            # 10 requests so the run terminates in a reasonable time.
+            # Deliberate override of the PhaseConfig default (which would
+            # leave it unbounded).
+            prof.setdefault("requests", 10)
     apply_cancellation(prof, cli)
 
 
