@@ -6,6 +6,7 @@ import pytest
 
 from aiperf.common.enums import CreditPhase
 from aiperf.common.models import ConversationMetadata, DatasetMetadata, TurnMetadata
+from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
 from aiperf.common.scenario.base import LoopRules
 from aiperf.credit.structs import Credit
 from aiperf.dataset.dataset_samplers import SequentialSampler
@@ -17,6 +18,7 @@ HELD_START = LoopRules(
     burn_in_seconds=0,
     measure_after_first_replies=True,
     measure_wait_cap_seconds=1800,
+    dead_server_stop=AGENTPERF_V2.loop.dead_server_stop,
     set_hours=(1,),
     longest_pass_seconds=4500,
 )
@@ -156,3 +158,67 @@ async def test_observe_credit_return_measured_request_cancelled_by_stop_finishes
     strategy.observe_credit_return(cancelled, failed=True)
 
     assert 0 in strategy._lanes_in_slice
+
+
+def make_return(turn_index: int = 1) -> Credit:
+    return Credit(
+        id=0,
+        phase=CreditPhase.PROFILING,
+        conversation_id="session-0",
+        x_correlation_id="some-request",
+        turn_index=turn_index,
+        num_turns=4,
+        issued_at_ns=0,
+    )
+
+
+@pytest.mark.asyncio
+async def test_observe_credit_return_every_request_failing_stops_run_as_dead_server() -> (
+    None
+):
+    strategy = make_loop_strategy()
+
+    # One more than either rule needs at two lanes; returns after the stop are not counted.
+    for _ in range(21):
+        strategy.observe_credit_return(make_return(), failed=True)
+    await strategy._stop_task
+
+    strategy.credit_issuer.cancel_in_flight.assert_awaited_once()
+    assert strategy.loop_slice_times().run_stop.reason == "dead_server"
+
+
+@pytest.mark.asyncio
+async def test_observe_credit_return_requests_cut_off_by_client_are_not_counted() -> (
+    None
+):
+    strategy = make_loop_strategy()
+
+    for _ in range(100):
+        strategy.observe_credit_return(make_return(), failed=True, cancelled=True)
+
+    strategy.credit_issuer.stop_issuing.assert_not_called()
+    assert strategy.loop_slice_times().run_stop is None
+
+
+@pytest.mark.asyncio
+async def test_observe_credit_return_credit_that_sent_no_request_is_not_counted() -> (
+    None
+):
+    strategy = make_loop_strategy()
+    never_sent = Credit(
+        id=0,
+        phase=CreditPhase.PROFILING,
+        conversation_id="session-0",
+        x_correlation_id="some-request",
+        turn_index=1,
+        num_turns=4,
+        issued_at_ns=0,
+        no_request=True,
+    )
+
+    for _ in range(10):
+        strategy.observe_credit_return(make_return(), failed=True)
+    strategy.observe_credit_return(never_sent, failed=False)
+
+    assert strategy._dead_server_watch.in_a_row == 10
+    assert len(strategy._dead_server_watch.span) == 10

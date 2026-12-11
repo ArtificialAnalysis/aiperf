@@ -110,6 +110,11 @@ Below 16 users there is no 60-minute stop: every user replays its whole slice, s
 some user has still not had a successful first reply 30 minutes into the run, the run stops: its results are written as
 an invalid submission, and aiperf exits with code 1. `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` raises that limit.
 
+A run also stops, in the same way, when failed requests show the server is dead: more than 20 requests fail in a row,
+or more than 2 × `N` if that is larger; or more than half of the requests that ended in any 2 minutes failed, with at
+least 20 ending, or 2 × `N` if that is larger. Requests that overflow the context count as failed. Requests cut off by
+aiperf itself are not counted.
+
 Your server's and router's own time limits decide whether a slow start shows as long waits or as failed requests, so
 state them with each submission: for example a router's request timeout, or the timeouts between prefill and decode
 workers on a server that splits them.
@@ -135,7 +140,7 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   measuring. aiperf also prints it, in minutes, under the Run Checks table.
 - `run_stop` in `profile_export_aiperf.json` is present when the run was stopped before its end, with a `reason` and a
   `detail`. A stopped run is an invalid submission, with `run_stopped:<reason>` in
-  `metadata.submission_invalid_reasons`. The one reason today is `first_reply_cap`.
+  `metadata.submission_invalid_reasons`. The reasons are `first_reply_cap` and `dead_server`.
 - `profile_export.jsonl` keeps every request. Requests with `outside_slice: true` were sent for load, or before measuring
   started, and are not in the results. Measured requests carry `slice_lane`.
 

@@ -468,6 +468,7 @@ class CreditCallbackHandler:
             observe_credit_return(
                 credit,
                 failed=credit_return.cancelled or credit_return.error is not None,
+                cancelled=credit_return.cancelled,
             )
 
         # 5. Dispatch next turn / DAG spawn.
