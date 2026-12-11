@@ -115,6 +115,9 @@ class FirstTokenWaits(AIPerfBaseModel):
 class LoopScore(AIPerfBaseModel):
     """What a loop run's exported records give: its figures, and the checks graded from them."""
 
+    request_rows: NonNegativeInt = Field(
+        default=0, description="Profiling requests read from the per-request file."
+    )
     pooled_speed: PooledSpeed = Field(description="The speed each user gets.")
     first_token_waits: FirstTokenWaits | None = Field(
         default=None,

@@ -152,3 +152,36 @@ def test_grade_older_results_file_gives_the_runs_model_in_its_config(
 
     limits = {check["name"]: check["limits"] for check in graded(capsys)["run_checks"]}
     assert limits["replies_at_cap"].startswith("warn > 0.05%")
+
+
+def test_grade_file_with_fewer_requests_than_the_run_wrote_is_invalid(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # One healthy row is left of the three the run wrote: a copy cut short, or rows taken out.
+    write_run(tmp_path, checks=[], reasons=[], rows=orjson.dumps(REPLY) + b"\n")
+    results_file = tmp_path / "profile_export_aiperf.json"
+    results = orjson.loads(results_file.read_bytes())
+    results["request_rows"] = 3
+    results_file.write_bytes(orjson.dumps(results))
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    assert verdict["submission_valid"] is False
+    assert verdict["submission_invalid_reasons"] == ["run_check_failed:request_records"]
+    records = [c for c in verdict["run_checks"] if c["name"] == "request_records"]
+    assert "holds 1 profiling requests, and the run wrote 3" in records[0]["detail"]
+
+
+def test_grade_file_with_every_request_the_run_wrote_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_run(tmp_path, checks=[], reasons=[], rows=orjson.dumps(REPLY) + b"\n")
+    results_file = tmp_path / "profile_export_aiperf.json"
+    results = orjson.loads(results_file.read_bytes())
+    results["request_rows"] = 1
+    results_file.write_bytes(orjson.dumps(results))
+
+    grade(tmp_path)
+
+    assert graded(capsys)["submission_valid"] is True

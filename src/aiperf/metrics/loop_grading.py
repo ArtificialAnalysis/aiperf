@@ -515,6 +515,17 @@ def records_missing_check(why: str) -> RunCheck:
     )
 
 
+def check_rows_all_there(read: int, written: int | None) -> RunCheck | None:
+    """A failed request_records check when a saved per-request file holds another number of requests than the run
+    wrote: a file cut short, or edited, cannot vouch for the run. None when they agree, or the run recorded no count.
+    """
+    if written is None or read == written:
+        return None
+    return records_missing_check(
+        f"The per-request file holds {read:,} profiling requests, and the run wrote {written:,}."
+    )
+
+
 def score_export(
     requests_file: Path,
     loop_run: LoopRun | None,
@@ -530,6 +541,7 @@ def score_export(
     rows = list(read_request_rows(requests_file))
     waits = first_token_waits(rows, window, levels["first_token_wait"])
     return LoopScore(
+        request_rows=len(rows),
         pooled_speed=pooled_speed(rows, window),
         first_token_waits=waits,
         window_throughput=window_throughput(rows, loop_run),

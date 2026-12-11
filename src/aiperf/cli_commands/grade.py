@@ -52,6 +52,7 @@ def grade(artifact_dir: Path, *, profile_export_prefix: str | None = None) -> No
     from aiperf.config.artifacts import ArtifactsConfig
     from aiperf.metrics.loop_grading import (
         GRADED_FROM_RECORDS,
+        check_rows_all_there,
         levels_for,
         score_export,
     )
@@ -75,6 +76,9 @@ def grade(artifact_dir: Path, *, profile_export_prefix: str | None = None) -> No
         for check in results.run_checks or []
         if check.name not in GRADED_FROM_RECORDS
     ]
+    short = check_rows_all_there(score.request_rows, results.request_rows)
+    if short is not None:
+        checks = [check for check in checks if check.name != short.name] + [short]
     reasons = [
         reason
         for reason in metadata.get("submission_invalid_reasons") or []
