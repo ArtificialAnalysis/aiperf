@@ -592,6 +592,57 @@ def test_cleanup_is_idempotent():
     assert orch._cleaning_up is True
 
 
+def test_cleanup_phase_stopped_on_purpose_reports_waiting_parents_without_a_warning(
+    caplog,
+):
+    import logging
+
+    orch = BranchOrchestrator(
+        conversation_source=MagicMock(), credit_issuer=MagicMock()
+    )
+    # A parent waiting on a subagent that is between turns when a 60-minute run stops.
+    orch._active_joins["waiting-parent"] = PendingBranchJoin(
+        parent_x_correlation_id="waiting-parent",
+        parent_conversation_id="conv",
+        parent_num_turns=6,
+        gated_turn_index=5,
+    )
+
+    with caplog.at_level(logging.INFO, logger="aiperf.timing.branch_orchestrator"):
+        orch.cleanup(sessions_cut_short=True)
+
+    messages = [(r.levelno, r.getMessage()) for r in caplog.records]
+    assert not any(level >= logging.WARNING for level, _ in messages)
+    assert any("1 parent turn(s) still waiting on subagents" in m for _, m in messages)
+    assert orch._active_joins == {}
+
+
+def test_cleanup_tracked_child_with_no_parent_waiting_warns_even_when_stopped_on_purpose(
+    caplog,
+):
+    import logging
+
+    orch = BranchOrchestrator(
+        conversation_source=MagicMock(), credit_issuer=MagicMock()
+    )
+    # A child tracked for a join that no parent holds: bookkeeping gone wrong, not a session cut short.
+    orch._child_to_join["child-a"] = [
+        ChildJoinEntry(
+            parent_correlation_id="gone-parent",
+            gated_turn_index=5,
+            prereq_key="SPAWN_JOIN:b",
+        )
+    ]
+
+    with caplog.at_level(logging.INFO, logger="aiperf.timing.branch_orchestrator"):
+        orch.cleanup(sessions_cut_short=True)
+
+    assert any(
+        r.levelno == logging.WARNING and "leaked state" in r.getMessage()
+        for r in caplog.records
+    )
+
+
 def test_cleanup_emits_leak_warning_when_state_nonempty(caplog):
     """Any residual active/future joins at cleanup time means the DAG failed
     to drain — cleanup logs a warning so diagnosis has a breadcrumb."""

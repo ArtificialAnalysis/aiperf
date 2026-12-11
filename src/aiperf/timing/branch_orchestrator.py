@@ -1831,8 +1831,12 @@ class BranchOrchestrator:
         """
         return self.stats.model_copy(deep=True)
 
-    def cleanup(self) -> None:
-        """Log final stats and any leaked state, then clear tracking. Idempotent."""
+    def cleanup(self, *, sessions_cut_short: bool = False) -> None:
+        """Log final stats and any leaked state, then clear tracking. Idempotent.
+
+        ``sessions_cut_short`` is for a phase that stopped on purpose, at its measuring time or a run limit:
+        sessions end wherever they are, so a parent still waiting on a subagent is expected, not a leak.
+        """
         if self._cleaning_up:
             return
         self._cleaning_up = True
@@ -1856,9 +1860,26 @@ class BranchOrchestrator:
             s.children_delayed,
         )
         leaked = self._iter_pending_joins()
-        if not self._handoff_snapshot_taken and (
-            leaked or self._child_to_join or self._descendant_counts
-        ):
+        pending_state = leaked or self._child_to_join or self._descendant_counts
+        # A child tracked for a join that no parent waits on is never expected, whatever ended the phase.
+        orphaned_children = bool(self._child_to_join) and not leaked
+        if not pending_state or self._handoff_snapshot_taken:
+            pass
+        elif sessions_cut_short and not orphaned_children:
+            logger.info(
+                "The phase stopped with %d parent turn(s) still waiting on subagents, and %d session(s) with "
+                "subagents still running; those sessions end unfinished.",
+                len(leaked),
+                len(self._descendant_counts),
+            )
+            for parent_corr, pending in leaked:
+                logger.debug(
+                    "Parent %s was waiting at turn %s on %d subagent step(s).",
+                    parent_corr,
+                    pending.gated_turn_index,
+                    pending.total_outstanding,
+                )
+        else:
             logger.warning(
                 "BranchOrchestrator leaked state at cleanup: "
                 "%d active_joins, %d future_joins, %d tracked children, "

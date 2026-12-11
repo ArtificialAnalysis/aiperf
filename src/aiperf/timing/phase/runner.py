@@ -583,7 +583,14 @@ class PhaseRunner(TaskManagerMixin):
                 phase=self._config.phase,
                 phase_index=self._config.phase_index,
             )
-            self._branch_orchestrator.cleanup()
+            # A loop that stopped measuring, or a phase that ran out of time or was cancelled, ends its sessions
+            # where they are.
+            lifecycle = self._lifecycle
+            self._branch_orchestrator.cleanup(
+                sessions_cut_short=lifecycle.loop_finished
+                or lifecycle.timeout_triggered
+                or lifecycle.was_cancelled
+            )
         self._release_tree_slots()
         if self._return_wait_task is None or self._return_wait_task.done():
             self._release_router_phase_state()
