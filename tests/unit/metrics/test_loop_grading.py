@@ -29,18 +29,16 @@ from aiperf.metrics.loop_grading import (
     check_time_after_last_content,
     levels_for,
     records_missing_check,
+    reply_checks,
     request_checks,
     score_export,
 )
 from aiperf.metrics.loop_scoring import RequestRow
 
 S = 1_000_000_000
-OK, WARN, FAIL, UNAVAILABLE = (
-    RunCheckStatus.OK,
-    RunCheckStatus.WARN,
-    RunCheckStatus.FAIL,
-    RunCheckStatus.UNAVAILABLE,
-)
+OK, WARN, FAIL = RunCheckStatus.OK, RunCheckStatus.WARN, RunCheckStatus.FAIL
+NOT_REPORTED = RunCheckStatus.NOT_REPORTED
+NOT_APPLICABLE = RunCheckStatus.NOT_APPLICABLE
 
 
 def reply(
@@ -105,12 +103,12 @@ def test_check_output_vs_recorded_recorded_reply_longer_than_the_cap_counts_as_t
     assert status_and_value(check) == (OK, approx(0))
 
 
-def test_check_output_vs_recorded_no_recorded_lengths_is_unavailable() -> None:
+def test_check_output_vs_recorded_no_recorded_lengths_is_not_applicable() -> None:
     assert (
         check_output_vs_recorded(
             [reply(100)], DEFAULT_LEVELS["output_vs_recorded"]
         ).status
-        == UNAVAILABLE
+        == NOT_APPLICABLE
     )
 
 
@@ -290,14 +288,14 @@ def test_check_throughput_collapse_run_that_ended_by_slices_bins_between_measure
     assert "of 2 bins" in check.detail
 
 
-def test_check_throughput_collapse_under_two_bins_is_unavailable() -> None:
+def test_check_throughput_collapse_under_two_bins_is_not_applicable() -> None:
     replies = [reply(start_s=0, end_s=10), reply(start_s=500, end_s=510)]
 
     assert (
         check_throughput_collapse(
             replies, replies, None, DEFAULT_LEVELS["throughput_collapse"]
         ).status
-        == UNAVAILABLE
+        == NOT_APPLICABLE
     )
 
 
@@ -308,7 +306,7 @@ def test_check_throughput_collapse_under_two_bins_is_unavailable() -> None:
         param(300.5, WARN, id="over-five-minutes-flags"),
         param(600.0, WARN, id="ten-minutes-flags"),
         param(600.5, FAIL, id="over-ten-minutes-is-invalid"),
-        param(None, UNAVAILABLE, id="no-second-request"),
+        param(None, NOT_APPLICABLE, id="no-second-request"),
     ],
 )  # fmt: skip
 def test_check_first_token_wait_grades_the_longest_wait_after_each_lanes_first(
@@ -322,10 +320,10 @@ def test_check_first_token_wait_grades_the_longest_wait_after_each_lanes_first(
     )
 
 
-def test_check_first_token_wait_export_that_names_no_lane_is_unavailable() -> None:
+def test_check_first_token_wait_export_that_names_no_lane_is_not_applicable() -> None:
     assert (
         check_first_token_wait(None, DEFAULT_LEVELS["first_token_wait"]).status
-        == UNAVAILABLE
+        == NOT_APPLICABLE
     )
 
 
@@ -490,7 +488,7 @@ def test_check_burst_delivery_short_replies_are_left_out() -> None:
     # A short reply can arrive in one chunk without being held back.
     replies = [reply(255, start_s=0, content_end_s=0)]
 
-    assert check_burst_delivery(replies, DEFAULT_LEVELS["burst_delivery"]).status == UNAVAILABLE  # fmt: skip
+    assert check_burst_delivery(replies, DEFAULT_LEVELS["burst_delivery"]).status == NOT_APPLICABLE  # fmt: skip
 
 
 def test_check_burst_delivery_a_few_fast_replies_pass() -> None:
@@ -529,10 +527,21 @@ def test_check_reasoning_share_model_with_no_floor_is_not_failed() -> None:
     assert check_reasoning_share(replies, DEFAULT_LEVELS["reasoning_share"]).status == OK  # fmt: skip
 
 
-def test_check_reasoning_share_server_that_reports_no_count_is_unavailable() -> None:
+def test_check_reasoning_share_server_that_reports_no_count_is_not_reported() -> None:
+    # Otherwise a server would escape the floor by leaving the count out.
     replies = [reply(100, reasoning_tokens=None)]
 
-    assert check_reasoning_share(replies, REASONING_MODEL).status == UNAVAILABLE
+    assert check_reasoning_share(replies, REASONING_MODEL).status == NOT_REPORTED
+
+
+def test_check_reasoning_share_model_with_no_floor_and_no_count_is_not_applicable() -> (
+    None
+):
+    replies = [reply(100, reasoning_tokens=None)]
+
+    check = check_reasoning_share(replies, DEFAULT_LEVELS["reasoning_share"])
+
+    assert check.status == NOT_APPLICABLE
 
 
 def lane_reply(lane: int, *, end_s: float = 10.0, measured: bool = True) -> RequestRow:
@@ -580,12 +589,12 @@ def test_check_completion_in_slices_every_user_owed_one_has_one_passes() -> None
         param(LoopRun(lanes=2, window=MeasuringWindow(start_ns=0, end_ns=S, ended_by="time")), id="export-with-no-slices"),
     ],
 )  # fmt: skip
-def test_check_completion_in_slices_run_it_cannot_judge_is_unavailable(
+def test_check_completion_in_slices_run_it_cannot_judge_is_not_applicable(
     loop_run: LoopRun | None,
 ) -> None:
     check = check_completion_in_slices([], loop_run, DEFAULT_LEVELS["completion"])
 
-    assert check.status == UNAVAILABLE
+    assert check.status == NOT_APPLICABLE
 
 
 def test_check_completion_in_window_every_user_must_complete_a_request_inside_it() -> (
@@ -605,6 +614,72 @@ def test_check_completion_in_window_every_user_must_complete_a_request_inside_it
 
     assert status_and_value(check) == (FAIL, 1)
     assert "2 of 3 users" in check.detail and "user 2" in check.detail
+
+
+def test_check_prompt_vs_recorded_server_that_reports_no_prompt_count_is_not_reported() -> (
+    None
+):
+    replies = [reply(prompt_tokens=None, recorded_input=1000)]
+
+    check = check_prompt_vs_recorded(replies, DEFAULT_LEVELS["prompt_vs_recorded"])
+
+    assert check.status == NOT_REPORTED
+    assert "reported no prompt token count" in check.detail
+
+
+def test_check_prompt_vs_recorded_dataset_with_no_recorded_sizes_is_not_applicable() -> (
+    None
+):
+    replies = [reply(prompt_tokens=1000, recorded_input=None)]
+
+    check = check_prompt_vs_recorded(replies, DEFAULT_LEVELS["prompt_vs_recorded"])
+
+    assert check.status == NOT_APPLICABLE
+
+
+def no_usage_reply() -> RequestRow:
+    """A request that succeeded on a server that reports no token usage."""
+    return RequestRow(
+        lane=0,
+        measured=True,
+        start_ns=0,
+        end_ns=10 * S,
+        first_token_ns=S,
+        output_tokens=0.0,
+        failed=False,
+        replied=False,
+    )
+
+
+def test_reply_checks_server_that_reports_no_usage_gets_every_check_not_reported() -> (
+    None
+):
+    # Every one of these checks reads token counts: with none, a plain 'no replies' would let the run through.
+    checks = reply_checks([no_usage_reply()], DEFAULT_LEVELS, "measured replies")
+
+    assert {check.status for check in checks} == {NOT_REPORTED}
+    assert "reported no token usage on the 1 measured replies" in checks[0].detail
+
+
+def test_reply_checks_run_with_no_successful_request_is_not_applicable() -> None:
+    checks = reply_checks([], DEFAULT_LEVELS, "measured replies")
+
+    assert {check.status for check in checks} == {NOT_APPLICABLE}
+
+
+def test_reply_checks_field_the_models_settings_require_fails_when_not_reported() -> (
+    None
+):
+    required = CheckLevels(flag_above=0.3, invalid_above=1, field_required=True)
+    levels = {**DEFAULT_LEVELS, "replies_at_cap": required}
+
+    checks = {
+        check.name: check
+        for check in reply_checks([no_usage_reply()], levels, "measured replies")
+    }
+
+    assert checks["replies_at_cap"].status == FAIL
+    assert checks["looping_replies"].status == NOT_REPORTED
 
 
 def test_levels_for_models_stated_levels_replace_the_shipped_ones() -> None:
