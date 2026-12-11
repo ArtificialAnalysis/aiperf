@@ -820,6 +820,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.dispatching_first_requests
             or self.first_requests_out
             or self.lanes_retrying_first_request
+            or self.lifecycle.is_sending_complete
         ):
             return
         held = self.credit_issuer.replay_gate.release()
@@ -878,6 +879,9 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             or self.first_requests_out
             or self.lanes_retrying_first_request
         ):
+            return False
+        # A first reply that comes back after sending stopped starts no measuring: nothing is left to measure.
+        if self.measuring_ended is not None or self.lifecycle.is_sending_complete:
             return False
         self.measuring_started_at = time.monotonic()
         self.measuring_started_wall_ns = time.time_ns()
@@ -949,9 +953,16 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         )
 
     def _end_measuring(self, ended_by: str, at_ns: int | None = None) -> None:
-        """Note when measuring ended and why, unless it already has."""
-        if self.measuring_ended is None:
-            self.measuring_ended = (at_ns or time.time_ns(), ended_by)
+        """Note when measuring ended and why, unless it already has.
+
+        Each ending of the loop's own is noted before it stops the sending. So sending that has already stopped was
+        stopped by a limit on the run, at that moment, whatever comes back while requests in flight finish.
+        """
+        if self.measuring_ended is not None:
+            return
+        if self.lifecycle.is_sending_complete:
+            ended_by, at_ns = "run_limit", self.lifecycle.sending_complete_at_ns
+        self.measuring_ended = (at_ns or time.time_ns(), ended_by)
 
     def loop_slice_times(self) -> LoopSliceTimes | None:
         """Each lane's slice edges and the idle skips, for the throughput time base, and the run's measuring window.

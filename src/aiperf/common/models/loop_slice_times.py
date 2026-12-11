@@ -31,8 +31,8 @@ class LoopRun(AIPerfBaseModel):
     )
     idle_skips: list[tuple[NonNegativeInt, FiniteFloat]] = Field(
         default_factory=list,
-        description="Each idle skip as (wall clock time.time_ns(), seconds skipped): time with no request in "
-        "flight or ready, which the run did not wait out.",
+        description="Each idle skip of the phase as (wall clock time.time_ns(), seconds skipped): time with no "
+        "request in flight or ready, which the run did not wait out. One can fall before the window starts.",
     )
 
 
