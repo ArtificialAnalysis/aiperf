@@ -180,7 +180,30 @@ class ReplyEnd(AIPerfBaseModel):
     )
 
 
-class MetricRecordMetadata(AIPerfBaseModel):
+class LoopPlace(AIPerfBaseModel):
+    """Where a loop scenario's request sits: the lane that sent it, and whether it is measured.
+
+    Declared once for a request's context and for its exported metadata, which both carry it.
+    """
+
+    outside_slice: bool = Field(
+        default=False,
+        description="True when a loop scenario sent this request for load, not for "
+        "measurement. It stays in the record export and is left out of the metrics.",
+    )
+    slice_lane: int | None = Field(
+        default=None,
+        ge=0,
+        description="The loop lane whose slice holds this request; None outside a slice.",
+    )
+    lane: int | None = Field(
+        default=None,
+        ge=0,
+        description="The loop lane that sent this request, measured or not; None off the loop.",
+    )
+
+
+class MetricRecordMetadata(LoopPlace):
     """The metadata of a metric record for export."""
 
     session_num: int = Field(
@@ -295,20 +318,6 @@ class MetricRecordMetadata(AIPerfBaseModel):
         default=None,
         description="The wall clock timestamp of the request cancellation time measured as time.time_ns(), if applicable. "
         "This is only applicable to requests that were cancelled.",
-    )
-    outside_slice: bool = Field(
-        default=False,
-        description="True when a loop scenario sent this request for load, not for "
-        "measurement. It stays in the record export and is left out of the metrics.",
-    )
-    slice_lane: int | None = Field(
-        default=None,
-        description="The loop lane whose slice holds this request; None outside a slice.",
-    )
-    lane: int | None = Field(
-        default=None,
-        ge=0,
-        description="The loop lane that sent this request, measured or not; None off the loop.",
     )
     context_overflow_skip: bool = Field(
         default=False,
@@ -866,7 +875,7 @@ class SSEMessage:
             return None
 
 
-class RecordContext(AIPerfBaseModel):
+class RecordContext(LoopPlace):
     """Slim per-record context attached to ``RequestRecord``.
 
     Carries *only* the fields the record-processor pipeline reads
@@ -908,20 +917,6 @@ class RecordContext(AIPerfBaseModel):
     credit_phase: CreditPhase = Field(
         ...,
         description="The type of credit phase (either warmup or profiling)",
-    )
-    outside_slice: bool = Field(
-        default=False,
-        description="True when a loop scenario sent this request for load, not for "
-        "measurement.",
-    )
-    slice_lane: int | None = Field(
-        default=None,
-        description="The loop lane whose slice holds this request; None outside a slice.",
-    )
-    lane: int | None = Field(
-        default=None,
-        ge=0,
-        description="The loop lane that sent this request, measured or not; None off the loop.",
     )
     max_tokens_override: int | None = Field(
         default=None,
