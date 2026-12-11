@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from aiperf.analysis.sweepline import throughput_sweep_line
+from aiperf.analysis.sweepline import concurrency_sweep_line, throughput_sweep_line
 from aiperf.analysis.sweepline_stats import compute_time_weighted_stats
 from aiperf.common.constants import NANOS_PER_SECOND
 from aiperf.common.enums import CreditPhase, RunCheckStatus
@@ -39,26 +39,23 @@ def grade(
     value: float | None,
     *,
     warn: float,
-    fail: float,
+    fail: float | None,
     unit: str,
     detail: str,
 ) -> RunCheck:
-    """Fail when |value| is above fail, warn above warn; unavailable when None."""
+    """Fail when |value| is above fail, if given, and warn above warn; unavailable when None."""
     if value is None:
         status = RunCheckStatus.UNAVAILABLE
-    elif abs(value) > fail:
+    elif fail is not None and abs(value) > fail:
         status = RunCheckStatus.FAIL
     elif abs(value) > warn:
         status = RunCheckStatus.WARN
     else:
         status = RunCheckStatus.OK
-    return RunCheck(
-        name=name,
-        status=status,
-        value=value,
-        limits=f"warn > {warn:g}{unit}, fail > {fail:g}{unit}",
-        detail=detail,
-    )
+    limits = f"warn > {warn:g}{unit}"
+    if fail is not None:
+        limits += f", fail > {fail:g}{unit}"
+    return RunCheck(name=name, status=status, value=value, limits=limits, detail=detail)
 
 
 class RunChecksAccumulator(BaseMetricsProcessor):
@@ -79,6 +76,8 @@ class RunChecksAccumulator(BaseMetricsProcessor):
         self.measured_starts_ns: list[int] = []
         # (first token ns, end ns, output tokens) for every successful reply
         self.decode_spans: list[tuple[float, float, float]] = []
+        # (start ns, end ns) for every request, failed ones included
+        self.request_spans: list[tuple[float, float]] = []
 
     def on_dataset_configured(self, metadata: DatasetMetadata) -> None:
         self.recorded_tokens = {
@@ -100,6 +99,7 @@ class RunChecksAccumulator(BaseMetricsProcessor):
         if metadata.benchmark_phase != CreditPhase.PROFILING or metadata.was_cancelled:
             return
         totals["requests"] += 1
+        self.request_spans.append((metadata.request_start_ns, metadata.request_end_ns))
         if not record.valid:
             totals["failed_requests"] += 1
             return
@@ -144,14 +144,29 @@ class RunChecksAccumulator(BaseMetricsProcessor):
             totals["served_prompt_tokens"] += prompt_tokens
             totals["recorded_prompt_tokens"] += recorded_input
 
+        cached_tokens = metrics.get("usage_prompt_cache_read_tokens")
+        _, previous_input = self.recorded_tokens.get(
+            (metadata.conversation_id, metadata.turn_index - 1), (None, None)
+        )
+        # A prompt shorter than the turn before it rewrote the history, so nothing could be reused.
+        if (
+            cached_tokens is not None
+            and previous_input
+            and recorded_input
+            and recorded_input >= previous_input
+        ):
+            totals["follow_on_turns"] += 1
+            totals["cache_misses"] += cached_tokens < previous_input / 2
+
     async def summarize(self, ctx: Any = None) -> list[MetricResult]:
         return []
 
     def run_checks(self, context_overflow_count: int) -> list[RunCheck]:
         totals = self.totals
 
-        # Count 5-minute bins of output throughput under half the median bin; below
-        # 16 users the window ends at the last measured request.
+        # Count 5-minute bins of output throughput per request in flight under half the
+        # median bin, so a dip in demand is not read as the server slowing; below 16 users
+        # the window ends at the last measured request.
         start_ns, end_ns = self.measured_window_ns or (
             min(self.measured_starts_ns, default=0),
             max(self.measured_starts_ns, default=0),
@@ -160,22 +175,45 @@ class RunChecksAccumulator(BaseMetricsProcessor):
         bin_count = int((end_ns - start_ns) // bin_ns)
         low_bins, throughput_detail = None, "Measuring lasted under two 5-minute bins."
         if bin_count >= 2:
-            spans = np.array(self.decode_spans, dtype=np.float64).reshape(-1, 3)
-            times, rates = throughput_sweep_line(*spans.T)
+            decode = np.array(self.decode_spans, dtype=np.float64).reshape(-1, 3)
+            output_times, output_rates = throughput_sweep_line(*decode.T)
+            spans = np.array(self.request_spans, dtype=np.float64).reshape(-1, 2)
+            flight_times, in_flight = concurrency_sweep_line(*spans.T)
+            bins = [
+                (start_ns + i * bin_ns, start_ns + (i + 1) * bin_ns)
+                for i in range(bin_count)
+            ]
             bin_rates = np.array(
                 [
-                    compute_time_weighted_stats(
-                        times, rates, start_ns + i * bin_ns, start_ns + (i + 1) * bin_ns
-                    ).avg
-                    for i in range(bin_count)
+                    compute_time_weighted_stats(output_times, output_rates, *b).avg
+                    for b in bins
                 ]
             )
-            median = float(np.median(bin_rates))
-            low_bins = int((bin_rates < 0.5 * median).sum())
-            throughput_detail = (
-                f"{low_bins} of {bin_count} bins under half the median of "
-                f"{median * NANOS_PER_SECOND:,.0f} output tokens/s."
+            bin_in_flight = np.array(
+                [
+                    compute_time_weighted_stats(flight_times, in_flight, *b).avg
+                    for b in bins
+                ]
             )
+            busy = bin_in_flight >= 0.5
+            rates_per_request = bin_rates[busy] / bin_in_flight[busy]
+            idle_bins = bin_count - int(busy.sum())
+            idle_note = (
+                f" {idle_bins} bins with under half a request in flight were not graded."
+                if idle_bins
+                else ""
+            )
+            throughput_detail = (
+                f"Fewer than two 5-minute bins had requests in flight.{idle_note}"
+            )
+            if rates_per_request.size >= 2:
+                median = float(np.median(rates_per_request))
+                low_bins = int((rates_per_request < 0.5 * median).sum())
+                throughput_detail = (
+                    f"{low_bins} of {rates_per_request.size} bins under half the median of "
+                    f"{median * NANOS_PER_SECOND:,.1f} output tokens/s per request in "
+                    f"flight.{idle_note}"
+                )
 
         replies, capped = totals["replies"], totals["capped_replies"]
         output, capped_output = totals["output_tokens"], totals["capped_tokens"]
@@ -188,14 +226,16 @@ class RunChecksAccumulator(BaseMetricsProcessor):
         tail_s = totals["after_last_content_ns"] / NANOS_PER_SECOND
         failed = totals["failed_requests"] + context_overflow_count
         requests = totals["requests"] + context_overflow_count
+        follow_ons, misses = totals["follow_on_turns"], totals["cache_misses"]
         # fmt: off
-        shares = [  # (name, part, whole, warn %, fail %, detail)
+        shares = [  # (name, part, whole, warn %, fail % or None, detail)
             ("output_vs_recorded", served_output - recorded_output, recorded_output, 15, 30, f"{served_output:,.0f} output tokens against {recorded_output:,.0f} recorded."),
             ("replies_at_cap", capped, replies, 0.5, 2, f"{capped:,.0f} of {replies:,.0f} measured replies reached max_tokens."),
             ("output_in_capped_replies", capped_output, output, 5, 10, f"{capped_output:,.0f} of {output:,.0f} output tokens were in capped replies."),
             ("looping_replies", loops, replies, 0, 0.5, f"{loops:,.0f} of {replies:,.0f} measured replies looped."),
             ("time_after_last_content", tail_s, request_s, 2, 10, f"{tail_s:,.1f} s of {request_s:,.1f} s came after the last content chunk."),
             ("prompt_vs_recorded", served_prompt - recorded_prompt, recorded_prompt, 3, 10, f"{served_prompt:,.0f} prompt tokens against {recorded_prompt:,.0f} recorded."),
+            ("cache_misses", misses, follow_ons, 5, None, f"{misses:,.0f} of {follow_ons:,.0f} measured follow-on turns had under half the previous turn's prompt cached."),
             ("failed_requests", failed, requests, 0.5, 1, f"{failed:,.0f} of {requests:,.0f} requests failed, {context_overflow_count:,.0f} on context overflow."),
         ]
         # fmt: on
