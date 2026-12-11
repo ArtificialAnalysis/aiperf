@@ -9,6 +9,11 @@
     "frequency_penalty": 0.0,
     "repetition_penalty": 1.0
   },
+  "sampling_also_accepted": {
+    "top_k": [
+      0
+    ]
+  },
   "checks": {
     "output_vs_recorded": {
       "flag_below": -15,
