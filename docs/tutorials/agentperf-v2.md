@@ -156,13 +156,15 @@ warn, fail, or unavailable when the run lacks the data it needs. A failed check 
 | `replies_at_cap` | Share of measured replies that reached `max_tokens`. | > 0.5% | > 2% |
 | `output_in_capped_replies` | Share of output tokens in replies that reached `max_tokens`. | > 5% | > 10% |
 | `looping_replies` | Share of measured replies that reached `max_tokens` and whose text zlib shrinks by more than 80%, which marks a loop. | any | > 0.5% |
-| `throughput_collapse` | 5-minute bins of output throughput, counting every request in flight, under half the median bin. | 1 bin | 3 or more bins |
+| `throughput_collapse` | 5-minute bins of output throughput per request in flight, counting every request, under half the median bin. A failed request counts as in flight with no output. Bins with under half a request in flight on average are not graded. | 1 bin | 3 or more bins |
 | `time_after_last_content` | Share of measured request time after the last chunk with content. | > 2% | > 10% |
 | `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the measured requests. | beyond ±3% | beyond ±10% |
+| `cache_misses` | Share of measured follow-on turns that found under half the previous turn's prompt in the server's cache. A follow-on turn continues its conversation with a prompt no shorter than the turn before. | > 5% | – |
 | `failed_requests` | Share of requests that failed or overflowed the context, measured or not. Requests cut off by the run's own stop do not count. | > 0.5% | > 1% |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | missing | – |
 
-`output_vs_recorded` and `prompt_vs_recorded` need the recorded token counts on each turn (see below).
+`output_vs_recorded`, `prompt_vs_recorded` and `cache_misses` need the recorded token counts on each turn (see below).
+`cache_misses` also needs the server to report cached tokens in its usage figures.
 
 ## Dataset format
 
