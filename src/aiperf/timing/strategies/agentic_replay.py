@@ -821,6 +821,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             or self.first_requests_out
             or self.lanes_retrying_first_request
             or self.lifecycle.is_sending_complete
+            or self.measuring_ended is not None
         ):
             return
         held = self.credit_issuer.replay_gate.release()
