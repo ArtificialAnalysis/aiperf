@@ -472,6 +472,20 @@ def _pooled_spec_decode_histogram(
     return populated[0] if populated else None
 
 
+def overflow_record_writer(
+    scenario_name: str | None,
+    stream_exporters: dict[StreamExporterType, StreamExporterProtocol],
+) -> StreamExporterProtocol | None:
+    """The per-request file's writer when the scenario is a loop, whose file keeps overflowed requests; else None.
+
+    Nothing but that file sees an overflowed request.
+    """
+    scenario = SCENARIOS.get(scenario_name or "")
+    if scenario is None or scenario.loop is None:
+        return None
+    return stream_exporters.get(StreamExporterType.RECORD_EXPORT)
+
+
 class RecordsManager(PullClientMixin, BaseComponentService):
     """Collects and processes benchmark results from workers.
 
@@ -748,12 +762,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         self._stream_exporters: dict[StreamExporterType, StreamExporterProtocol] = (
             load_stream_exporters(self, excluded_record_types={"server_metrics"})
         )
-        # A loop scenario's per-request file keeps overflowed requests; nothing else sees them.
-        scenario = SCENARIOS.get(self.run.cfg.scenario or "")
-        self._overflow_record_writer = (
-            self._stream_exporters.get(StreamExporterType.RECORD_EXPORT)
-            if scenario is not None and scenario.loop is not None
-            else None
+        self._overflow_record_writer = overflow_record_writer(
+            self.run.cfg.scenario, self._stream_exporters
         )
         # Summarize-time cross-accumulator analyzers (e.g. energy efficiency),
         # each carrying its live-instance and summary dependencies.
@@ -1093,9 +1103,20 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             self._skipped_context_overflow_counts_by_phase.get(phase, 0) + 1
         )
         if self._overflow_record_writer is not None:
-            for record in message.records:
-                if isinstance(record, MetricRecordsData):
-                    await self._overflow_record_writer.process_record(record)
+            # As in _dispatch_record, a failed write must not skip the count below.
+            results = await asyncio.gather(
+                *(
+                    self._overflow_record_writer.process_record(record)
+                    for record in message.records
+                    if isinstance(record, MetricRecordsData)
+                ),
+                return_exceptions=True,
+            )
+            for result in results:
+                if isinstance(result, BaseException):
+                    self.error(
+                        f"Failed to write an overflowed request to the per-request file: {result!r}"
+                    )
         # Intentional skip: count as success so --failed-request-threshold and
         # console error counts stay honest. message.error (if any) describes
         # the overflow classification, not a failed request.
