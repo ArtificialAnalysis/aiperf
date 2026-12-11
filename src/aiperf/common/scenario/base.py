@@ -277,6 +277,11 @@ class ScenarioSpec(AIPerfBaseModel):
         description="Run the end-of-run checks; a failed check stamps "
         "submission_valid=false.",
     )
+    forbid_extra_inputs: tuple[str, ...] = Field(
+        default=(),
+        description="Request fields that --extra-inputs may not set, because the scenario or its dataset sets how "
+        "long each reply may run.",
+    )
     model_settings_dir: str | None = Field(
         default=None,
         description="Folder, beside the scenario modules, of one settings file per model. When set, a model's "

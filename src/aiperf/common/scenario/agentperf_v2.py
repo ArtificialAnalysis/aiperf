@@ -19,6 +19,15 @@ AGENTPERF_V2 = ScenarioSpec(
     require_cache_bust=CacheBustTarget.FIRST_TURN_PREFIX,
     run_checks=True,
     model_settings_dir="agentperf_v2_models",
+    # Each turn's max_tokens comes from the dataset, and replies end where the model ends them.
+    forbid_extra_inputs=(
+        "max_tokens",
+        "max_completion_tokens",
+        "min_tokens",
+        "ignore_eos",
+        "stop",
+        "stop_token_ids",
+    ),
     system_idle_gap_cap_seconds=0.0,
     loop=LoopRules(
         burn_in_seconds=0,

@@ -101,6 +101,7 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
     _apply_model_settings(
         run, spec, violations, applied, invalid_reasons=invalid_reasons
     )
+    _apply_forbid_extra_inputs(run, spec, violations, applied)
 
     # Synthetic (CLI default when no --public-dataset/--input-file) under a
     # require_loader scenario is never a meaningful override — it silently
@@ -842,6 +843,33 @@ def _apply_model_settings(
         else:
             extra[field] = pinned
     applied.append("model_settings")
+
+
+def _apply_forbid_extra_inputs(
+    run: BenchmarkRun,
+    spec: ScenarioSpec,
+    violations: list[ScenarioViolation],
+    applied: list[str],
+) -> None:
+    """Refuse ``--extra-inputs`` fields that change how long replies run.
+
+    Extra inputs are merged over each turn's own ``max_tokens``, so one such field would replace every turn's cap or
+    add a second limit beside it.
+    """
+    if not spec.forbid_extra_inputs:
+        return
+    extra = run.cfg.endpoint.extra
+    for field in spec.forbid_extra_inputs:
+        if field in extra:
+            violations.append(
+                ScenarioViolation(
+                    flag=f"extra_inputs.{field}",
+                    current_value=extra[field],
+                    required_value="unset",
+                    message=f"scenario {spec.name!r} sets how long replies run, so {field} may not be passed",
+                )
+            )
+    applied.append("forbid_extra_inputs")
 
 
 def _apply_random_seed(

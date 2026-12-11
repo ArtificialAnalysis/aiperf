@@ -122,3 +122,20 @@ def test_apply_scenario_no_settings_file_runs_as_an_invalid_submission(
     assert "temperature" not in run.cfg.endpoint.extra
     assert outcome.submission_valid is False
     assert outcome.submission_invalid_reasons == ["model_settings_missing"]
+
+
+@pytest.mark.parametrize("field", AGENTPERF_V2.forbid_extra_inputs)
+def test_apply_scenario_extra_input_that_changes_reply_length_is_refused(
+    field: str,
+) -> None:
+    with pytest.raises(ScenarioLockError, match=f"extra_inputs.{field}"):
+        apply_scenario(build_run(extra={field: 256}))
+
+
+def test_apply_scenario_other_extra_inputs_are_kept() -> None:
+    run = build_run(extra={"chat_template_kwargs": {"thinking": True}})
+
+    outcome = apply_scenario(run)
+
+    assert run.cfg.endpoint.extra["chat_template_kwargs"] == {"thinking": True}
+    assert outcome.submission_valid is True
