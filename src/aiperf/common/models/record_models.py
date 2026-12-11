@@ -277,6 +277,7 @@ class MetricRecordMetadata(AIPerfBaseModel):
     )
     slice_lane: int | None = Field(
         default=None,
+        ge=0,
         description="The loop lane whose slice holds this request; None outside a slice.",
     )
     context_overflow_skip: bool = Field(
@@ -872,10 +873,12 @@ class RecordContext(AIPerfBaseModel):
     )
     slice_lane: int | None = Field(
         default=None,
+        ge=0,
         description="The loop lane whose slice holds this request; None outside a slice.",
     )
     max_tokens_override: int | None = Field(
         default=None,
+        ge=1,
         description="Generation limit this request was sent with in place of the "
         "dataset's, as priming requests are.",
     )
