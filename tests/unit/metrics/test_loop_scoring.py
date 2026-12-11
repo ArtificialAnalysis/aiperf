@@ -28,8 +28,8 @@ def row(
     measured: bool = True,
     failed: bool = False,
 ) -> RequestRow:
-    """A request; by default its first token arrives as it is sent."""
-    first = None if failed else (start_s if first_token_s is None else first_token_s)
+    """A request; by default its first token arrives as it is sent, and a failed one has none."""
+    first = start_s if first_token_s is None and not failed else first_token_s
     return RequestRow(
         lane=lane,
         measured=measured,
@@ -117,6 +117,14 @@ def test_from_export_failed_request_keeps_its_waiting_and_has_no_tokens() -> Non
     assert failed.failed
     assert (failed.end_ns - failed.start_ns, failed.output_tokens) == (2 * S, 0.0)
     assert failed.first_token_ns is None
+
+
+def test_from_export_failed_request_that_had_a_first_token_keeps_its_time() -> None:
+    failed = RequestRow.from_export(
+        export_row(error={"message": "boom"}, metrics={}, first_token_ns=10 * S + 1)
+    )
+
+    assert (failed.first_token_ns, failed.output_tokens) == (10 * S + 1, 0.0)
 
 
 def test_from_export_request_sent_for_load_is_not_measured() -> None:
@@ -251,6 +259,37 @@ def test_first_token_waits_first_request_sent_again_after_failing_is_left_out_to
 
     assert waits.longest_after_first_s == approx(5)
     assert waits.longest_s == approx(605)
+
+
+def test_first_token_waits_reply_that_failed_after_its_first_token_waited_until_that_token() -> (
+    None
+):
+    rows = [
+        row(0, 10, lane=0),
+        # Its first token comes after 1 s; it streams for 11 minutes and is then cut off.
+        row(20, 680, first_token_s=21, failed=True, lane=0),
+        row(680, 700, first_token_s=682, lane=0),
+    ]
+
+    waits = first_token_waits(rows, window=None)
+
+    assert waits.longest_after_first_s == approx(2)
+    assert (waits.over_flag, waits.over_invalid) == (0, 0)
+
+
+def test_first_token_waits_first_request_that_failed_mid_reply_is_not_the_lanes_first_reply() -> (
+    None
+):
+    rows = [
+        row(0, 300, first_token_s=200, failed=True, lane=0),
+        # Sent again with the lane's whole history.
+        row(301, 1000, first_token_s=905, lane=0),
+        row(1000, 1010, first_token_s=1003, lane=0),
+    ]
+
+    waits = first_token_waits(rows, window=None)
+
+    assert waits.longest_after_first_s == approx(3)
 
 
 def test_first_token_waits_request_with_no_first_token_waits_for_the_lanes_next_one() -> (

@@ -454,6 +454,7 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
         last_response_perf_ns: int | None = None,
         *,
         finish_reason: str | None = None,
+        first_token_perf_ns: int | None = None,
     ) -> MetricRecordMetadata:
         """Create a metric record metadata based on a parsed response record."""
 
@@ -464,9 +465,15 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
         start_time_ns = record.controller_timestamp_ns
         start_perf_ns = record.start_perf_ns
 
-        end_perf_ns = (
-            last_response_perf_ns or record.end_perf_ns or record.start_perf_ns
-        )
+        # A failed request ends when it failed, not at the last message it had received.
+        if record.has_error:
+            end_perf_ns = (
+                record.end_perf_ns or last_response_perf_ns or record.start_perf_ns
+            )
+        else:
+            end_perf_ns = (
+                last_response_perf_ns or record.end_perf_ns or record.start_perf_ns
+            )
 
         # Convert all timestamps from perf_ns to time_ns for the user
         request_end_ns = compute_time_ns(
@@ -486,6 +493,9 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             request_start_ns=start_time_ns,
             request_ack_ns=request_ack_ns,
             request_end_ns=request_end_ns,
+            first_token_ns=compute_time_ns(
+                start_time_ns, start_perf_ns, first_token_perf_ns
+            ),
             conversation_id=record.request_info.conversation_id,
             turn_index=record.request_info.turn_index,
             reply_end=ReplyEnd(
@@ -576,6 +586,11 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
     ) -> None:
         """Parse, produce, observe, and forward the records for a single request."""
         parsed_record = await self.inference_result_parser.parse_request_record(record)
+        first_token_perf_ns = (
+            self.inference_result_parser.first_content_perf_ns(record)
+            if parsed_record.has_error
+            else None
+        )
 
         # Free raw SSE messages now that parsing extracted what it needs.
         # Skip when RAW export is active -- the raw writer needs them.
@@ -587,6 +602,7 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             message.service_id,
             last_response_perf_ns,
             finish_reason=parsed_record.finish_reason,
+            first_token_perf_ns=first_token_perf_ns,
         )
 
         # Flag context-overflow records for the records-side "skip" path when
