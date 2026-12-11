@@ -240,10 +240,12 @@ GRADED_FROM_RECORDS = frozenset(
         "prompt_vs_recorded",
         "failed_requests",
         "first_token_wait",
-        "request_records",
     }
 )
-"""Names of the checks that grading a saved export recomputes; any other check is carried over as the run left it."""
+"""Names of the checks that grading a saved export recomputes; any other check is carried over as the run left it.
+
+That keeps a failed request_records: a file the run found short of records is still short when graded again.
+"""
 
 
 def records_missing_check(why: str) -> RunCheck:

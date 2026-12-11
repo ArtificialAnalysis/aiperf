@@ -45,7 +45,10 @@ def grade(artifact_dir: Path, *, profile_export_prefix: str | None = None) -> No
         sys.exit(f"Not a run's artifact directory, missing: {', '.join(missing)}")
     results = JsonExportData.model_validate_json(results_file.read_bytes())
     window = results.loop_run.window if results.loop_run else None
-    score = score_export(requests_file, window)
+    try:
+        score = score_export(requests_file, window)
+    except (orjson.JSONDecodeError, KeyError, TypeError, ValueError) as e:
+        sys.exit(f"Could not read {requests_file} as a run's per-request file: {e!r}")
     checks = score.checks + [
         check
         for check in results.run_checks or []
