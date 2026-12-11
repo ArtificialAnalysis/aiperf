@@ -398,7 +398,7 @@ Path to an AIPerf YAML config to validate.
 
 Recompute a loop run's figures from the files it exported.
 
-Reads ``profile_export.jsonl`` and the measuring window in ``profile_export_aiperf.json``, and prints pooled speed as JSON. The run computes the figure the same way, from the same file, so the two agree.
+Reads ``profile_export.jsonl`` and the measuring window in ``profile_export_aiperf.json``, and prints pooled speed, the waits for a first token and the checks graded from them, as JSON. The run computes them the same way, from the same file, so the two agree.
 
 **Examples:**
 

@@ -7,9 +7,13 @@ import orjson
 import pytest
 from pytest import approx, param
 
+from aiperf.common.enums import RunCheckStatus
 from aiperf.common.models.loop_slice_times import MeasuringWindow
+from aiperf.common.models.pooled_speed_models import FirstTokenWaits
 from aiperf.metrics.loop_scoring import (
     RequestRow,
+    check_first_token_wait,
+    first_token_waits,
     pooled_speed,
     score_export,
     tokens_inside,
@@ -199,7 +203,81 @@ def test_score_export_reads_the_requests_file(tmp_path: Path) -> None:
     lines = [export_row(), export_row(benchmark_phase="warmup")]
     requests_file.write_bytes(b"\n".join(orjson.dumps(line) for line in lines) + b"\n")
 
-    speed = score_export(requests_file, window=None)
+    score = score_export(requests_file, window=None)
 
     # One profiling reply: 100 tokens in 2 s.
-    assert speed.slice_requests.tokens_per_second == approx(50.0)
+    assert score.pooled_speed.slice_requests.tokens_per_second == approx(50.0)
+    assert [check.name for check in score.checks] == ["first_token_wait"]
+
+
+def test_first_token_waits_lanes_first_request_is_left_out_of_the_limit() -> None:
+    rows = [
+        row(0, 500, first_token_s=400, lane=0),
+        row(500, 520, first_token_s=510, lane=0),
+        row(0, 30, first_token_s=20, lane=1),
+        row(30, 100, first_token_s=90, lane=1),
+    ]
+
+    waits = first_token_waits(rows)
+
+    assert waits.longest_s == approx(400)
+    assert waits.longest_after_first_s == approx(60)
+    assert (waits.over_flag, waits.over_invalid) == (0, 0)
+
+
+def test_first_token_waits_request_with_no_first_token_waits_for_the_lanes_next_one() -> (
+    None
+):
+    rows = [
+        row(0, 10, lane=0),
+        row(10, 70, failed=True, lane=0),
+        row(70, 400, first_token_s=380, lane=0),
+    ]
+
+    waits = first_token_waits(rows)
+
+    # The failed request is sent at 10 s; its lane next gets a first token at 380 s.
+    assert waits.longest_after_first_s == approx(370)
+    assert (waits.over_flag, waits.over_invalid) == (2, 0)
+
+
+def test_first_token_waits_lane_that_gets_no_more_first_tokens_waits_to_the_end_of_the_run() -> (
+    None
+):
+    rows = [
+        row(0, 10, lane=0),
+        row(10, 70, failed=True, lane=0),
+        row(0, 10, lane=1),
+        row(10, 900, lane=1),
+    ]
+
+    waits = first_token_waits(rows)
+
+    assert waits.longest_after_first_s == approx(890)
+    assert (waits.over_flag, waits.over_invalid) == (1, 1)
+
+
+def test_first_token_waits_export_that_names_no_lane_has_none() -> None:
+    assert first_token_waits([row(0, 10, lane=0), row(0, 10, lane=None)]) is None
+
+
+@pytest.mark.parametrize(
+    ("longest_after_first_s", "status"),
+    [
+        param(300.0, RunCheckStatus.OK, id="five-minutes-is-ok"),
+        param(300.5, RunCheckStatus.WARN, id="over-five-minutes-flags"),
+        param(600.0, RunCheckStatus.WARN, id="ten-minutes-flags"),
+        param(600.5, RunCheckStatus.FAIL, id="over-ten-minutes-is-invalid"),
+        param(None, RunCheckStatus.UNAVAILABLE, id="no-second-request"),
+    ],
+)  # fmt: skip
+def test_check_first_token_wait_grades_the_longest_wait_after_each_lanes_first(
+    longest_after_first_s: float | None, status: RunCheckStatus
+) -> None:
+    waits = FirstTokenWaits(longest_after_first_s=longest_after_first_s)
+
+    assert check_first_token_wait(waits).status == status
+
+
+def test_check_first_token_wait_export_that_names_no_lane_is_unavailable() -> None:
+    assert check_first_token_wait(None).status == RunCheckStatus.UNAVAILABLE

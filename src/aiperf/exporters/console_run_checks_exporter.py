@@ -32,6 +32,9 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         )
         self.run_stop = getattr(exporter_config.results, "run_stop", None)
         self.pooled_speed = getattr(exporter_config.results, "pooled_speed", None)
+        self.first_token_waits = getattr(
+            exporter_config.results, "first_token_waits", None
+        )
 
     async def export(self, console: Console) -> None:
         table = Table(title="Run Checks")
@@ -52,6 +55,11 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         if self.measuring_start_s is not None:
             console.print(
                 f"Measuring started at minute {self.measuring_start_s / 60:.1f}."
+            )
+        waits = self.first_token_waits
+        if waits is not None and waits.longest_s is not None:
+            console.print(
+                f"Longest wait for a first token: {waits.longest_s:,.1f} s, each user's first request included."
             )
         if self.pooled_speed is not None:
             counts = [

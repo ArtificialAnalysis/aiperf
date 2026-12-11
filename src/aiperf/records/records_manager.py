@@ -70,7 +70,7 @@ from aiperf.common.models import (
 )
 from aiperf.common.models.dataset_models import DatasetSource
 from aiperf.common.models.loop_slice_times import LoopRun
-from aiperf.common.models.pooled_speed_models import PooledSpeed
+from aiperf.common.models.pooled_speed_models import LoopScore
 from aiperf.common.models.run_check_models import RunStop
 from aiperf.common.results_markers import CHECKPOINTS_DIR_NAME
 from aiperf.common.scenario.registry import SCENARIOS
@@ -90,7 +90,7 @@ from aiperf.metrics.cache_reporting_hint import (
     CACHE_REPORTING_HINT,
     usage_without_cache_in_record,
 )
-from aiperf.metrics.loop_scoring import score_export
+from aiperf.metrics.loop_scoring import score_export, unscored_checks
 from aiperf.metrics.run_checks import RunChecksAccumulator
 from aiperf.network_latency.accumulator import NetworkLatencyAccumulator
 from aiperf.plugin import plugins
@@ -2274,10 +2274,11 @@ class RecordsManager(PullClientMixin, BaseComponentService):
 
         return records_results or None
 
-    async def _score_loop_run(self) -> PooledSpeed | None:
-        """Work out a loop run's pooled speed from the per-request file it has just written.
+    async def _score_loop_run(self) -> LoopScore | None:
+        """Work out a loop run's figures, and the checks graded from them, from the per-request file it has just
+        written.
 
-        Reading the file back keeps one way of computing the figure: whoever holds the file gets the same one.
+        Reading the file back keeps one way of computing them: whoever holds the file gets the same ones.
         None off the loop, or when the run writes no per-request file.
         """
         if self.loop_run is None:
@@ -2290,7 +2291,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 score_export, requests_file, self.loop_run.window
             )
         except Exception as e:  # noqa: BLE001 - a figure that cannot be computed must not cost the run its results
-            self.error(f"Could not work out pooled speed from {requests_file}: {e!r}")
+            self.error(f"Could not score the run from {requests_file}: {e!r}")
             return None
 
     async def _finalize_stream_exporters(self) -> list[ErrorDetails]:
@@ -2472,7 +2473,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         warmup_records_results = await self._summarize_warmup_metric_records()
 
         error_results.extend(await self._finalize_stream_exporters())
-        pooled = await RecordsManager._score_loop_run(self)
+        score = await RecordsManager._score_loop_run(self)
 
         phase_stats = RecordsManager._create_result_stats_for_phase(self, phase)
         phase_records = await RecordsManager._build_phase_profile_results(
@@ -2500,6 +2501,12 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         run_diagnostics = (
             run_checks_accumulator.run_diagnostics() if runs_checks else None
         )
+        if run_checks is not None and self.loop_run is not None:
+            run_checks.extend(
+                score.checks
+                if score is not None
+                else unscored_checks("The run's per-request file could not be read.")
+            )
 
         # Set by the stall watchdog when it forced finalization on a run that
         # never received all of its records.
@@ -2535,7 +2542,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 measuring_start_s=self.measuring_start_s,
                 run_stop=self.run_stop,
                 loop_run=self.loop_run,
-                pooled_speed=pooled,
+                pooled_speed=score.pooled_speed if score else None,
+                first_token_waits=score.first_token_waits if score else None,
                 run_diagnostics=run_diagnostics,
                 dataset_source=self._dataset_source,
             ),

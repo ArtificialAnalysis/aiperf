@@ -3,6 +3,7 @@
 from pydantic import Field, NonNegativeFloat, NonNegativeInt
 
 from aiperf.common.models.base_models import AIPerfBaseModel
+from aiperf.common.models.run_check_models import RunCheck
 
 
 class SpeedCount(AIPerfBaseModel):
@@ -48,4 +49,42 @@ class PooledSpeed(AIPerfBaseModel):
     )
     agents: list[AgentSpeed] = Field(
         default_factory=list, description="The same two counts for each lane."
+    )
+
+
+class FirstTokenWaits(AIPerfBaseModel):
+    """How long requests waited for a first token, over every request of the run, measured or not.
+
+    A request that ended with no first token waits until its lane next gets one, or until the end of the run.
+    """
+
+    longest_s: NonNegativeFloat | None = Field(
+        default=None,
+        description="The longest wait, each lane's first request included. None with no requests.",
+    )
+    longest_after_first_s: NonNegativeFloat | None = Field(
+        default=None,
+        description="The longest wait among requests after each lane's first, which the wait limit grades. None when "
+        "no lane sent a second request.",
+    )
+    over_flag: NonNegativeInt = Field(
+        default=0,
+        description="Requests after their lane's first that waited longer than the limit's flag level.",
+    )
+    over_invalid: NonNegativeInt = Field(
+        default=0,
+        description="Requests after their lane's first that waited longer than the limit's invalid level.",
+    )
+
+
+class LoopScore(AIPerfBaseModel):
+    """What a loop run's exported records give: its figures, and the checks graded from them."""
+
+    pooled_speed: PooledSpeed = Field(description="The speed each user gets.")
+    first_token_waits: FirstTokenWaits | None = Field(
+        default=None,
+        description="Waits for a first token. None when the export does not name every request's lane.",
+    )
+    checks: list[RunCheck] = Field(
+        default_factory=list, description="Run checks graded from the records."
     )

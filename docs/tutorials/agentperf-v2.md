@@ -154,8 +154,13 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
     their slices included. A reply's tokens are spread evenly from its first token to its end.
 
   `agents` gives each user's tokens, waiting and requests on both counts. aiperf prints both speeds under the Run Checks
-  table. `aiperf grade <artifact dir>` recomputes them from `profile_export.jsonl` and the window in
-  `profile_export_aiperf.json`, which is how the run computes them.
+  table.
+- `first_token_waits` in `profile_export_aiperf.json` holds the longest wait for a first token: `longest_s` over every
+  request, and `longest_after_first_s` over the requests after each user's first, which the `first_token_wait` check
+  grades. A user's first request carries its whole history and is sent with every other user's, so it is left out of
+  the check.
+- `aiperf grade <artifact dir>` recomputes pooled speed, the waits and the `first_token_wait` check from
+  `profile_export.jsonl` and the window in `profile_export_aiperf.json`, which is how the run computes them.
 - `loop_run` in `profile_export_aiperf.json` holds what the figures need besides the per-request records: `lanes`, the
   number of users; `window`, when measuring started and ended (`start_ns`, `end_ns`, as Unix time in nanoseconds) and
   what ended it (`ended_by`: `time`, `slices`, `stop` or `run_limit`); and `idle_skips`, each stretch of idle time the
@@ -197,6 +202,7 @@ warn, fail, or unavailable when the run lacks the data it needs. A failed check 
 | `time_after_last_content` | Share of measured request time after the last chunk with content. | > 2% | > 10% |
 | `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the measured requests. | beyond ±3% | beyond ±10% |
 | `failed_requests` | Share of requests that failed or overflowed the context, measured or not. Requests cut off by the run's own stop do not count. | > 0.5% | > 1% |
+| `first_token_wait` | The longest wait for a first token among requests after each user's first, measured or not. A request that gets no first token waits until its user's next one, or the end of the run. | > 5 minutes | > 10 minutes |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | missing | – |
 
 `output_vs_recorded` and `prompt_vs_recorded` need the recorded token counts on each turn (see below). When

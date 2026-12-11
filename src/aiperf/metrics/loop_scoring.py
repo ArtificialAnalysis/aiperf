@@ -8,6 +8,7 @@ gets the same figures with the same code.
 
 from __future__ import annotations
 
+import bisect
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -17,12 +18,17 @@ from typing import Any
 import orjson
 
 from aiperf.common.constants import NANOS_PER_SECOND
+from aiperf.common.enums import RunCheckStatus
 from aiperf.common.models.loop_slice_times import MeasuringWindow
 from aiperf.common.models.pooled_speed_models import (
     AgentSpeed,
+    FirstTokenWaits,
+    LoopScore,
     PooledSpeed,
     SpeedCount,
 )
+from aiperf.common.models.run_check_models import RunCheck
+from aiperf.metrics.run_checks import grade
 
 _NANOS_PER_UNIT = {"ns": 1, "us": 1_000, "ms": 1_000_000, "s": NANOS_PER_SECOND, "sec": NANOS_PER_SECOND}  # fmt: skip
 
@@ -149,6 +155,96 @@ def pooled_speed(
     )
 
 
-def score_export(requests_file: Path, window: MeasuringWindow | None) -> PooledSpeed:
-    """Pooled speed of a run, from its profile_export.jsonl and the measuring window in its results file."""
-    return pooled_speed(read_request_rows(requests_file), window)
+WAIT_FLAG_SECONDS, WAIT_INVALID_SECONDS = 300, 600
+
+
+def first_token_waits(rows: list[RequestRow]) -> FirstTokenWaits | None:
+    """Each request's wait for a first token, by the lane that sent it.
+
+    A lane's first request carries its whole history, so it is left out of the limit. A request that ended with no
+    first token is still a wait: it lasts until the lane's next first token, or the end of the run.
+
+    None when a row names no lane, as in an export from before every row did: its lanes' first requests cannot
+    be told apart.
+    """
+    if any(row.lane is None for row in rows):
+        return None
+    run_end_ns = max((row.end_ns for row in rows), default=0)
+    by_lane: dict[int, list[RequestRow]] = defaultdict(list)
+    for row in rows:
+        by_lane[row.lane].append(row)
+    first_waits_ns: list[int] = []
+    later_waits_ns: list[int] = []
+    for lane_rows in by_lane.values():
+        lane_rows.sort(key=lambda row: row.start_ns)
+        first_tokens_ns = sorted(
+            row.first_token_ns for row in lane_rows if row.first_token_ns is not None
+        )
+        for index, row in enumerate(lane_rows):
+            if row.first_token_ns is not None:
+                waited_until_ns = row.first_token_ns
+            else:
+                later = bisect.bisect_right(first_tokens_ns, row.start_ns)
+                waited_until_ns = (
+                    first_tokens_ns[later]
+                    if later < len(first_tokens_ns)
+                    else run_end_ns
+                )
+            (later_waits_ns if index else first_waits_ns).append(
+                max(0, waited_until_ns - row.start_ns)
+            )
+    every_wait_ns = first_waits_ns + later_waits_ns
+    return FirstTokenWaits(
+        longest_s=max(every_wait_ns) / NANOS_PER_SECOND if every_wait_ns else None,
+        longest_after_first_s=max(later_waits_ns) / NANOS_PER_SECOND
+        if later_waits_ns
+        else None,
+        over_flag=sum(w > WAIT_FLAG_SECONDS * NANOS_PER_SECOND for w in later_waits_ns),
+        over_invalid=sum(
+            w > WAIT_INVALID_SECONDS * NANOS_PER_SECOND for w in later_waits_ns
+        ),
+    )
+
+
+def check_first_token_wait(waits: FirstTokenWaits | None) -> RunCheck:
+    """The wait limit: no request after a lane's first waits too long for its first token."""
+    if waits is None:
+        return unscored_checks(
+            "Some requests in the export do not name the user that sent them."
+        )[0]
+    return grade(
+        "first_token_wait",
+        waits.longest_after_first_s,
+        warn=WAIT_FLAG_SECONDS,
+        fail=WAIT_INVALID_SECONDS,
+        unit=" s",
+        detail="No user sent a second request."
+        if waits.longest_after_first_s is None
+        else f"The longest wait for a first token, after each user's first request, was "
+        f"{waits.longest_after_first_s:,.0f} s; {waits.over_flag:,} requests waited over {WAIT_FLAG_SECONDS} s and "
+        f"{waits.over_invalid:,} over {WAIT_INVALID_SECONDS} s.",
+    )
+
+
+def unscored_checks(why: str) -> list[RunCheck]:
+    """The checks graded from the records, as unavailable, for a run whose records cannot be read."""
+    return [
+        RunCheck(
+            name="first_token_wait",
+            status=RunCheckStatus.UNAVAILABLE,
+            limits=f"warn > {WAIT_FLAG_SECONDS} s, fail > {WAIT_INVALID_SECONDS} s",
+            detail=why,
+        )
+    ]
+
+
+def score_export(requests_file: Path, window: MeasuringWindow | None) -> LoopScore:
+    """A run's figures and the checks graded from them, from its profile_export.jsonl and the measuring window in
+    its results file."""
+    rows = list(read_request_rows(requests_file))
+    waits = first_token_waits(rows)
+    return LoopScore(
+        pooled_speed=pooled_speed(rows, window),
+        first_token_waits=waits,
+        checks=[check_first_token_wait(waits)],
+    )
