@@ -1831,8 +1831,12 @@ class BranchOrchestrator:
         """
         return self.stats.model_copy(deep=True)
 
-    def cleanup(self) -> None:
-        """Log final stats and any leaked state, then clear tracking. Idempotent."""
+    def cleanup(self, *, sessions_cut_short: bool = False) -> None:
+        """Log final stats and any leaked state, then clear tracking. Idempotent.
+
+        ``sessions_cut_short`` is for a phase that stopped on purpose, at its measuring time or a run limit:
+        sessions end wherever they are, so a parent still waiting on a subagent is expected, not a leak.
+        """
         if self._cleaning_up:
             return
         self._cleaning_up = True
@@ -1856,9 +1860,13 @@ class BranchOrchestrator:
             s.children_delayed,
         )
         leaked = self._iter_pending_joins()
-        if not self._handoff_snapshot_taken and (
-            leaked or self._child_to_join or self._descendant_counts
-        ):
+        pending_state = leaked or self._child_to_join or self._descendant_counts
+        if pending_state and sessions_cut_short and not self._handoff_snapshot_taken:
+            logger.info(
+                "The phase stopped with %d parent turn(s) still waiting on subagents; those sessions end unfinished.",
+                len(leaked),
+            )
+        elif pending_state and not self._handoff_snapshot_taken:
             logger.warning(
                 "BranchOrchestrator leaked state at cleanup: "
                 "%d active_joins, %d future_joins, %d tracked children, "
