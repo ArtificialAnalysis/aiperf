@@ -1,5 +1,6 @@
 {
   "model": "deepseek-v4.1-flash-1017",
+  "max_output_tokens": 131072,
   "sampling": {
     "temperature": 1.0,
     "top_p": 1.0,

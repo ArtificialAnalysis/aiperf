@@ -8,7 +8,7 @@ import re
 from importlib import resources
 from typing import TYPE_CHECKING, Any
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, PositiveInt
 
 from aiperf.common.finite import FiniteFloat
 from aiperf.common.models import AIPerfBaseModel
@@ -40,6 +40,11 @@ class ModelSettings(AIPerfBaseModel):
     sampling: dict[str, int | FiniteFloat] = Field(
         description="Sampling fields sent on every request, so that no server default applies: the values the "
         "model's sessions were recorded with, and neutral values for the rest.",
+    )
+    max_output_tokens: PositiveInt | None = Field(
+        default=None,
+        description="The most output tokens any request may ask for: the top of the dataset's cap formula. A turn "
+        "that asks for more, or names no cap, is sent with this one.",
     )
     checks: dict[str, CheckLevels] = Field(
         default_factory=dict,

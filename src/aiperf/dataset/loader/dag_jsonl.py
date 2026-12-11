@@ -145,6 +145,8 @@ class DagJsonlLoader(BaseFileLoader):
             dict(settings.sampling) if settings else {}
         )
         self._warned_fields: set[str] = set()
+        self._max_output_tokens = settings.max_output_tokens if settings else None
+        self._warned_of_cap = False
         self._conversations: dict[str, Conversation] = {}
         # Per-session, per-turn list of normalized DagFork objects. Bare-string
         # entries normalize to DagFork(child=s, background=False) at parse time.
@@ -427,13 +429,30 @@ class DagJsonlLoader(BaseFileLoader):
                 )
         return extra
 
+    def _capped(self, max_tokens: int | None) -> int | None:
+        """A turn's output cap, held to the most the model's settings allow.
+
+        The dataset sets each turn's cap. A turn that asks for more than the top of the cap formula, or names no
+        cap and so would get the server's default, is sent with the settings' cap.
+        """
+        cap = self._max_output_tokens
+        if cap is None or (max_tokens is not None and max_tokens <= cap):
+            return max_tokens
+        if not self._warned_of_cap:
+            self._warned_of_cap = True
+            self.warning(
+                f"The dataset has a turn with max_tokens {max_tokens}, but the model's settings allow at most "
+                f"{cap}; such turns are sent with {cap}."
+            )
+        return cap
+
     def _build_turn(self, t: DagTurn) -> Turn:
         has_recorded_tokens = t.input_tokens is not None or t.output_tokens is not None
         return Turn(
             raw_messages=list(t.messages),
             raw_tools=list(t.tools) if t.tools is not None else None,
             model=t.model,
-            max_tokens=t.max_tokens,
+            max_tokens=self._capped(t.max_tokens),
             recorded_tokens=RecordedTokens(input=t.input_tokens, output=t.output_tokens)
             if has_recorded_tokens
             else None,
