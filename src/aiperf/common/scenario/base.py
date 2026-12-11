@@ -280,6 +280,17 @@ class ScenarioSpec(AIPerfBaseModel):
         description="Run the end-of-run checks; a failed check stamps "
         "submission_valid=false.",
     )
+    allowed_extra_inputs: tuple[str, ...] | None = Field(
+        default=None,
+        description="When set, the only request fields --extra-inputs may hold, besides the model's pinned sampling "
+        "fields. The scenario and its dataset set every other field, such as how long each reply may run. None "
+        "allows any field.",
+    )
+    allowed_endpoint_types: tuple[str, ...] = Field(
+        default=(),
+        description="When not empty, the only endpoint types the scenario runs on. Another type names its request "
+        "fields differently, which the rules on extra inputs would not cover.",
+    )
     model_settings_dir: str | None = Field(
         default=None,
         description="Folder, beside the scenario modules, of one settings file per model. When set, a model's "

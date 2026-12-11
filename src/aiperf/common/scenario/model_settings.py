@@ -17,6 +17,17 @@ if TYPE_CHECKING:
     from aiperf.config.resolution.plan import BenchmarkRun
 
 
+SAMPLING_FIELDS = (
+    "temperature",
+    "top_p",
+    "top_k",
+    "min_p",
+    "presence_penalty",
+    "frequency_penalty",
+    "repetition_penalty",
+)
+
+
 class ModelSettings(AIPerfBaseModel):
     """The settings pinned for one model's runs: the start of its pinned benchmark configuration."""
 

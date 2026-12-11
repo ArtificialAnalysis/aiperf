@@ -19,6 +19,10 @@ AGENTPERF_V2 = ScenarioSpec(
     require_cache_bust=CacheBustTarget.FIRST_TURN_PREFIX,
     run_checks=True,
     model_settings_dir="agentperf_v2_models",
+    # The recorded requests are chat requests.
+    allowed_endpoint_types=("chat",),
+    # A server may need a switch to reason as the recording did; every other field is the dataset's or pinned.
+    allowed_extra_inputs=("chat_template_kwargs",),
     system_idle_gap_cap_seconds=0.0,
     loop=LoopRules(
         burn_in_seconds=0,

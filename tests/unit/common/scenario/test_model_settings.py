@@ -10,7 +10,11 @@ from pytest import param
 
 from aiperf.common.scenario import ScenarioLockError, apply_scenario
 from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
-from aiperf.common.scenario.model_settings import ModelSettings, load_model_settings
+from aiperf.common.scenario.model_settings import (
+    SAMPLING_FIELDS,
+    ModelSettings,
+    load_model_settings,
+)
 from aiperf.config.config import BenchmarkConfig
 from aiperf.config.resolution.plan import BenchmarkRun
 from aiperf.dataset.loader.dag_jsonl import DagJsonlLoader
@@ -68,7 +72,7 @@ def test_load_model_settings_every_file_loads_and_names_its_own_model(
     settings = load_model_settings(SETTINGS_DIR, model)
 
     assert settings.model == model
-    assert {"temperature", "top_p"} <= settings.sampling.keys()
+    assert settings.sampling.keys() == set(SAMPLING_FIELDS)
 
 
 def test_load_model_settings_model_without_a_file_has_none() -> None:
@@ -124,6 +128,51 @@ def test_apply_scenario_no_settings_file_runs_as_an_invalid_submission(
     assert "temperature" not in run.cfg.endpoint.extra
     assert outcome.submission_valid is False
     assert outcome.submission_invalid_reasons == ["model_settings_missing"]
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        param("max_completion_tokens", id="the-turns-own-cap"),
+        param("max_tokens", id="a-second-cap"),
+        param("max_output_tokens", id="a-cap-under-another-endpoints-name"),
+        param("stop", id="a-stop-string"),
+        param("stream", id="streaming"),
+        param("logit_bias", id="a-bias-on-the-end-token"),
+        param("guided_choice", id="constrained-decoding"),
+    ],
+)  # fmt: skip
+def test_apply_scenario_extra_input_the_scenario_does_not_allow_is_refused(
+    field: str,
+) -> None:
+    with pytest.raises(ScenarioLockError, match=f"extra_inputs.{field}"):
+        apply_scenario(build_run(extra={field: 8}))
+
+
+def test_apply_scenario_allowed_extra_input_is_kept() -> None:
+    run = build_run(extra={"chat_template_kwargs": {"thinking": True}})
+
+    outcome = apply_scenario(run)
+
+    assert run.cfg.endpoint.extra["chat_template_kwargs"] == {"thinking": True}
+    assert outcome.submission_valid is True
+
+
+def test_apply_scenario_sampling_field_for_a_model_with_no_settings_is_kept() -> None:
+    # MiniMax has no settings file yet, so whoever tries it sets its sampling by hand.
+    run = build_run(subset="minimax-m4/sets", extra={"temperature": 1.0, "top_p": 0.95})
+
+    apply_scenario(run)
+
+    assert run.cfg.endpoint.extra == {"temperature": 1.0, "top_p": 0.95}
+
+
+def test_apply_scenario_endpoint_type_other_than_chat_is_refused() -> None:
+    run = build_run()
+    run.cfg.endpoint.type = "responses"
+
+    with pytest.raises(ScenarioLockError, match="--endpoint-type"):
+        apply_scenario(run)
 
 
 def test_load_model_settings_name_that_is_not_a_plain_folder_has_none() -> None:

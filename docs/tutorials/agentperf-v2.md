@@ -90,6 +90,12 @@ Servers write "no top-k limit" differently: SGLang takes `top_k` -1 and refuses 
 and vLLM takes either. aiperf sends -1. On TensorRT-LLM, pass `--extra-inputs top_k:0`: the settings file lists it
 under `sampling_also_accepted`, so the run stays a valid submission.
 
+`--extra-inputs` may hold only `chat_template_kwargs`, for a server that needs a switch to reason as the recording
+did, and the sampling fields above: with the pinned values, or by hand for a model that has no settings file yet.
+Every other request field comes from the dataset, such as each turn's `max_tokens`, or from the scenario, such as
+streaming. Any other field is refused in the same way, unless `--unsafe-override`. So is an endpoint type other than
+`chat`.
+
 Each request carries the recording's reasoning settings and the `max_tokens` written on its turn in the dataset. Your
 server must reason as the recording did, or replies come out much shorter: if it needs another switch to think, pass it
 with `--extra-inputs`, for example `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. A field the
