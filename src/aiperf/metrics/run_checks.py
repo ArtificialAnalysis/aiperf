@@ -15,6 +15,7 @@ import numpy as np
 from aiperf.common.enums import CreditPhase, RunCheckStatus
 from aiperf.common.exceptions import PostProcessorDisabled
 from aiperf.common.finite import is_finite_value
+from aiperf.common.models.record_models import reply_capped
 from aiperf.common.models.run_check_models import (
     CutOffIn,
     LengthSummary,
@@ -34,33 +35,6 @@ if TYPE_CHECKING:
     from aiperf.common.models import MetricResult
     from aiperf.common.models.server_metrics_models import ServerMetricsResults
     from aiperf.config.resolution.plan import BenchmarkRun
-
-
-def grade(
-    name: str,
-    value: float | None,
-    *,
-    warn: float,
-    fail: float,
-    unit: str,
-    detail: str,
-) -> RunCheck:
-    """Fail when |value| is above fail, warn above warn; unavailable when None."""
-    if value is None:
-        status = RunCheckStatus.UNAVAILABLE
-    elif abs(value) > fail:
-        status = RunCheckStatus.FAIL
-    elif abs(value) > warn:
-        status = RunCheckStatus.WARN
-    else:
-        status = RunCheckStatus.OK
-    return RunCheck(
-        name=name,
-        status=status,
-        value=value,
-        limits=f"warn > {warn:g}{unit}, fail > {fail:g}{unit}",
-        detail=detail,
-    )
 
 
 class RunChecksAccumulator(BaseMetricsProcessor):
@@ -92,11 +66,11 @@ class RunChecksAccumulator(BaseMetricsProcessor):
         max_tokens = metadata.reply_end.max_tokens
         recorded = metadata.recorded_tokens
         recorded_output = recorded and recorded.output
-        if max_tokens is not None and output_tokens >= max_tokens:
+        if reply_capped(output_tokens, max_tokens, metadata.reply_end.finish_reason):
             totals["capped_replies"] += 1
             totals["capped_where_recording_reached_cap"] += (
-                recorded_output or 0
-            ) >= max_tokens
+                max_tokens is not None and (recorded_output or 0) >= max_tokens
+            )
             if record.capped_reply is not None:
                 self.capped_cut_off_in[record.capped_reply.cut_off_in] += 1
         if recorded_output:

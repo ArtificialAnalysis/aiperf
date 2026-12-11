@@ -25,6 +25,7 @@ from aiperf.common.models.pooled_speed_models import (
     PooledSpeed,
     SpeedCount,
 )
+from aiperf.common.models.run_check_models import CheckLevels
 
 _NANOS_PER_UNIT = {"ns": 1, "us": 1_000, "ms": 1_000_000, "s": NANOS_PER_SECOND, "sec": NANOS_PER_SECOND}  # fmt: skip
 
@@ -193,11 +194,14 @@ def pooled_speed(
     )
 
 
-WAIT_FLAG_SECONDS, WAIT_INVALID_SECONDS = 300, 600
+WAIT_LEVELS = CheckLevels(flag_above=300, invalid_above=600)
+"""The wait limit, in seconds: flag a wait over 5 minutes, and over 10 the run is invalid."""
 
 
 def first_token_waits(
-    rows: list[RequestRow], window: MeasuringWindow | None
+    rows: list[RequestRow],
+    window: MeasuringWindow | None,
+    levels: CheckLevels = WAIT_LEVELS,
 ) -> FirstTokenWaits | None:
     """Each request's wait for a first token, by the lane that sent it.
 
@@ -247,8 +251,13 @@ def first_token_waits(
         longest_after_first_s=max(later_waits_ns) / NANOS_PER_SECOND
         if later_waits_ns
         else None,
-        over_flag=sum(w > WAIT_FLAG_SECONDS * NANOS_PER_SECOND for w in later_waits_ns),
-        over_invalid=sum(
-            w > WAIT_INVALID_SECONDS * NANOS_PER_SECOND for w in later_waits_ns
-        ),
+        over_flag=_waits_over(later_waits_ns, levels.flag_above),
+        over_invalid=_waits_over(later_waits_ns, levels.invalid_above),
     )
+
+
+def _waits_over(waits_ns: list[int], level_s: float | None) -> int:
+    """How many waits are longer than a level in seconds; none when the level does not apply."""
+    if level_s is None:
+        return 0
+    return sum(wait_ns > level_s * NANOS_PER_SECOND for wait_ns in waits_ns)

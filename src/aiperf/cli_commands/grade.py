@@ -34,8 +34,13 @@ def grade(artifact_dir: Path, *, profile_export_prefix: str | None = None) -> No
 
     from aiperf.common.enums import RunCheckStatus
     from aiperf.common.models.export_models import JsonExportData
+    from aiperf.common.scenario.model_settings import scenario_model_settings
     from aiperf.config.artifacts import ArtifactsConfig
-    from aiperf.metrics.loop_grading import GRADED_FROM_RECORDS, score_export
+    from aiperf.metrics.loop_grading import (
+        GRADED_FROM_RECORDS,
+        levels_for,
+        score_export,
+    )
 
     artifacts = ArtifactsConfig(dir=artifact_dir, prefix=profile_export_prefix)
     results_file = artifacts.profile_export_json_file
@@ -45,13 +50,16 @@ def grade(artifact_dir: Path, *, profile_export_prefix: str | None = None) -> No
         sys.exit(f"Not a run's artifact directory, missing: {', '.join(missing)}")
     results = JsonExportData.model_validate_json(results_file.read_bytes())
     window = results.loop_run.window if results.loop_run else None
-    score = score_export(requests_file, window)
+    metadata = results.metadata or {}
+    # The levels are this aiperf's for the model, whatever the run was graded with.
+    subset = (metadata.get("dataset") or {}).get("hf_subset") or ""
+    settings = scenario_model_settings(metadata.get("scenario"), subset.split("/")[0])
+    score = score_export(requests_file, window, levels_for(settings))
     checks = score.checks + [
         check
         for check in results.run_checks or []
         if check.name not in GRADED_FROM_RECORDS
     ]
-    metadata = results.metadata or {}
     reasons = [
         reason
         for reason in metadata.get("submission_invalid_reasons") or []

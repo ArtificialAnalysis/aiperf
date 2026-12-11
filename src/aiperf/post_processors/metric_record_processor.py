@@ -14,7 +14,7 @@ from aiperf.common.models import (
     ReasoningResponseData,
     ToolCallResponseData,
 )
-from aiperf.common.models.record_models import MetricRecordMetadata
+from aiperf.common.models.record_models import MetricRecordMetadata, reply_capped
 from aiperf.common.models.run_check_models import CappedReply
 from aiperf.common.scenario.registry import get_scenario
 from aiperf.common.types import MetricTagT
@@ -96,8 +96,11 @@ class MetricRecordProcessor(BaseMetricsProcessor):
         if (
             self.keep_capped_replies
             and output_tokens is not None
-            and metadata.reply_end.max_tokens is not None
-            and output_tokens >= metadata.reply_end.max_tokens
+            and reply_capped(
+                output_tokens,
+                metadata.reply_end.max_tokens,
+                metadata.reply_end.finish_reason,
+            )
         ):
             last_data = next(
                 (r.data for r in reversed(record.responses) if r.data is not None),

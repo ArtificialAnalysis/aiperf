@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from typing import Literal
 
-from pydantic import Field, NonNegativeInt
+from pydantic import ConfigDict, Field, NonNegativeInt
 
 from aiperf.common.enums import RunCheckStatus
 from aiperf.common.finite import FiniteFloat
@@ -67,6 +67,68 @@ class RunDiagnostics(AIPerfBaseModel):
     capped_cut_off_in: dict[CutOffIn, NonNegativeInt] = Field(
         default_factory=dict,
         description="Capped replies by the part of the reply the cap cut off.",
+    )
+
+
+class CheckLevels(AIPerfBaseModel):
+    """The levels at which one check flags a run or makes it invalid, in the unit of the check's value.
+
+    A level left out does not apply: a check with no invalid level can only flag.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    flag_below: FiniteFloat | None = Field(
+        default=None, description="Flag the run when the value is below this."
+    )
+    flag_above: FiniteFloat | None = Field(
+        default=None, description="Flag the run when the value is above this."
+    )
+    invalid_below: FiniteFloat | None = Field(
+        default=None, description="The run is invalid when the value is below this."
+    )
+    invalid_above: FiniteFloat | None = Field(
+        default=None, description="The run is invalid when the value is above this."
+    )
+    min_count: NonNegativeInt = Field(
+        default=0,
+        description="Grade only when the check counts at least this many: for the cap checks, capped replies. "
+        "With fewer, the check passes.",
+    )
+
+    def status(self, value: float) -> RunCheckStatus:
+        """Grade a value against the levels."""
+        if _outside(value, self.invalid_below, self.invalid_above):
+            return RunCheckStatus.FAIL
+        if _outside(value, self.flag_below, self.flag_above):
+            return RunCheckStatus.WARN
+        return RunCheckStatus.OK
+
+    def in_words(self, unit: str) -> str:
+        """The levels as the Run Checks table shows them, e.g. 'warn > 0.5%, fail > 1%'."""
+        sides = [
+            (label, [("<", below), (">", above)])
+            for label, below, above in (
+                ("warn", self.flag_below, self.flag_above),
+                ("fail", self.invalid_below, self.invalid_above),
+            )
+        ]
+        words = [
+            f"{label} "
+            + " or ".join(
+                f"{sign} {level:g}{unit}" for sign, level in levels if level is not None
+            )
+            for label, levels in sides
+            if any(level is not None for _, level in levels)
+        ]
+        if self.min_count:
+            words.append(f"from {self.min_count} capped replies")
+        return ", ".join(words)
+
+
+def _outside(value: float, below: float | None, above: float | None) -> bool:
+    return (below is not None and value < below) or (
+        above is not None and value > above
     )
 
 

@@ -73,6 +73,7 @@ from aiperf.common.models.loop_slice_times import LoopRun
 from aiperf.common.models.pooled_speed_models import LoopScore
 from aiperf.common.models.run_check_models import RunStop
 from aiperf.common.results_markers import CHECKPOINTS_DIR_NAME
+from aiperf.common.scenario.model_settings import run_model_settings
 from aiperf.common.scenario.registry import SCENARIOS
 from aiperf.common.types import MetricTagT
 from aiperf.common.utils import yield_to_event_loop
@@ -90,7 +91,11 @@ from aiperf.metrics.cache_reporting_hint import (
     CACHE_REPORTING_HINT,
     usage_without_cache_in_record,
 )
-from aiperf.metrics.loop_grading import records_missing_check, score_export
+from aiperf.metrics.loop_grading import (
+    levels_for,
+    records_missing_check,
+    score_export,
+)
 from aiperf.metrics.run_checks import RunChecksAccumulator
 from aiperf.network_latency.accumulator import NetworkLatencyAccumulator
 from aiperf.plugin import plugins
@@ -2294,7 +2299,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         try:
             if not await asyncio.to_thread(requests_file.is_file):
                 return None
-            return await asyncio.to_thread(score_export, requests_file, window)
+            levels = levels_for(run_model_settings(self.run))
+            return await asyncio.to_thread(score_export, requests_file, window, levels)
         except Exception as e:  # noqa: BLE001 - a run that cannot be graded must still write its results
             self.error(f"Could not grade the run from {requests_file}: {e!r}")
             return None

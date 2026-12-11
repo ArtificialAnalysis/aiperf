@@ -12,6 +12,7 @@ from pydantic import ConfigDict, Field
 
 from aiperf.common.finite import FiniteFloat
 from aiperf.common.models import AIPerfBaseModel
+from aiperf.common.models.run_check_models import CheckLevels
 
 if TYPE_CHECKING:
     from aiperf.config.resolution.plan import BenchmarkRun
@@ -40,6 +41,11 @@ class ModelSettings(AIPerfBaseModel):
         description="Sampling fields sent on every request, so that no server default applies: the values the "
         "model's sessions were recorded with, and neutral values for the rest.",
     )
+    checks: dict[str, CheckLevels] = Field(
+        default_factory=dict,
+        description="The levels of each run check, by the check's name. A check left out keeps the levels the "
+        "client ships with.",
+    )
 
 
 def load_model_settings(directory: str, model: str) -> ModelSettings | None:
@@ -62,15 +68,25 @@ def dataset_model(run: BenchmarkRun) -> str | None:
     return subset.split("/")[0] if subset else None
 
 
-def run_model_settings(run: BenchmarkRun | None) -> ModelSettings | None:
-    """The settings pinned for a run: its scenario's file for the dataset's model. None when it has none."""
+def scenario_model_settings(
+    scenario_name: str | None, model: str | None
+) -> ModelSettings | None:
+    """The settings a scenario pins for a model. None when it pins none."""
     from aiperf.common.scenario.registry import SCENARIOS
 
-    scenario = SCENARIOS.get(getattr(run.cfg, "scenario", None) or "") if run else None
-    if scenario is None or scenario.model_settings_dir is None:
+    scenario = SCENARIOS.get(scenario_name or "")
+    if scenario is None or scenario.model_settings_dir is None or not model:
         return None
-    model = dataset_model(run)
-    return load_model_settings(scenario.model_settings_dir, model) if model else None
+    return load_model_settings(scenario.model_settings_dir, model)
+
+
+def run_model_settings(run: BenchmarkRun | None) -> ModelSettings | None:
+    """The settings pinned for a run: its scenario's file for the dataset's model. None when it has none."""
+    if run is None:
+        return None
+    return scenario_model_settings(
+        getattr(run.cfg, "scenario", None), dataset_model(run)
+    )
 
 
 def differs_from_pinned(given: Any, pinned: int | float) -> bool:

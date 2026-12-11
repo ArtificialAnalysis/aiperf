@@ -8,5 +8,49 @@
     "presence_penalty": 0.0,
     "frequency_penalty": 0.0,
     "repetition_penalty": 1.0
+  },
+  "checks": {
+    "output_vs_recorded": {
+      "flag_below": -15,
+      "flag_above": 15,
+      "invalid_below": -20,
+      "invalid_above": 30
+    },
+    "replies_at_cap": {
+      "flag_above": 0.05,
+      "invalid_above": 0.25,
+      "min_count": 3
+    },
+    "output_in_capped_replies": {
+      "flag_above": 5,
+      "invalid_above": 10,
+      "min_count": 3
+    },
+    "looping_replies": {
+      "flag_above": 0,
+      "invalid_above": 0.5
+    },
+    "throughput_collapse": {
+      "flag_above": 0,
+      "invalid_above": 2
+    },
+    "time_after_last_content": {
+      "flag_above": 2,
+      "invalid_above": 10
+    },
+    "prompt_vs_recorded": {
+      "flag_below": -1,
+      "flag_above": 1,
+      "invalid_below": -3,
+      "invalid_above": 3
+    },
+    "failed_requests": {
+      "flag_above": 0.5,
+      "invalid_above": 1
+    },
+    "first_token_wait": {
+      "flag_above": 300,
+      "invalid_above": 600
+    }
   }
 }

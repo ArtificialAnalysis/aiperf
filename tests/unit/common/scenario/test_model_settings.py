@@ -17,6 +17,7 @@ from aiperf.common.scenario.model_settings import (
 from aiperf.config.config import BenchmarkConfig
 from aiperf.config.resolution.plan import BenchmarkRun
 from aiperf.dataset.loader.dag_jsonl import DagJsonlLoader
+from aiperf.metrics.loop_grading import DEFAULT_LEVELS
 
 SETTINGS_DIR = AGENTPERF_V2.model_settings_dir
 SETTINGS_FILES = sorted(
@@ -72,6 +73,8 @@ def test_load_model_settings_every_file_loads_and_names_its_own_model(
 
     assert settings.model == model
     assert settings.sampling.keys() == set(SAMPLING_FIELDS)
+    # The file is the one place a model's levels are set, so none is left to the client's own.
+    assert settings.checks.keys() == DEFAULT_LEVELS.keys()
 
 
 def test_load_model_settings_model_without_a_file_has_none() -> None:

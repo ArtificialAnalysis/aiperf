@@ -3,12 +3,13 @@
 """A run's checks, graded from its exported per-request records alone.
 
 The run grades itself by reading back the file it wrote, so anyone holding that file and the results file gets the
-same checks with the same code.
+same checks with the same code. Each check's levels come from the model's settings file.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -18,34 +19,86 @@ from aiperf.common.constants import NANOS_PER_SECOND
 from aiperf.common.enums import RunCheckStatus
 from aiperf.common.models.loop_slice_times import MeasuringWindow
 from aiperf.common.models.pooled_speed_models import FirstTokenWaits, LoopScore
-from aiperf.common.models.run_check_models import RunCheck
+from aiperf.common.models.record_models import reply_capped
+from aiperf.common.models.run_check_models import CheckLevels, RunCheck
 from aiperf.metrics.loop_scoring import (
-    WAIT_FLAG_SECONDS,
-    WAIT_INVALID_SECONDS,
+    WAIT_LEVELS,
     RequestRow,
     first_token_waits,
     pooled_speed,
     read_request_rows,
 )
-from aiperf.metrics.run_checks import grade
+
+if TYPE_CHECKING:
+    from aiperf.common.scenario.model_settings import ModelSettings
 
 LOOP_COMPRESSION_PCT = 80
 """A capped reply whose text zlib shrinks by more than this is a loop."""
 THROUGHPUT_BIN_SECONDS = 300
 
+DEFAULT_LEVELS: dict[str, CheckLevels] = {
+    "output_vs_recorded": CheckLevels(flag_below=-15, flag_above=15, invalid_below=-20, invalid_above=30),
+    "replies_at_cap": CheckLevels(flag_above=0.3, invalid_above=1, min_count=3),
+    "output_in_capped_replies": CheckLevels(flag_above=5, invalid_above=10, min_count=3),
+    "looping_replies": CheckLevels(flag_above=0, invalid_above=0.5),
+    "throughput_collapse": CheckLevels(flag_above=0, invalid_above=2),
+    "time_after_last_content": CheckLevels(flag_above=2, invalid_above=10),
+    "prompt_vs_recorded": CheckLevels(flag_below=-1, flag_above=1, invalid_below=-3, invalid_above=3),
+    "failed_requests": CheckLevels(flag_above=0.5, invalid_above=1),
+    "first_token_wait": WAIT_LEVELS,
+}  # fmt: skip
+"""The levels of each check graded from the records, for a model whose settings file states none."""
+
+GRADED_FROM_RECORDS = frozenset({*DEFAULT_LEVELS, "request_records"})
+"""Names of the checks that grading a saved export recomputes; any other check is carried over as the run left it."""
+
+
+def levels_for(settings: ModelSettings | None) -> dict[str, CheckLevels]:
+    """A model's levels: the ones its settings file states, over the ones the client ships with."""
+    stated = settings.checks if settings else {}
+    unknown = sorted(stated.keys() - DEFAULT_LEVELS.keys())
+    if unknown:
+        raise ValueError(
+            f"The settings of {settings.model} give levels for checks that do not exist: {', '.join(unknown)}"
+        )
+    return {**DEFAULT_LEVELS, **stated}
+
 
 def is_capped(row: RequestRow) -> bool:
-    """Whether a reply ran until the output cap sent with its request."""
-    return row.max_tokens is not None and row.output_tokens >= row.max_tokens
+    """Whether a reply ran until a cap: the server says so, or it reached the cap sent with its request."""
+    return reply_capped(row.output_tokens, row.max_tokens, row.finish_reason)
 
 
-def _share(name: str, part: float, whole: float, *, warn: float, fail: float, detail: str) -> RunCheck:  # fmt: skip
+def _graded(name: str, value: float | None, levels: CheckLevels, *, unit: str, detail: str, counted: int | None = None) -> RunCheck:  # fmt: skip
+    """Grade a value against a check's levels.
+
+    Unavailable when there is no value. Passed when the check counts fewer than its minimum.
+    """
+    if value is None:
+        status = RunCheckStatus.UNAVAILABLE
+    elif counted is not None and counted < levels.min_count:
+        status = RunCheckStatus.OK
+        detail += f" Not graded: fewer than {levels.min_count} capped replies."
+    else:
+        status = levels.status(value)
+    return RunCheck(
+        name=name,
+        status=status,
+        value=value,
+        limits=levels.in_words(unit),
+        detail=detail,
+    )
+
+
+def _share(name: str, part: float, whole: float, levels: CheckLevels, *, detail: str, counted: int | None = None) -> RunCheck:  # fmt: skip
     """Grade ``part`` as a percentage of ``whole``; unavailable when there is no whole."""
     value = 100 * part / whole if whole else None
-    return grade(name, value, warn=warn, fail=fail, unit="%", detail=detail)
+    return _graded(name, value, levels, unit="%", detail=detail, counted=counted)
 
 
-def check_output_vs_recorded(replies: list[RequestRow]) -> RunCheck:
+def check_output_vs_recorded(
+    replies: list[RequestRow], levels: CheckLevels
+) -> RunCheck:
     """Output tokens against the recorded reply lengths, summed over the replies that have a recorded length."""
     compared = [row for row in replies if row.recorded_output]
     served = sum(row.output_tokens for row in compared)
@@ -55,55 +108,51 @@ def check_output_vs_recorded(replies: list[RequestRow]) -> RunCheck:
         for row in compared
     )
     detail = f"{served:,.0f} output tokens against {recorded:,.0f} recorded."
-    return _share(
-        "output_vs_recorded",
-        served - recorded,
-        recorded,
-        warn=15,
-        fail=30,
-        detail=detail,
-    )
+    return _share("output_vs_recorded", served - recorded, recorded, levels, detail=detail)  # fmt: skip
 
 
-def check_replies_at_cap(replies: list[RequestRow]) -> RunCheck:
+def check_replies_at_cap(replies: list[RequestRow], levels: CheckLevels) -> RunCheck:
     """Share of replies that ran until their cap."""
     capped = [row for row in replies if is_capped(row)]
-    recording_capped = sum((row.recorded_output or 0) >= row.max_tokens for row in capped)  # fmt: skip
+    recording_capped = sum(
+        row.max_tokens is not None and (row.recorded_output or 0) >= row.max_tokens
+        for row in capped
+    )
     detail = (
-        f"{len(capped):,.0f} of {len(replies):,.0f} measured replies reached max_tokens; the recording reached it on "
-        f"{recording_capped:,.0f} of those turns."
+        f"{len(capped):,.0f} of {len(replies):,.0f} measured replies ran until their cap; the recording reached it "
+        f"on {recording_capped:,.0f} of those turns."
     )
-    return _share(
-        "replies_at_cap", len(capped), len(replies), warn=0.5, fail=2, detail=detail
-    )
+    return _share("replies_at_cap", len(capped), len(replies), levels, detail=detail, counted=len(capped))  # fmt: skip
 
 
-def check_output_in_capped_replies(replies: list[RequestRow]) -> RunCheck:
+def check_output_in_capped_replies(
+    replies: list[RequestRow], levels: CheckLevels
+) -> RunCheck:
     """Share of output tokens that were in replies that ran until their cap."""
+    capped = [row for row in replies if is_capped(row)]
     output = sum(row.output_tokens for row in replies)
-    capped = sum(row.output_tokens for row in replies if is_capped(row))
-    detail = f"{capped:,.0f} of {output:,.0f} output tokens were in capped replies."
-    return _share(
-        "output_in_capped_replies", capped, output, warn=5, fail=10, detail=detail
+    capped_output = sum(row.output_tokens for row in capped)
+    detail = (
+        f"{capped_output:,.0f} of {output:,.0f} output tokens were in capped replies."
     )
+    return _share("output_in_capped_replies", capped_output, output, levels, detail=detail, counted=len(capped))  # fmt: skip
 
 
-def check_looping_replies(replies: list[RequestRow]) -> RunCheck:
+def check_looping_replies(replies: list[RequestRow], levels: CheckLevels) -> RunCheck:
     """Share of replies that ran until their cap repeating themselves."""
     loops = sum(
         is_capped(row) and (row.compression_pct or 0) > LOOP_COMPRESSION_PCT
         for row in replies
     )
     detail = f"{loops:,.0f} of {len(replies):,.0f} measured replies looped."
-    return _share(
-        "looping_replies", loops, len(replies), warn=0, fail=0.5, detail=detail
-    )
+    return _share("looping_replies", loops, len(replies), levels, detail=detail)
 
 
 def check_throughput_collapse(
     requests: list[RequestRow],
     replies: list[RequestRow],
     window: MeasuringWindow | None,
+    levels: CheckLevels,
 ) -> RunCheck:
     """Count 5-minute bins of output throughput under half the median bin.
 
@@ -142,72 +191,60 @@ def check_throughput_collapse(
             f"{low_bins} of {bin_count} bins under half the median of "
             f"{median * NANOS_PER_SECOND:,.0f} output tokens/s."
         )
-    return grade("throughput_collapse", low_bins, warn=0, fail=2, unit=" bins", detail=detail)  # fmt: skip
+    return _graded("throughput_collapse", low_bins, levels, unit=" bins", detail=detail)  # fmt: skip
 
 
-def check_time_after_last_content(replies: list[RequestRow]) -> RunCheck:
+def check_time_after_last_content(
+    replies: list[RequestRow], levels: CheckLevels
+) -> RunCheck:
     """Share of request time that came after the last chunk with content."""
     timed = [row for row in replies if row.content_end_ns is not None]
     request_s = sum(row.end_ns - row.start_ns for row in timed) / NANOS_PER_SECOND
     tail_s = sum(max(0, row.end_ns - row.content_end_ns) for row in timed) / NANOS_PER_SECOND  # fmt: skip
     detail = f"{tail_s:,.1f} s of {request_s:,.1f} s came after the last content chunk."
-    return _share(
-        "time_after_last_content", tail_s, request_s, warn=2, fail=10, detail=detail
-    )
+    return _share("time_after_last_content", tail_s, request_s, levels, detail=detail)
 
 
-def check_prompt_vs_recorded(replies: list[RequestRow]) -> RunCheck:
+def check_prompt_vs_recorded(
+    replies: list[RequestRow], levels: CheckLevels
+) -> RunCheck:
     """The server's prompt token count against the recording's, summed over the requests that have both."""
     compared = [row for row in replies if row.recorded_input and row.prompt_tokens is not None]  # fmt: skip
     served = sum(row.prompt_tokens for row in compared)
     recorded = sum(row.recorded_input for row in compared)
     detail = f"{served:,.0f} prompt tokens against {recorded:,.0f} recorded."
-    return _share(
-        "prompt_vs_recorded",
-        served - recorded,
-        recorded,
-        warn=3,
-        fail=10,
-        detail=detail,
-    )
+    return _share("prompt_vs_recorded", served - recorded, recorded, levels, detail=detail)  # fmt: skip
 
 
-def check_failed_requests(requests: list[RequestRow]) -> RunCheck:
+def check_failed_requests(requests: list[RequestRow], levels: CheckLevels) -> RunCheck:
     """Share of requests that failed or overflowed the context, measured or not."""
     failed = sum(row.failed for row in requests)
     overflowed = sum(row.context_overflow for row in requests)
     detail = f"{failed:,.0f} of {len(requests):,.0f} requests failed, {overflowed:,.0f} on context overflow."
-    return _share(
-        "failed_requests", failed, len(requests), warn=0.5, fail=1, detail=detail
-    )
+    return _share("failed_requests", failed, len(requests), levels, detail=detail)
 
 
-def check_first_token_wait(waits: FirstTokenWaits | None) -> RunCheck:
+def check_first_token_wait(
+    waits: FirstTokenWaits | None, levels: CheckLevels
+) -> RunCheck:
     """The wait limit: no request after a lane's first reply waits too long for its first token."""
-    limits = f"warn > {WAIT_FLAG_SECONDS} s, fail > {WAIT_INVALID_SECONDS} s"
     if waits is None:
-        return RunCheck(
-            name="first_token_wait",
-            status=RunCheckStatus.UNAVAILABLE,
-            limits=limits,
-            detail="Some requests in the export do not name the user that sent them.",
-        )
-    return grade(
-        "first_token_wait",
-        waits.longest_after_first_s,
-        warn=WAIT_FLAG_SECONDS,
-        fail=WAIT_INVALID_SECONDS,
-        unit=" s",
-        detail="No user sent a request after its first reply."
-        if waits.longest_after_first_s is None
-        else f"The longest wait for a first token, after each user's first reply, was "
-        f"{waits.longest_after_first_s:,.0f} s; {waits.over_flag:,} requests waited over {WAIT_FLAG_SECONDS} s and "
-        f"{waits.over_invalid:,} over {WAIT_INVALID_SECONDS} s.",
+        detail = "Some requests in the export do not name the user that sent them."
+        return _graded("first_token_wait", None, levels, unit=" s", detail=detail)
+    longest = waits.longest_after_first_s
+    detail = (
+        "No user sent a request after its first reply."
+        if longest is None
+        else f"The longest wait for a first token, after each user's first reply, was {longest:,.0f} s; "
+        f"{waits.over_flag:,} requests waited past the warn level and {waits.over_invalid:,} past the fail level."
     )
+    return _graded("first_token_wait", longest, levels, unit=" s", detail=detail)
 
 
 def request_checks(
-    rows: list[RequestRow], window: MeasuringWindow | None
+    rows: list[RequestRow],
+    window: MeasuringWindow | None,
+    levels: dict[str, CheckLevels],
 ) -> list[RunCheck]:
     """The checks graded from the per-request records, in the order they are shown.
 
@@ -216,34 +253,18 @@ def request_checks(
     """
     requests = [row for row in rows if not row.cancelled]
     replies = [row for row in requests if row.measured and row.replied]
+    waits = first_token_waits(rows, window, levels["first_token_wait"])
     return [
-        check_output_vs_recorded(replies),
-        check_replies_at_cap(replies),
-        check_output_in_capped_replies(replies),
-        check_looping_replies(replies),
-        check_throughput_collapse(requests, replies, window),
-        check_time_after_last_content(replies),
-        check_prompt_vs_recorded(replies),
-        check_failed_requests(requests),
-        check_first_token_wait(first_token_waits(rows, window)),
-    ]
-
-
-GRADED_FROM_RECORDS = frozenset(
-    {
-        "output_vs_recorded",
-        "replies_at_cap",
-        "output_in_capped_replies",
-        "looping_replies",
-        "throughput_collapse",
-        "time_after_last_content",
-        "prompt_vs_recorded",
-        "failed_requests",
-        "first_token_wait",
-        "request_records",
-    }
-)
-"""Names of the checks that grading a saved export recomputes; any other check is carried over as the run left it."""
+        check_output_vs_recorded(replies, levels["output_vs_recorded"]),
+        check_replies_at_cap(replies, levels["replies_at_cap"]),
+        check_output_in_capped_replies(replies, levels["output_in_capped_replies"]),
+        check_looping_replies(replies, levels["looping_replies"]),
+        check_throughput_collapse(requests, replies, window, levels["throughput_collapse"]),
+        check_time_after_last_content(replies, levels["time_after_last_content"]),
+        check_prompt_vs_recorded(replies, levels["prompt_vs_recorded"]),
+        check_failed_requests(requests, levels["failed_requests"]),
+        check_first_token_wait(waits, levels["first_token_wait"]),
+    ]  # fmt: skip
 
 
 def records_missing_check(why: str) -> RunCheck:
@@ -256,11 +277,19 @@ def records_missing_check(why: str) -> RunCheck:
     )
 
 
-def score_export(requests_file: Path, window: MeasuringWindow | None) -> LoopScore:
-    """A run's figures and checks, from its profile_export.jsonl and the measuring window in its results file."""
+def score_export(
+    requests_file: Path,
+    window: MeasuringWindow | None,
+    levels: dict[str, CheckLevels] | None = None,
+) -> LoopScore:
+    """A run's figures and checks, from its profile_export.jsonl and the measuring window in its results file.
+
+    ``levels`` are the model's; left out, the checks use the levels the client ships with.
+    """
+    levels = levels or DEFAULT_LEVELS
     rows = list(read_request_rows(requests_file))
     return LoopScore(
         pooled_speed=pooled_speed(rows, window),
-        first_token_waits=first_token_waits(rows, window),
-        checks=request_checks(rows, window),
+        first_token_waits=first_token_waits(rows, window, levels["first_token_wait"]),
+        checks=request_checks(rows, window, levels),
     )
