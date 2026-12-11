@@ -197,7 +197,16 @@ finished run.
 ## Run checks
 
 At the end of a run, aiperf grades it with the checks below and prints them in a `Run Checks` table. Each check is ok,
-warn, fail, or unavailable when the run lacks the data it needs. A failed check makes the run an invalid submission:
+warn or fail, or has no value for one of two reasons:
+
+- `not_reported`: the server left out a field the check reads on every reply: token usage, the prompt token count,
+  the reasoning token count or the finish reason. This is a flag, like a warning, so that leaving a field out does not
+  get a run past a check. A model's settings file can make it a failure for a check, with `field_required`.
+  A field left out on some replies is counted against the server instead: a reply with no token count is a failed
+  request, and one with no prompt or reasoning count adds none to those checks.
+- `not_applicable`: the check cannot apply to the run, such as a share of replies in a run with none.
+
+A failed check makes the run an invalid submission:
 `profile_export_aiperf.json` still holds every result, with `metadata.submission_valid` set to false and one
 `run_check_failed:<check>` entry in `metadata.submission_invalid_reasons` per failed check. The checks themselves are under
 `run_checks` in the same file. A failed check does not change aiperf's exit code.
@@ -216,10 +225,10 @@ records are missing or cannot be read fails the `request_records` check.
 | `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the measured requests. | beyond ±1% | beyond ±3% |
 | `burst_delivery` | Share of measured replies of 256 tokens or more that arrived faster than 5,000 tokens/s, from the first token to the last content chunk. A server that holds replies back and sends each whole reads 100%. | > 10% | > 50% |
 | `reasoning_share` | Reasoning tokens as a share of output tokens, by the server's count, over the measured replies. A model that reasons, served with reasoning off or not told apart from its answer, reads near 0. | – | < 10% |
-| `failed_requests` | Share of requests that failed or overflowed the context, measured or not. Requests cut off by the run's own stop do not count. | > 0.5% | > 1% |
+| `failed_requests` | Share of requests that failed, overflowed the context, or succeeded with no token count, measured or not. Requests cut off by the run's own stop do not count. | > 0.5% | > 1% |
 | `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops. | > 5 minutes | > 10 minutes |
 | `completion` | Users with a slice turn left to measure who completed no measured request. A user's first request goes out before measuring starts, as does one sent again because the first failed, so a user whose slice holds no other turn is owed nothing. | – | any |
-| `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | missing | – |
+| `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | not reported | – |
 
 `run_checks_all_traffic` in the same file holds the turn-by-turn checks (`output_vs_recorded`, `replies_at_cap`,
 `output_in_capped_replies`, `looping_replies`, `time_after_last_content`, `prompt_vs_recorded`, `burst_delivery` and
@@ -235,7 +244,7 @@ Each check's levels come from the model's settings file, under `checks`. The tab
 files. A model with no settings file is graded with the table's levels, without Kimi's.
 
 `output_vs_recorded` and `prompt_vs_recorded` need the recorded token counts on each turn (see below). When
-`acceptance_length` is missing, its detail says whether no server metrics were collected, the metrics URL was
+`acceptance_length` is not reported, its detail says whether no server metrics were collected, the metrics URL was
 unreachable, or the metrics had no acceptance-length series.
 
 Two outputs help explain a failed check:

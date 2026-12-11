@@ -2,7 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 from typing import Literal, Self
 
-from pydantic import ConfigDict, Field, NonNegativeInt, model_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    NonNegativeInt,
+    field_validator,
+    model_validator,
+)
 
 from aiperf.common.enums import RunCheckStatus
 from aiperf.common.finite import FiniteFloat
@@ -90,6 +96,11 @@ class CheckLevels(AIPerfBaseModel):
     invalid_above: FiniteFloat | None = Field(
         default=None, description="The run is invalid when the value is above this."
     )
+    field_required: bool = Field(
+        default=False,
+        description="The run is invalid, not only flagged, when the server does not report the field the check "
+        "reads.",
+    )
     min_count: NonNegativeInt = Field(
         default=0,
         description="Grade only when the check counts at least this many: for the cap checks, capped replies. "
@@ -111,6 +122,12 @@ class CheckLevels(AIPerfBaseModel):
                 f"levels out of order: invalid_below <= flag_below <= flag_above <= invalid_above, got {order}"
             )
         return self
+
+    @property
+    def grades(self) -> bool:
+        """Whether the check can flag or invalidate at all: a model's file may leave a check with no level."""
+        stated = (self.flag_below, self.flag_above, self.invalid_below, self.invalid_above)  # fmt: skip
+        return self.field_required or any(level is not None for level in stated)
 
     def status(self, value: float) -> RunCheckStatus:
         """Grade a value against the levels."""
@@ -139,6 +156,8 @@ class CheckLevels(AIPerfBaseModel):
         ]
         if self.min_count:
             words.append(f"from {self.min_count} capped replies")
+        if self.field_required:
+            words.append("fail when not reported")
         return ", ".join(words)
 
 
@@ -153,12 +172,21 @@ class RunCheck(AIPerfBaseModel):
 
     name: str = Field(description="Check identifier, e.g. 'replies_at_cap'.")
     status: RunCheckStatus = Field(
-        description="ok, warn, fail, or unavailable when the run lacks the data."
+        description="ok, warn or fail; not_reported when the server left out a field the check reads, which is a "
+        "flag; not_applicable when the check cannot apply to the run."
     )
     value: FiniteFloat | None = Field(
         default=None,
-        description="The figure the limits apply to. None when unavailable.",
+        description="The figure the limits apply to. None when not reported or not applicable.",
     )
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def _read_older_status(cls, status: object) -> object:
+        """Read 'unavailable', which older results files hold, as not applicable: it carried no flag."""
+        older = isinstance(status, str) and status.lower() == "unavailable"
+        return "not_applicable" if older else status
+
     limits: str = Field(description="The warn and fail limits, in words.")
     detail: str = Field(description="What was measured, with the counts behind it.")
 

@@ -113,7 +113,7 @@ def check_acceptance_length(
     endpoints_configured: list[str],
     endpoints_reachable: list[str],
 ) -> RunCheck:
-    """Warn when neither the server's metrics nor its replies give an acceptance length."""
+    """Flag as not reported when neither the server's metrics nor its replies give an acceptance length."""
     found = [(per_request_length, "per-request stats")] if per_request_length else []
     summaries = server_metrics_results and server_metrics_results.endpoint_summaries
     for summary in (summaries or {}).values():
@@ -159,8 +159,8 @@ def check_acceptance_length(
         detail = f"Server metrics from {reachable} had no acceptance-length series, and no reply carried one."
     return RunCheck(
         name="acceptance_length",
-        status=RunCheckStatus.OK if found else RunCheckStatus.WARN,
+        status=RunCheckStatus.OK if found else RunCheckStatus.NOT_REPORTED,
         value=length,
-        limits="warn when missing",
+        limits="flag when not reported",
         detail=detail,
     )

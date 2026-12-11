@@ -83,13 +83,20 @@ def is_capped(row: RequestRow) -> bool:
     return reply_capped(row.output_tokens, row.max_tokens, row.finish_reason)
 
 
-def _graded(name: str, value: float | None, levels: CheckLevels, *, unit: str, detail: str, counted: int | None = None) -> RunCheck:  # fmt: skip
+NOT_REPORTED, NOT_APPLICABLE = (
+    RunCheckStatus.NOT_REPORTED,
+    RunCheckStatus.NOT_APPLICABLE,
+)
+
+
+def _graded(name: str, value: float | None, levels: CheckLevels, *, unit: str, detail: str, counted: int | None = None, missing: RunCheckStatus = NOT_APPLICABLE) -> RunCheck:  # fmt: skip
     """Grade a value against a check's levels.
 
-    Unavailable when there is no value. Passed when the check counts fewer than its minimum.
+    With no value the check is ``missing``: not applicable, or not reported when the server left out the field it
+    reads. Passed when the check counts fewer than its minimum.
     """
     if value is None:
-        status = RunCheckStatus.UNAVAILABLE
+        status = _unreported(levels) if missing == NOT_REPORTED else missing
     elif counted is not None and counted < levels.min_count:
         status = RunCheckStatus.OK
         if counted:
@@ -105,10 +112,15 @@ def _graded(name: str, value: float | None, levels: CheckLevels, *, unit: str, d
     )
 
 
-def _share(name: str, part: float, whole: float, levels: CheckLevels, *, detail: str, counted: int | None = None) -> RunCheck:  # fmt: skip
-    """Grade ``part`` as a percentage of ``whole``; unavailable when there is no whole."""
+def _unreported(levels: CheckLevels) -> RunCheckStatus:
+    """A field the server left out is a flag, and invalid where the model's settings require the field."""
+    return RunCheckStatus.FAIL if levels.field_required else NOT_REPORTED
+
+
+def _share(name: str, part: float, whole: float, levels: CheckLevels, *, detail: str, counted: int | None = None, missing: RunCheckStatus = NOT_APPLICABLE) -> RunCheck:  # fmt: skip
+    """Grade ``part`` as a percentage of ``whole``; missing when there is no whole."""
     value = 100 * part / whole if whole else None
-    return _graded(name, value, levels, unit="%", detail=detail, counted=counted)
+    return _graded(name, value, levels, unit="%", detail=detail, counted=counted, missing=missing)  # fmt: skip
 
 
 def check_output_vs_recorded(
@@ -139,7 +151,8 @@ def check_replies_at_cap(
         f"{len(capped):,.0f} of {len(replies):,.0f} {noun} ran until their cap; the recording reached it "
         f"on {recording_capped:,.0f} of those turns."
     )
-    return _share("replies_at_cap", len(capped), len(replies), levels, detail=detail, counted=len(capped))  # fmt: skip
+    check = _share("replies_at_cap", len(capped), len(replies), levels, detail=detail, counted=len(capped))  # fmt: skip
+    return _needing_finish_reasons(check, replies, levels)
 
 
 def check_output_in_capped_replies(
@@ -152,7 +165,23 @@ def check_output_in_capped_replies(
     detail = (
         f"{capped_output:,.0f} of {output:,.0f} output tokens were in capped replies."
     )
-    return _share("output_in_capped_replies", capped_output, output, levels, detail=detail, counted=len(capped))  # fmt: skip
+    check = _share("output_in_capped_replies", capped_output, output, levels, detail=detail, counted=len(capped))  # fmt: skip
+    return _needing_finish_reasons(check, replies, levels)
+
+
+def _needing_finish_reasons(
+    check: RunCheck, replies: list[RequestRow], levels: CheckLevels
+) -> RunCheck:
+    """A passed cap check, as not reported when no reply carried a finish reason.
+
+    The finish reason is how a cap the server applied below the one sent shows. With none on any reply, a pass
+    says only that no reply reached the cap sent.
+    """
+    reported = any(row.finish_reason is not None for row in replies)
+    if check.status != RunCheckStatus.OK or reported or not replies:
+        return check
+    detail = f"{check.detail} No reply carried a finish reason, so a cap the server applied itself would not show."
+    return check.model_copy(update={"status": _unreported(levels), "detail": detail})
 
 
 def check_looping_replies(
@@ -227,20 +256,37 @@ def check_time_after_last_content(
 def check_prompt_vs_recorded(
     replies: list[RequestRow], levels: CheckLevels
 ) -> RunCheck:
-    """The server's prompt token count against the recording's, summed over the requests that have both."""
-    compared = [row for row in replies if row.recorded_input and row.prompt_tokens is not None]  # fmt: skip
-    served = sum(row.prompt_tokens for row in compared)
-    recorded = sum(row.recorded_input for row in compared)
+    """The server's prompt token count against the recording's, summed over the replies with a recorded size.
+
+    A reply with no prompt count adds none, so a server that reports it on a few replies falls short. With no
+    count on any reply, the check is not reported.
+    """
+    with_recorded = [row for row in replies if row.recorded_input]
+    uncounted = sum(row.prompt_tokens is None for row in with_recorded)
+    served = sum(row.prompt_tokens or 0 for row in with_recorded)
+    recorded = sum(row.recorded_input for row in with_recorded)
     detail = f"{served:,.0f} prompt tokens against {recorded:,.0f} recorded."
+    if uncounted:
+        detail += f" The server reported no prompt token count on {uncounted:,.0f} of {len(with_recorded):,.0f} replies."
+    if with_recorded and uncounted == len(with_recorded):
+        return _graded("prompt_vs_recorded", None, levels, unit="%", detail=detail, missing=NOT_REPORTED)  # fmt: skip
     return _share("prompt_vs_recorded", served - recorded, recorded, levels, detail=detail)  # fmt: skip
 
 
 def check_failed_requests(requests: list[RequestRow], levels: CheckLevels) -> RunCheck:
-    """Share of requests that failed or overflowed the context, measured or not."""
+    """Share of requests that failed, overflowed the context or came back with no token count, measured or not.
+
+    A reply with no token count cannot be counted in any figure or check, so it is no better than a failure.
+    Counting it stops a server passing the checks on the few replies it reports usage for.
+    """
     failed = sum(row.failed for row in requests)
     overflowed = sum(row.context_overflow for row in requests)
-    detail = f"{failed:,.0f} of {len(requests):,.0f} requests failed, {overflowed:,.0f} on context overflow."
-    return _share("failed_requests", failed, len(requests), levels, detail=detail)
+    uncounted = sum(not row.failed and not row.replied for row in requests)
+    detail = (
+        f"{failed + uncounted:,.0f} of {len(requests):,.0f} requests failed: {overflowed:,.0f} on context overflow, "
+        f"and {uncounted:,.0f} that succeeded with no token count."
+    )
+    return _share("failed_requests", failed + uncounted, len(requests), levels, detail=detail)  # fmt: skip
 
 
 def check_burst_delivery(
@@ -276,18 +322,23 @@ def check_burst_delivery(
 
 
 def check_reasoning_share(replies: list[RequestRow], levels: CheckLevels) -> RunCheck:
-    """Reasoning tokens as a share of output tokens, over the replies whose server reported a reasoning count.
+    """Reasoning tokens, by the server's count, as a share of output tokens.
 
     A model that reasons and is served with reasoning off, or with its reasoning not told apart from its answer,
-    reads near zero and passes every other check.
+    reads near zero and passes every other check. A reply with no reasoning count adds none, so a count on a few
+    replies does not pass the floor. With no count on any reply the check is not reported for a model that has a
+    floor, and does not apply to a model with none.
     """
     reported = [row for row in replies if row.reasoning_tokens is not None]
     reasoning = sum(row.reasoning_tokens for row in reported)
-    output = sum(row.output_tokens for row in reported)
+    output = sum(row.output_tokens for row in replies)
     detail = (
-        f"{reasoning:,.0f} of {output:,.0f} output tokens were reasoning, on the {len(reported):,.0f} of "
-        f"{len(replies):,.0f} replies whose server reported a reasoning count."
+        f"{reasoning:,.0f} of {output:,.0f} output tokens were reasoning; the server reported a reasoning count "
+        f"on {len(reported):,.0f} of {len(replies):,.0f} replies."
     )
+    if not reported:
+        missing = NOT_REPORTED if replies and levels.grades else NOT_APPLICABLE
+        return _graded("reasoning_share", None, levels, unit="%", detail=detail, missing=missing)  # fmt: skip
     return _share("reasoning_share", reasoning, output, levels, detail=detail)
 
 
@@ -358,10 +409,15 @@ def check_first_token_wait(
 
 
 def reply_checks(
-    replies: list[RequestRow], levels: dict[str, CheckLevels], noun: str
+    successes: list[RequestRow], levels: dict[str, CheckLevels], noun: str
 ) -> list[RunCheck]:
-    """The checks that grade a set of replies turn by turn."""
-    return [
+    """The checks that grade a set of successful requests turn by turn.
+
+    They count the replies that carry an output token count. When requests succeeded and none carries one, the
+    server reported no token usage, and every one of these checks is not reported.
+    """
+    replies = [row for row in successes if row.replied]
+    checks = [
         check_output_vs_recorded(replies, levels["output_vs_recorded"]),
         check_replies_at_cap(replies, levels["replies_at_cap"], noun),
         check_output_in_capped_replies(replies, levels["output_in_capped_replies"]),
@@ -371,6 +427,23 @@ def reply_checks(
         check_burst_delivery(replies, levels["burst_delivery"], noun),
         check_reasoning_share(replies, levels["reasoning_share"]),
     ]
+    if replies or not successes:
+        return checks
+    return [_without_usage(check, levels, len(successes), noun) for check in checks]
+
+
+def _without_usage(
+    check: RunCheck, levels: dict[str, CheckLevels], successes: int, noun: str
+) -> RunCheck:
+    """A check that reads token counts, as not reported: requests succeeded and none carried a token count.
+
+    A check the model's settings give no level stays as it is: it could not have flagged the run.
+    """
+    if not levels[check.name].grades:
+        return check
+    why = f"The server reported no token usage on the {successes:,.0f} {noun}, which this check needs."
+    status = _unreported(levels[check.name])
+    return check.model_copy(update={"status": status, "value": None, "detail": why})
 
 
 def request_checks(
@@ -387,9 +460,12 @@ def request_checks(
     """
     window = loop_run.window if loop_run else None
     requests = [row for row in rows if not row.cancelled]
-    replies = [row for row in requests if row.measured and row.replied]
-    checks = reply_checks(replies, levels, SLICE_REPLIES)
+    successes = [row for row in requests if row.measured and not row.failed]
+    replies = [row for row in successes if row.replied]
+    checks = reply_checks(successes, levels, SLICE_REPLIES)
     collapse = check_throughput_collapse(requests, replies, window, levels["throughput_collapse"])  # fmt: skip
+    if successes and not replies:
+        collapse = _without_usage(collapse, levels, len(successes), SLICE_REPLIES)
     checks.insert(4, collapse)
     return [
         *checks,
@@ -413,13 +489,15 @@ def all_traffic_checks(
     window = loop_run.window if loop_run else None
     if window is None:
         return []
-    replies = [
+    successes = [
         row
         for row in rows
-        if row.replied and not row.cancelled and waiting_inside(row, window) is not None
+        if not row.failed
+        and not row.cancelled
+        and waiting_inside(row, window) is not None
     ]
     return [
-        *reply_checks(replies, levels, ALL_TRAFFIC_REPLIES),
+        *reply_checks(successes, levels, ALL_TRAFFIC_REPLIES),
         check_completion_in_window(rows, loop_run, levels["completion"]),
     ]
 

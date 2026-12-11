@@ -816,8 +816,10 @@ class RunCheckStatus(CaseInsensitiveStrEnum):
     OK = "ok"
     WARN = "warn"
     FAIL = "fail"
-    UNAVAILABLE = "unavailable"
-    """The run lacks the data the check needs."""
+    NOT_REPORTED = "not_reported"
+    """The server left out a field the check reads. A flag: leaving a field out must not get a run past a check."""
+    NOT_APPLICABLE = "not_applicable"
+    """The check cannot apply to this run, such as a share of replies in a run with none. Not a flag."""
 
 
 class RandomCorpusStyle(CaseInsensitiveStrEnum):

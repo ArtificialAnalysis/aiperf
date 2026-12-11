@@ -15,13 +15,15 @@ STATUS_STYLES = {
     RunCheckStatus.OK: "green",
     RunCheckStatus.WARN: "bold yellow",
     RunCheckStatus.FAIL: "bold red",
-    RunCheckStatus.UNAVAILABLE: "dim",
+    # A field the server left out is a flag, like a warning.
+    RunCheckStatus.NOT_REPORTED: "bold yellow",
+    RunCheckStatus.NOT_APPLICABLE: "dim",
 }
 
 
 def _status_cell(check: RunCheck) -> str:
     style = STATUS_STYLES[check.status]
-    return f"[{style}]{check.status.upper()}[/{style}]"
+    return f"[{style}]{check.status.replace('_', ' ').upper()}[/{style}]"
 
 
 def _all_traffic_cell(check: RunCheck, twin: RunCheck | None) -> str:
