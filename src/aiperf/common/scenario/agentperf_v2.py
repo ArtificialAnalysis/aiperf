@@ -30,6 +30,7 @@ AGENTPERF_V2 = ScenarioSpec(
             failures_in_a_row_per_user=2,
             span_seconds=120,
             span_min_requests=20,
+            span_min_requests_per_user=2,
             span_failed_share=0.5,
         ),
         set_hours=(16, 32, 64),

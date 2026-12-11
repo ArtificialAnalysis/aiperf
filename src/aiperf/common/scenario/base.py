@@ -30,7 +30,14 @@ class DeadServerStop(AIPerfBaseModel):
         description="The run also stops when too large a share of the requests that ended in a span this long failed.",
     )
     span_min_requests: int = Field(
-        ge=1, description="Requests that must end in a span before it is judged."
+        ge=1,
+        description="Requests that must end in a span before it is judged, or span_min_requests_per_user times the "
+        "users if that is larger.",
+    )
+    span_min_requests_per_user: int = Field(
+        ge=0,
+        description="Requests per user that must end in a span before it is judged, so that failing every request "
+        "in flight at once, about 1.5 per user at most, cannot stop the run.",
     )
     span_failed_share: float = Field(
         gt=0,

@@ -13,6 +13,9 @@ class DeadServerWatch:
         self.in_a_row_limit = max(
             rules.failures_in_a_row, rules.failures_in_a_row_per_user * users
         )
+        self.span_min_requests = max(
+            rules.span_min_requests, rules.span_min_requests_per_user * users
+        )
         self.in_a_row = 0
         # (end time in seconds, failed) for each request that ended inside the span
         self.span: deque[tuple[float, bool]] = deque()
@@ -31,7 +34,7 @@ class DeadServerWatch:
             return f"{self.in_a_row} requests in a row failed, more than {self.in_a_row_limit}"
         ended = len(self.span)
         if (
-            ended >= rules.span_min_requests
+            ended >= self.span_min_requests
             and self.span_failures > rules.span_failed_share * ended
         ):
             return (

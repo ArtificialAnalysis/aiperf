@@ -178,7 +178,8 @@ async def test_observe_credit_return_every_request_failing_stops_run_as_dead_ser
 ):
     strategy = make_loop_strategy()
 
-    for _ in range(20):
+    # One more than either rule needs at two lanes; returns after the stop are not counted.
+    for _ in range(21):
         strategy.observe_credit_return(make_return(), failed=True)
     await strategy._stop_task
 
@@ -197,3 +198,27 @@ async def test_observe_credit_return_requests_cut_off_by_client_are_not_counted(
 
     strategy.credit_issuer.stop_issuing.assert_not_called()
     assert strategy.loop_slice_times().run_stop is None
+
+
+@pytest.mark.asyncio
+async def test_observe_credit_return_credit_that_sent_no_request_is_not_counted() -> (
+    None
+):
+    strategy = make_loop_strategy()
+    never_sent = Credit(
+        id=0,
+        phase=CreditPhase.PROFILING,
+        conversation_id="session-0",
+        x_correlation_id="some-request",
+        turn_index=1,
+        num_turns=4,
+        issued_at_ns=0,
+        no_request=True,
+    )
+
+    for _ in range(10):
+        strategy.observe_credit_return(make_return(), failed=True)
+    strategy.observe_credit_return(never_sent, failed=False)
+
+    assert strategy._dead_server_watch.in_a_row == 10
+    assert len(strategy._dead_server_watch.span) == 10

@@ -1023,8 +1023,13 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         A failed first request lets the lane's requests through the hold until its next root request is sent.
         Stops the run once failed requests show the server is dead."""
         self.credit_issuer.replay_gate.complete(credit)
-        # A request the client cut off says nothing about the server.
-        if self._dead_server_watch is not None and not cancelled:
+        # A request the client cut off, or never sent, says nothing about the server.
+        if (
+            self._dead_server_watch is not None
+            and self.run_stop is None
+            and not cancelled
+            and not credit.no_request
+        ):
             seen = self._dead_server_watch.observe(failed, time.monotonic())
             if seen is not None:
                 self.stop_run(
