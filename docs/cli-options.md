@@ -40,6 +40,10 @@ Expand a sweep config and print the resulting variations.
 
 Validate an AIPerf config file.
 
+### [`grade`](#aiperf-grade)
+
+Recompute a loop run's figures from the files it exported.
+
 ### [`kube init`](#aiperf-kube-init)
 
 Generate a starter configuration template
@@ -387,6 +391,28 @@ Loads the config through the same pipeline as `aiperf profile`, surfacing fatal 
 ### `--config-file` `<str>` _(Required)_
 
 Path to an AIPerf YAML config to validate.
+
+<hr/>
+
+## `aiperf grade`
+
+Recompute a loop run's figures from the files it exported.
+
+Reads ``profile_export.jsonl`` and the measuring window in ``profile_export_aiperf.json``, and prints pooled speed as JSON. The run computes the figure the same way, from the same file, so the two agree.
+
+**Examples:**
+
+```bash
+aiperf grade ./results/kimi-k3.1-pro-c16/
+```
+
+### `--artifact-dir` `<str>` _(Required)_
+
+The run's artifact directory.
+
+### `--profile-export-prefix` `<str>`
+
+The run's --profile-export-prefix, if it set one.
 
 <hr/>
 

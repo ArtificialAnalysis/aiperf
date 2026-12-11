@@ -96,6 +96,9 @@ Every other request field comes from the dataset, such as each turn's `max_token
 streaming. Any other field is refused in the same way, unless `--unsafe-override`. So is an endpoint type other than
 `chat`.
 
+The run must write its per-request file, `profile_export.jsonl`, because its figures are worked out from that file. So
+`--export-level summary` is refused in the same way.
+
 Each request carries the recording's reasoning settings and the `max_tokens` written on its turn in the dataset. Your
 server must reason as the recording did, or replies come out much shorter: if it needs another switch to think, pass it
 with `--extra-inputs`, for example `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. A field the
@@ -149,6 +152,17 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   if that came later.
 - `measuring_start_s` in `profile_export_aiperf.json` is the time from the run's first request to the start of
   measuring. aiperf also prints it, in minutes, under the Run Checks table.
+- `pooled_speed` in `profile_export_aiperf.json` is the speed each user gets: total output tokens, reasoning included,
+  divided by the total time users spent waiting on the model, from sending each request to the end of its reply. So
+  time to first token counts, a failed request counts its waiting with no tokens, and a user with two requests in
+  flight counts both. It is given on two counts:
+  - `slice_requests`: each user's measured requests, each one whole;
+  - `all_traffic`: every request in flight inside the measuring window, clipped to it, the requests users send past
+    their slices included. A reply's tokens are spread evenly from its first token to its end.
+
+  `agents` gives each user's tokens, waiting and requests on both counts. aiperf prints both speeds under the Run Checks
+  table. `aiperf grade <artifact dir>` recomputes them from `profile_export.jsonl` and the window in
+  `profile_export_aiperf.json`, which is how the run computes them.
 - `loop_run` in `profile_export_aiperf.json` holds what the figures need besides the per-request records: `lanes`, the
   number of users; `window`, when measuring started and ended (`start_ns`, `end_ns`, as Unix time in nanoseconds) and
   what ended it (`ended_by`: `time`, `slices`, `stop` or `run_limit`); and `idle_skips`, each stretch of idle time the

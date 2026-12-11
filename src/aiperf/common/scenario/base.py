@@ -178,6 +178,11 @@ class ScenarioSpec(AIPerfBaseModel):
             "submission_valid=true."
         ),
     )
+    require_request_records: bool = Field(
+        default=False,
+        description="Require the per-request file (export level records or raw): the run's figures are worked out "
+        "from it.",
+    )
     forbid_input_truncation: bool = Field(
         description=(
             "Reject client-side input-length truncation. Currently checks "

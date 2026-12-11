@@ -41,6 +41,7 @@ from aiperf.common.models.error_models import ErrorDetails, ErrorDetailsCount
 from aiperf.common.models.export_models import JsonMetricResult, TelemetryExportData
 from aiperf.common.models.loop_slice_times import LoopRun
 from aiperf.common.models.model_endpoint_info import ModelEndpointInfo
+from aiperf.common.models.pooled_speed_models import PooledSpeed
 from aiperf.common.models.run_check_models import (
     RunCheck,
     RunDiagnostics,
@@ -579,6 +580,10 @@ class ProfileResults(AIPerfBaseModel):
     loop_run: LoopRun | None = Field(
         default=None,
         description="For a loop scenario, the run's lanes, measuring window and idle skips.",
+    )
+    pooled_speed: PooledSpeed | None = Field(
+        default=None,
+        description="For a loop scenario, total output tokens divided by the time users spent waiting on the model.",
     )
     run_diagnostics: RunDiagnostics | None = Field(
         default=None,

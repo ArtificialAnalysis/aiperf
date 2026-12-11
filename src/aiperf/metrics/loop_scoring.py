@@ -1,0 +1,156 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""A loop run's figures, worked out from its exported per-request records alone.
+
+The run computes its figures by reading back the file it wrote, so anyone holding that file and the results file
+gets the same figures with the same code.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import orjson
+
+from aiperf.common.constants import NANOS_PER_SECOND
+from aiperf.common.models.loop_slice_times import MeasuringWindow
+from aiperf.common.models.pooled_speed_models import (
+    AgentSpeed,
+    PooledSpeed,
+    SpeedCount,
+)
+
+_NANOS_PER_UNIT = {"ns": 1, "us": 1_000, "ms": 1_000_000, "s": NANOS_PER_SECOND, "sec": NANOS_PER_SECOND}  # fmt: skip
+
+
+@dataclass(slots=True, frozen=True)
+class RequestRow:
+    """One profiling request, as profile_export.jsonl records it. Times are wall clock nanoseconds."""
+
+    lane: int | None
+    measured: bool
+    """In its lane's slice after measuring started; False for a request sent for load."""
+    start_ns: int
+    end_ns: int
+    first_token_ns: int | None
+    """When the first token arrived; None when none did."""
+    output_tokens: float
+    """Output tokens the reply carried; 0 for a failed request."""
+    failed: bool
+
+    @classmethod
+    def from_export(cls, row: dict[str, Any]) -> RequestRow | None:
+        """Read one line of profile_export.jsonl; None for a request outside the profiling phase."""
+        metadata, metrics = row["metadata"], row.get("metrics") or {}
+        if metadata.get("benchmark_phase") != "profiling":
+            return None
+        failed = row.get("error") is not None
+        first_token = None if failed else metrics.get("time_to_first_token")
+        output = None if failed else metrics.get("output_sequence_length")
+        start_ns = metadata["request_start_ns"]
+        return cls(
+            lane=metadata.get("slice_lane")
+            if metadata.get("lane") is None
+            else metadata["lane"],
+            measured=not metadata.get("outside_slice", False),
+            start_ns=start_ns,
+            end_ns=max(metadata["request_end_ns"], start_ns),
+            first_token_ns=None
+            if first_token is None
+            else start_ns
+            + round(first_token["value"] * _NANOS_PER_UNIT[first_token["unit"]]),
+            output_tokens=float(output["value"]) if output else 0.0,
+            failed=failed,
+        )
+
+
+def read_request_rows(path: Path) -> Iterator[RequestRow]:
+    """Every profiling request in a profile_export.jsonl file."""
+    with path.open("rb") as file:
+        for line in file:
+            if line.strip() and (row := RequestRow.from_export(orjson.loads(line))):
+                yield row
+
+
+class _Tally:
+    """Running totals for one set of requests."""
+
+    __slots__ = ("requests", "tokens", "waiting_ns")
+
+    def __init__(self) -> None:
+        self.tokens, self.waiting_ns, self.requests = 0.0, 0.0, 0
+
+    def add(self, tokens: float, waiting_ns: float) -> None:
+        self.tokens += tokens
+        self.waiting_ns += waiting_ns
+        self.requests += 1
+
+    def count(self) -> SpeedCount:
+        waiting_s = self.waiting_ns / NANOS_PER_SECOND
+        return SpeedCount(
+            output_tokens=self.tokens,
+            waiting_s=waiting_s,
+            requests=self.requests,
+            tokens_per_second=self.tokens / waiting_s if waiting_s > 0 else None,
+        )
+
+
+def tokens_inside(row: RequestRow, start_ns: int, end_ns: int) -> float:
+    """The row's output tokens that fall inside [start_ns, end_ns], spreading them evenly from its first token to
+    its end. Only the times the export keeps are needed for that."""
+    if row.first_token_ns is None:
+        return 0.0
+    if row.end_ns <= row.first_token_ns:
+        return row.output_tokens if start_ns <= row.first_token_ns <= end_ns else 0.0
+    inside_ns = min(row.end_ns, end_ns) - max(row.first_token_ns, start_ns)
+    return row.output_tokens * max(0, inside_ns) / (row.end_ns - row.first_token_ns)
+
+
+def pooled_speed(
+    rows: Iterable[RequestRow], window: MeasuringWindow | None
+) -> PooledSpeed:
+    """Pooled speed on both counts, with each lane's share.
+
+    Slice requests only: each lane's measured requests, whole. All traffic: every request in flight inside the
+    measuring window, clipped to it. When a lane has several requests in flight at once, each one's waiting counts.
+    """
+    slice_total, all_total = _Tally(), _Tally()
+    slice_by_lane: dict[int, _Tally] = defaultdict(_Tally)
+    all_by_lane: dict[int, _Tally] = defaultdict(_Tally)
+    for row in rows:
+        if row.measured:
+            waiting_ns = row.end_ns - row.start_ns
+            slice_total.add(row.output_tokens, waiting_ns)
+            if row.lane is not None:
+                slice_by_lane[row.lane].add(row.output_tokens, waiting_ns)
+        if window is None:
+            continue
+        waiting_ns = min(row.end_ns, window.end_ns) - max(row.start_ns, window.start_ns)
+        # A request that only touches the window's edge still counts when it lies wholly at an instant inside it.
+        if waiting_ns < 0 or (waiting_ns == 0 and row.end_ns > row.start_ns):
+            continue
+        tokens = tokens_inside(row, window.start_ns, window.end_ns)
+        all_total.add(tokens, waiting_ns)
+        if row.lane is not None:
+            all_by_lane[row.lane].add(tokens, waiting_ns)
+    return PooledSpeed(
+        slice_requests=slice_total.count(),
+        all_traffic=None if window is None else all_total.count(),
+        agents=[
+            AgentSpeed(
+                lane=lane,
+                slice_requests=slice_by_lane[lane].count(),
+                all_traffic=None if window is None else all_by_lane[lane].count(),
+            )
+            for lane in sorted(slice_by_lane.keys() | all_by_lane.keys())
+        ],
+    )
+
+
+def score_export(requests_file: Path, window: MeasuringWindow | None) -> PooledSpeed:
+    """Pooled speed of a run, from its profile_export.jsonl and the measuring window in its results file."""
+    return pooled_speed(read_request_rows(requests_file), window)

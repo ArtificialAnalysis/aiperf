@@ -271,6 +271,7 @@ class MetricsJsonExporter(MetricsBaseExporter):
         )
         export_data.run_stop = getattr(self._results, "run_stop", None)
         export_data.loop_run = getattr(self._results, "loop_run", None)
+        export_data.pooled_speed = getattr(self._results, "pooled_speed", None)
         export_data.run_diagnostics = getattr(self._results, "run_diagnostics", None)
 
     def _prepare_metrics_for_json(
