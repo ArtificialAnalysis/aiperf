@@ -2501,8 +2501,9 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             AccumulatorType.RUN_CHECKS
         )
         runs_checks = isinstance(run_checks_accumulator, RunChecksAccumulator)
-        # After the stream exporters are flushed: the checks are graded from the file they wrote.
-        score = await RecordsManager._score_run(self) if runs_checks else None
+        # After the stream exporters are flushed: the figures and checks come from the file they wrote.
+        scores = runs_checks or self.loop_run is not None
+        score = await RecordsManager._score_run(self) if scores else None
         run_checks = None
         if runs_checks:
             run_checks = (

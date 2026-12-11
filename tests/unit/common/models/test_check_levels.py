@@ -44,3 +44,16 @@ def test_in_words_names_the_levels_that_apply(
     levels: CheckLevels, unit: str, words: str
 ) -> None:
     assert levels.in_words(unit) == words
+
+
+@pytest.mark.parametrize(
+    "levels",
+    [
+        param({"flag_above": 2, "invalid_above": 1}, id="invalid-inside-flag"),
+        param({"flag_below": 5, "flag_above": 1}, id="low-side-over-high-side"),
+        param({"invalid_below": -1, "flag_below": -3}, id="invalid-inside-flag-on-the-low-side"),
+    ],
+)  # fmt: skip
+def test_levels_out_of_order_are_refused(levels: dict[str, float]) -> None:
+    with pytest.raises(ValueError, match="out of order"):
+        CheckLevels(**levels)

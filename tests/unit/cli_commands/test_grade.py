@@ -1,0 +1,131 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+from pathlib import Path
+from typing import Any
+
+import orjson
+import pytest
+
+from aiperf.cli_commands.grade import grade
+from aiperf.common.enums import RunCheckStatus
+from aiperf.common.models.export_models import JsonExportData
+from aiperf.common.models.run_check_models import RunCheck
+
+S = 1_000_000_000
+REPLY = {
+    "metadata": {
+        "benchmark_phase": "profiling",
+        "lane": 0,
+        "outside_slice": False,
+        "request_start_ns": 10 * S,
+        "request_end_ns": 12 * S,
+    },
+    "metrics": {
+        "time_to_first_token": {"value": 500.0, "unit": "ms"},
+        "output_sequence_length": {"value": 100, "unit": "tokens"},
+    },
+}
+
+
+def stored_check(name: str, status: RunCheckStatus) -> RunCheck:
+    return RunCheck(name=name, status=status, limits="", detail="As the run left it.")
+
+
+def write_run(
+    directory: Path, checks: list[RunCheck], reasons: list[str], rows: bytes
+) -> None:
+    """A run's two exported files: its results, with the verdict it reached, and its per-request records."""
+    results = JsonExportData(
+        run_checks=checks,
+        metadata={
+            "scenario": "agentperf-v2",
+            "submission_valid": not reasons,
+            "submission_invalid_reasons": reasons,
+        },
+    )
+    (directory / "profile_export_aiperf.json").write_bytes(
+        orjson.dumps(results.model_dump(mode="json", exclude_none=True))
+    )
+    (directory / "profile_export.jsonl").write_bytes(rows)
+
+
+def graded(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
+    return orjson.loads(capsys.readouterr().out)
+
+
+def test_grade_healthy_run_is_a_valid_submission(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_run(tmp_path, checks=[], reasons=[], rows=orjson.dumps(REPLY) + b"\n")
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    assert verdict["submission_valid"] is True
+    assert verdict["pooled_speed"]["slice_requests"]["requests"] == 1
+
+
+def test_grade_carries_over_what_the_per_request_file_cannot_give(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    checks = [
+        # Graded again from the file, where no request failed.
+        stored_check("failed_requests", RunCheckStatus.FAIL),
+        # Read from the server's metrics during the run.
+        stored_check("acceptance_length", RunCheckStatus.WARN),
+    ]
+    reasons = ["run_check_failed:failed_requests", "run_stopped:dead_server"]
+    write_run(tmp_path, checks, reasons, rows=orjson.dumps(REPLY) + b"\n")
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    statuses = {check["name"]: check["status"] for check in verdict["run_checks"]}
+    assert statuses["failed_requests"] == "ok"
+    assert statuses["acceptance_length"] == "warn"
+    assert verdict["submission_invalid_reasons"] == ["run_stopped:dead_server"]
+    assert verdict["submission_valid"] is False
+
+
+def test_grade_file_the_run_found_short_of_records_stays_invalid(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The rows that survived a failed write look healthy on their own.
+    checks = [stored_check("request_records", RunCheckStatus.FAIL)]
+    reasons = ["run_check_failed:request_records"]
+    write_run(tmp_path, checks, reasons, rows=orjson.dumps(REPLY) + b"\n")
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    assert verdict["submission_invalid_reasons"] == ["run_check_failed:request_records"]
+    assert verdict["submission_valid"] is False
+
+
+def test_grade_per_request_file_that_cannot_be_read_exits_with_a_message(
+    tmp_path: Path,
+) -> None:
+    write_run(tmp_path, checks=[], reasons=[], rows=b"{not json\n")
+
+    with pytest.raises(SystemExit, match="Could not read"):
+        grade(tmp_path)
+
+
+def test_grade_directory_with_no_run_exits_with_a_message(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="Not a run's artifact directory"):
+        grade(tmp_path)
+
+
+def test_grade_uses_the_levels_of_the_runs_model(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_run(tmp_path, checks=[], reasons=[], rows=orjson.dumps(REPLY) + b"\n")
+    results_file = tmp_path / "profile_export_aiperf.json"
+    results = orjson.loads(results_file.read_bytes())
+    results["metadata"]["dataset"] = {"hf_subset": "kimi-k3.1-pro/sets"}
+    results_file.write_bytes(orjson.dumps(results))
+
+    grade(tmp_path)
+
+    limits = {check["name"]: check["limits"] for check in graded(capsys)["run_checks"]}
+    assert limits["replies_at_cap"].startswith("warn > 0.05%")
