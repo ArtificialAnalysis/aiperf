@@ -112,7 +112,8 @@ an invalid submission, and aiperf exits with code 1. `AIPERF_LOOP_MEASURE_WAIT_C
 
 A run also stops, in the same way, when failed requests show the server is dead: more than 20 requests fail in a row,
 or more than 2 × `N` if that is larger; or more than half of the requests that ended in any 2 minutes failed, with at
-least 20 ending. Requests that overflow the context count as failed. Requests cut off by aiperf itself are not counted.
+least 20 ending, or 2 × `N` if that is larger. Requests that overflow the context count as failed. Requests cut off by
+aiperf itself are not counted.
 
 Your server's and router's own time limits decide whether a slow start shows as long waits or as failed requests, so
 state them with each submission: for example a router's request timeout, or the timeouts between prefill and decode

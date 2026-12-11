@@ -13,6 +13,7 @@ IN_A_ROW_ONLY = DeadServerStop(
     failures_in_a_row_per_user=2,
     span_seconds=120,
     span_min_requests=NEVER,
+    span_min_requests_per_user=0,
     span_failed_share=0.5,
 )
 SPAN_ONLY = DeadServerStop(
@@ -20,6 +21,7 @@ SPAN_ONLY = DeadServerStop(
     failures_in_a_row_per_user=0,
     span_seconds=120,
     span_min_requests=20,
+    span_min_requests_per_user=2,
     span_failed_share=0.5,
 )
 
@@ -83,3 +85,21 @@ def test_observe_span_forgets_requests_that_ended_before_it() -> None:
     seen = observe_all(watch, [True] * 5, at_s=121.0)
 
     assert seen == [None] * 5
+
+
+@pytest.mark.parametrize(
+    "users, minimum",
+    [
+        param(4, 20, id="few-users-keep-the-floor"),
+        param(64, 128, id="many-users-raise-the-minimum"),
+    ],
+)  # fmt: skip
+def test_observe_span_is_judged_only_once_enough_requests_ended_for_the_users(
+    users: int, minimum: int
+) -> None:
+    watch = DeadServerWatch(SPAN_ONLY, users=users)
+
+    seen = observe_all(watch, [True] * minimum)
+
+    assert seen[:-1] == [None] * (minimum - 1)
+    assert seen[-1] is not None

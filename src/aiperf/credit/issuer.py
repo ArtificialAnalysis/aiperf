@@ -273,11 +273,9 @@ class CreditIssuer:
         self._progress.freeze_sent_counts()
         self._progress.all_credits_sent_event.set()
 
-    async def stop_phase(self) -> None:
-        """End the phase now: stops issuing and cancels every in-flight credit. The phase then completes as usual,
-        so its results are written."""
-        self.stop_issuing()
-        self.signal_sending_complete()
+    async def cancel_in_flight(self) -> None:
+        """Cancel every in-flight credit. With issuing stopped, the phase then completes as usual, so its results
+        are written."""
         await self._credit_router.cancel_all_credits()
 
     async def issue_credit(self, turn: TurnToSend) -> bool:
