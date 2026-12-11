@@ -812,7 +812,8 @@ def _apply_model_settings(
     """Send the model's pinned sampling fields on every request.
 
     A server default can decode greedily, which reads much faster, so every field is sent. An ``--extra-inputs``
-    value that differs from a pinned one is a violation. A model with no settings file still runs, as an invalid
+    value that differs from a pinned one is a violation, unless the model's settings accept it as another way of
+    writing the same setting: that value is sent as given. A model with no settings file still runs, as an invalid
     submission.
     """
     if spec.model_settings_dir is None:
@@ -830,7 +831,9 @@ def _apply_model_settings(
         return
     extra = run.cfg.endpoint.extra
     for field, pinned in settings.sampling.items():
-        if field in extra and differs_from_pinned(extra[field], pinned):
+        if field not in extra or not differs_from_pinned(extra[field], pinned):
+            extra[field] = pinned
+        elif not settings.accepts(field, extra[field]):
             violations.append(
                 ScenarioViolation(
                     flag=f"extra_inputs.{field}",
@@ -839,8 +842,6 @@ def _apply_model_settings(
                     message=f"scenario {spec.name!r} sends {field}={pinned} for {model}",
                 )
             )
-        else:
-            extra[field] = pinned
     applied.append("model_settings")
 
 
