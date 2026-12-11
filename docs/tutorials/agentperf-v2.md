@@ -96,8 +96,13 @@ Every other request field comes from the dataset, such as each turn's `max_token
 streaming. Any other field is refused in the same way, unless `--unsafe-override`. So is an endpoint type other than
 `chat`, and so is `--inter-turn-delay-cap-seconds`: the recorded pauses are replayed as they were.
 
+The recording also sets what is sent and when. These are refused in the same way, because each changes one or the
+other: `--system-prompt`, `--request-cancellation-rate`, any warmup flag, `--concurrency-ramp-duration`,
+`--request-count` and `--conversation-num`.
+
 The run must write its per-request file, `profile_export.jsonl`, because its figures are worked out from that file. So
-`--export-level summary` is refused in the same way.
+`--export-level summary` is refused in the same way. It must also pass `--use-server-token-count`: reply length and the
+cap checks compare each reply with a token count that the recording's server made.
 
 Each request carries the recording's reasoning settings and the `max_tokens` written on its turn in the dataset. The
 model's settings file gives the most any turn may ask for, `max_output_tokens`; a turn that asks for more, or names no
@@ -239,7 +244,7 @@ the run wrote, `request_rows`, and `aiperf grade` fails the same check when the 
 | `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the measured requests. | beyond ±1% | beyond ±3% |
 | `burst_delivery` | Share of measured replies of 256 tokens or more that arrived faster than 5,000 tokens/s, from the first token to the last content chunk. A server that holds replies back and sends each whole reads 100%. | > 10% | > 50% |
 | `reasoning_share` | Reasoning tokens as a share of output tokens, by the server's count, over the measured replies. A model that reasons, served with reasoning off or not told apart from its answer, reads near 0. | – | < 10% |
-| `failed_requests` | Share of requests that failed, overflowed the context, or succeeded with no token count, measured or not. Requests cut off by the run's own stop do not count. | > 0.5% | > 1% |
+| `failed_requests` | Share of requests that failed, overflowed the context, or succeeded with no token count, measured or not. A request that aiperf cancels when it stops a run writes no row, so it is not in the share. | > 0.5% | > 1% |
 | `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops; a reply that fails after its first token has waited only until that token. | > 5 minutes | > 10 minutes |
 | `completion` | Users with a slice turn left to measure who completed no measured request. A user's first request goes out before measuring starts, as does one sent again because the first failed, so a user whose slice holds no other turn is owed nothing. | – | any |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | not reported | – |

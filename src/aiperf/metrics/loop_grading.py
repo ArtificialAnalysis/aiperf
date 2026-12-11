@@ -386,9 +386,7 @@ def check_completion_in_window(
     completed = {
         row.lane
         for row in rows
-        if row.replied
-        and not row.cancelled
-        and window.start_ns <= row.end_ns <= window.end_ns
+        if row.replied and window.start_ns <= row.end_ns <= window.end_ns
     }
     what = "users completed a request inside the measuring window"
     return _completion(list(range(loop_run.lanes)), completed, levels, what)
@@ -458,21 +456,20 @@ def request_checks(
 ) -> list[RunCheck]:
     """The checks that make the run's verdict, in the order they are shown.
 
-    The turn-by-turn checks grade the measured replies: successful requests in their lane's slice. A request cut
-    off by the run's own stop counts nowhere.
+    The turn-by-turn checks grade the measured replies: successful requests in their lane's slice. A request the
+    client cancelled by --request-cancellation-rate is a failed request: the server did not have to answer it.
     """
     window = loop_run.window if loop_run else None
-    requests = [row for row in rows if not row.cancelled]
-    successes = [row for row in requests if row.measured and not row.failed]
+    successes = [row for row in rows if row.measured and not row.failed]
     replies = [row for row in successes if row.replied]
     checks = reply_checks(successes, levels, SLICE_REPLIES)
-    collapse = check_throughput_collapse(requests, replies, window, levels["throughput_collapse"])  # fmt: skip
+    collapse = check_throughput_collapse(rows, replies, window, levels["throughput_collapse"])  # fmt: skip
     if successes and not replies:
         collapse = _without_usage(collapse, levels, len(successes), SLICE_REPLIES)
     checks.insert(4, collapse)
     return [
         *checks,
-        check_failed_requests(requests, levels["failed_requests"]),
+        check_failed_requests(rows, levels["failed_requests"]),
         check_first_token_wait(waits, levels["first_token_wait"]),
         check_completion_in_slices(replies, loop_run, levels["completion"]),
     ]
@@ -495,9 +492,7 @@ def all_traffic_checks(
     successes = [
         row
         for row in rows
-        if not row.failed
-        and not row.cancelled
-        and waiting_inside(row, window) is not None
+        if not row.failed and waiting_inside(row, window) is not None
     ]
     return [
         *reply_checks(successes, levels, ALL_TRAFFIC_REPLIES),

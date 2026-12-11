@@ -63,8 +63,6 @@ class RequestRow:
     compression_pct: float | None = None
     """Share of a capped reply's text that zlib removes."""
     context_overflow: bool = False
-    cancelled: bool = False
-    """Cut off by the run's own stop: not a failure of the server."""
 
     @classmethod
     def from_export(cls, row: dict[str, Any]) -> RequestRow | None:
@@ -111,7 +109,6 @@ class RequestRow:
             recorded_output=recorded.get("output"),
             compression_pct=value("capped_reply_compression"),
             context_overflow=bool(metadata.get("context_overflow_skip")),
-            cancelled=bool(metadata.get("was_cancelled")),
         )
 
 
