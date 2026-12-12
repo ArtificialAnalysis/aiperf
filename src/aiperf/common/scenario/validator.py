@@ -20,6 +20,7 @@ validator that mutated a v1 ``UserConfig``. It is invoked from the
 from __future__ import annotations
 
 import secrets
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
 from aiperf.common.aiperf_logger import AIPerfLogger
@@ -110,6 +111,8 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
     _apply_allowed_extra_inputs(run, spec, violations, applied)
     _apply_allowed_endpoint_types(run, spec, violations, applied)
     _apply_require_request_records(run, spec, violations, applied)
+    _apply_fixed_run_shape(run, spec, violations, applied)
+    _apply_require_server_token_count(run, spec, violations, applied)
 
     # Synthetic (CLI default when no --public-dataset/--input-file) under a
     # require_loader scenario is never a meaningful override — it silently
@@ -867,6 +870,75 @@ def _apply_require_request_records(
         )
     else:
         applied.append("require_request_records")
+
+
+def _run_shape_settings(run: BenchmarkRun) -> Iterator[tuple[str, Any, str]]:
+    """Each setting of the run that changes what is sent or when, as its flag, its value and why it matters."""
+    if run.cfg.get_system_prompt() is not None:
+        yield "--system-prompt", "set", "every message comes from the dataset"
+    if run.cfg.get_warmup_phases():
+        yield (
+            "--warmup-*",
+            "set",
+            "a warmup would fill the server's cache before measuring",
+        )
+    for phase in run.cfg.get_profiling_phases():
+        settings = (
+            ("--request-cancellation-rate", phase.cancellation, "a request the client cancels is one the server need not answer"),
+            ("--concurrency-ramp-duration", phase.concurrency_ramp, "every user's first request goes out at once"),
+            ("--agentic-cache-warmup-duration", getattr(phase, "agentic_cache_warmup_duration", None), "a warmup would fill the server's cache before measuring"),
+            ("--request-count", phase.requests, "the run ends when measuring does"),
+            ("--conversation-num", phase.sessions, "the run ends when measuring does"),
+        )  # fmt: skip
+        for flag, value, why in settings:
+            if value is not None:
+                yield flag, value, why
+
+
+def _apply_fixed_run_shape(
+    run: BenchmarkRun,
+    spec: ScenarioSpec,
+    violations: list[ScenarioViolation],
+    applied: list[str],
+) -> None:
+    """Refuse a setting that changes what the scenario sends, or when it sends it."""
+    if not spec.fixed_run_shape:
+        return
+    found = [
+        ScenarioViolation(
+            flag=flag,
+            current_value=value if isinstance(value, int | float | str) else "set",
+            required_value="unset",
+            message=f"scenario {spec.name!r} sets what is sent and when: {why}",
+        )
+        for flag, value, why in _run_shape_settings(run)
+    ]
+    violations.extend(found)
+    if not found:
+        applied.append("fixed_run_shape")
+
+
+def _apply_require_server_token_count(
+    run: BenchmarkRun,
+    spec: ScenarioSpec,
+    violations: list[ScenarioViolation],
+    applied: list[str],
+) -> None:
+    """Refuse a run that would count tokens with the client's own tokenizer."""
+    if not spec.require_server_token_count:
+        return
+    if run.cfg.endpoint.use_server_token_count:
+        applied.append("require_server_token_count")
+        return
+    violations.append(
+        ScenarioViolation(
+            flag="--use-server-token-count",
+            current_value=False,
+            required_value=True,
+            message=f"scenario {spec.name!r} compares replies with token counts a server recorded, so it needs the "
+            "server's count of each reply",
+        )
+    )
 
 
 def _apply_allowed_endpoint_types(

@@ -33,6 +33,11 @@ def build_run(
     subset: str | None = "kimi-k3.1-pro/sets",
     extra: dict[str, Any] | None = None,
     unsafe_override: bool = False,
+    *,
+    server_token_count: bool = True,
+    phase: dict[str, Any] | None = None,
+    warmup: dict[str, Any] | None = None,
+    system_prompt: str | None = None,
 ) -> BenchmarkRun:
     """An agentperf-v2 run of the published dataset, or of a file of the user's own when ``subset`` is None."""
     dataset: dict[str, Any] = (
@@ -46,11 +51,14 @@ def build_run(
             "urls": ["http://localhost:8000/v1/chat/completions"],
             "type": "chat",
             "streaming": True,
+            "use_server_token_count": server_token_count,
             "extra": extra or {},
         },
-        "datasets": [dataset],
+        "datasets": [dataset | ({"system_prompt": system_prompt} if system_prompt else {})],
         "phases": [
+            *([warmup] if warmup else []),
             {"name": "profiling", "type": "concurrency", "concurrency": 16, "duration": 7200}
+            | (phase or {}),
         ],
         "scenario": "agentperf-v2",
         "unsafe_override": unsafe_override,
@@ -310,3 +318,44 @@ def test_apply_scenario_cap_on_recorded_pauses_is_refused() -> None:
 
     with pytest.raises(ScenarioLockError, match="--inter-turn-delay-cap-seconds"):
         apply_scenario(run)
+
+
+@pytest.mark.parametrize(
+    ("setting", "flag"),
+    [
+        param({"system_prompt": "Be brief."}, "--system-prompt", id="system-prompt"),
+        param({"phase": {"cancellation": {"rate": 30.0, "delay": 0.5}}}, "--request-cancellation-rate", id="cancellation"),
+        param({"phase": {"concurrency_ramp": {"duration": 600.0}}}, "--concurrency-ramp-duration", id="ramp"),
+        param({"phase": {"agentic_cache_warmup_duration": 600.0}}, "--agentic-cache-warmup-duration", id="cache-warmup"),
+        param({"phase": {"requests": 200}}, "--request-count", id="request-count"),
+        param({"phase": {"sessions": 3}}, "--conversation-num", id="session-count"),
+        param(
+            {"warmup": {"name": "warmup", "kind": "warmup", "type": "concurrency", "requests": 100, "concurrency": 16}},
+            "--warmup-*",
+            id="warmup-phase",
+        ),
+    ],
+)  # fmt: skip
+def test_apply_scenario_setting_that_changes_what_is_sent_or_when_is_refused(
+    setting: dict[str, Any], flag: str
+) -> None:
+    with pytest.raises(ScenarioLockError) as refused:
+        apply_scenario(build_run(**setting))
+
+    assert [violation.flag for violation in refused.value.violations] == [flag]
+
+
+def test_apply_scenario_unsafe_override_lets_such_a_setting_run_as_invalid() -> None:
+    outcome = apply_scenario(build_run(system_prompt="Be brief.", unsafe_override=True))
+
+    assert outcome.submission_valid is False
+    assert outcome.submission_invalid_reasons == ["unsafe_override"]
+
+
+def test_apply_scenario_run_that_counts_tokens_itself_is_refused() -> None:
+    with pytest.raises(ScenarioLockError) as refused:
+        apply_scenario(build_run(server_token_count=False))
+
+    assert [violation.flag for violation in refused.value.violations] == [
+        "--use-server-token-count"
+    ]

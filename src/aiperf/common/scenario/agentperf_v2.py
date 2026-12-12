@@ -23,6 +23,10 @@ AGENTPERF_V2 = ScenarioSpec(
     model_settings_dir="agentperf_v2_models",
     # Pooled speed is worked out from the per-request file.
     require_request_records=True,
+    # The recording sets what is sent and when; the submitter sets the user count and where to send it.
+    fixed_run_shape=True,
+    # Reply length and the cap checks compare with the recording's counts, which a server made.
+    require_server_token_count=True,
     # The recorded requests are chat requests.
     allowed_endpoint_types=("chat",),
     # A server may need a switch to reason as the recording did; every other field is the dataset's or pinned.

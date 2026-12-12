@@ -88,7 +88,6 @@ def test_from_export_reads_what_the_checks_grade() -> None:
         reply_end={"max_tokens": 64, "finish_reason": "length"},
         recorded_tokens={"input": 60, "output": 20},
         context_overflow_skip=False,
-        was_cancelled=False,
     )
     exported["metrics"] |= {
         "request_latency": {"value": 1500.0, "unit": "ms"},
@@ -102,7 +101,7 @@ def test_from_export_reads_what_the_checks_grade() -> None:
     assert (read.recorded_input, read.recorded_output) == (60, 20)
     assert read.content_end_ns == round(11.5 * S)
     assert (read.prompt_tokens, read.compression_pct) == (61, 12.5)
-    assert read.replied and not read.cancelled and not read.context_overflow
+    assert read.replied and not read.context_overflow
 
 
 def test_from_export_row_from_before_these_fields_were_recorded_has_none() -> None:

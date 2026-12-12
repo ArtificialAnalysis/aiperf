@@ -267,6 +267,16 @@ class ScenarioSpec(AIPerfBaseModel):
             "each trace's original inter-turn timing."
         ),
     )
+    fixed_run_shape: bool = Field(
+        default=False,
+        description="Refuse settings that change what the scenario sends or when: a system prompt, request "
+        "cancellation, a warmup phase, a concurrency ramp, and a request or session count.",
+    )
+    require_server_token_count: bool = Field(
+        default=False,
+        description="Require --use-server-token-count: the scenario's figures and checks compare replies with token "
+        "counts a server recorded, so a count by the client's own tokenizer does not fit them.",
+    )
     loop: LoopRules | None = Field(
         default=None,
         description="Space lanes evenly on one loop of the dataset's sessions, and "

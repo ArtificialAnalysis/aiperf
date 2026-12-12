@@ -406,15 +406,16 @@ def test_request_checks_requests_sent_for_load_count_only_as_requests() -> None:
     assert checks["failed_requests"].value == approx(100 / 3)
 
 
-def test_request_checks_request_cut_off_by_the_runs_stop_counts_nowhere() -> None:
-    rows = [reply(100, recorded_output=100), reply(failed=True, cancelled=True)]
+def test_request_checks_request_the_client_cancelled_is_a_failed_request() -> None:
+    # Only --request-cancellation-rate writes such a row, and its error marks it failed.
+    rows = [reply(100, recorded_output=100), reply(failed=True)]
 
     checks = {
         check.name: check
         for check in request_checks(rows, None, DEFAULT_LEVELS, waits=None)
     }
 
-    assert checks["failed_requests"].value == approx(0)
+    assert checks["failed_requests"].value == approx(50)
 
 
 def test_all_traffic_checks_count_replies_sent_past_slices_while_measuring() -> None:
