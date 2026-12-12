@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+import asyncio
 import time
 from unittest.mock import AsyncMock, MagicMock
 
@@ -217,6 +218,35 @@ async def test_observe_credit_return_stop_says_what_the_server_last_answered() -
 
 
 @pytest.mark.asyncio
+async def test_observe_credit_return_stop_leaves_a_key_out_of_the_servers_last_error() -> (
+    None
+):
+    strategy = make_loop_strategy()
+    echoed = "401: invalid key in header Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz012345"
+
+    for _ in range(100):
+        strategy.observe_credit_return(make_return(), failed=True, error=echoed)
+
+    assert "401: invalid key" in strategy.run_stop.detail
+    assert "sk-abcdefghijklmnopqrstuvwxyz012345" not in strategy.run_stop.detail
+
+
+@pytest.mark.asyncio
+async def test_stop_run_cancel_that_fails_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    strategy = make_loop_strategy()
+    strategy.credit_issuer.cancel_in_flight.side_effect = RuntimeError("router is gone")
+
+    strategy.stop_run("dead_server", "The server stopped answering.")
+    with pytest.raises(RuntimeError):
+        await strategy._stop_task
+    await asyncio.sleep(0)
+
+    assert "could not cancel the requests in flight" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_observe_credit_return_failures_after_measuring_ended_stop_nothing() -> (
     None
 ):
@@ -392,15 +422,34 @@ def test_measuring_first_replies_back_after_sending_stopped_starts_no_measuring(
     strategy.lifecycle.is_sending_complete = True
     strategy.lifecycle.sending_complete_at_ns = 5_000
 
-    held_turn = MagicMock()
-    strategy.credit_issuer.replay_gate.release.return_value = [held_turn]
-
     strategy._release_if_first_requests_back()
 
     assert strategy._measuring() is False
     assert strategy.loop_slice_times().loop_run.window is None
-    # The held turn goes on to the issuer, which refuses it, so nothing is left waiting on the hold.
-    strategy.scheduler.execute_async.assert_called_once_with(held_turn.return_value)
+    # The gate refused the held turns when sending stopped: releasing them here would send a subagent's.
+    strategy.credit_issuer.replay_gate.release.assert_not_called()
+
+
+def test_measuring_first_replies_back_as_a_run_limit_is_reached_starts_no_measuring() -> (
+    None
+):
+    # The limit has been reached and the runner is about to stop the sending.
+    strategy = make_loop_strategy(lanes=2)
+    strategy.dispatching_first_requests = False
+    strategy.stop_checker.can_send_any_turn.return_value = False
+
+    strategy._release_if_first_requests_back()
+
+    assert strategy.measuring_started_wall_ns is None
+    strategy.credit_issuer.replay_gate.release.assert_not_called()
+
+
+def test_loop_slice_times_read_before_sending_is_over_records_no_stop() -> None:
+    strategy = make_loop_strategy(lanes=2)
+    strategy.measuring_started_wall_ns = 1_000
+
+    assert strategy.loop_slice_times().run_stop is None
+    assert strategy.run_stop is None
 
 
 def test_idle_skip_made_as_measuring_ends_is_outside_the_window_on_a_clock_that_has_not_ticked() -> (
@@ -423,6 +472,19 @@ def test_idle_skip_made_as_measuring_ends_is_outside_the_window_on_a_clock_that_
 
     assert loop_run.idle_skips[0][0] > loop_run.window.end_ns
     assert window_throughput([], loop_run).idle_skipped_s == 0
+
+
+def test_idle_time_is_not_skipped_once_sending_has_stopped() -> None:
+    # A skip stamped then could share the instant the run limit ended the window, and count inside it.
+    strategy = make_loop_strategy(lanes=1)
+    strategy._system_idle_gap_cap_seconds = 0.0
+    strategy.scheduler.running_count = 0
+    strategy.scheduler.cap_pending_delay.return_value = 60.0
+    strategy.lifecycle.is_sending_complete = True
+
+    strategy.enforce_system_idle_cap(0)
+
+    assert strategy._idle_skips == []
 
 
 def test_loop_slice_times_run_limit_before_measuring_started_is_a_stop() -> None:

@@ -314,9 +314,9 @@ class TrajectorySource(ConversationSource):
         self._loop_turns: list[tuple[float, float]] = []
         # Each loop turn's place and the position in the loop of the session tree it belongs to.
         self._loop_turn_roots: list[tuple[float, int]] = []
-        # Where each lane entered the loop: the position of its first session, or None when it began past the
-        # loop's end. A lane's place moves on as it replays; this does not.
-        self._loop_entry_roots: list[int | None] = []
+        # Where each lane entered the loop: the position of its first session, the place in it that the lane
+        # starts from, and the pass it starts on. A lane's place moves on as it replays; this does not.
+        self._loop_entries: list[tuple[int, float, int]] = []
         self._loop_ms = 0.0
         self._loop_origin_ms = 0.0
         self.trajectories: list[Trajectory] = (
@@ -602,12 +602,13 @@ class TrajectorySource(ConversationSource):
             snapshot = self._snapshot_for(
                 self._loop_roots[root_index], entry_ms + origin_ms
             )
-            laps = 0
+            laps, from_ms = 0, entry_ms
             # Past the last turn of a root, so the lane begins at the next one.
             while snapshot is None:
                 root_index += 1
                 if root_index == size:
                     root_index, laps = 0, 1
+                from_ms = starts[root_index]
                 snapshot = self._snapshot_for(
                     self._loop_roots[root_index], starts[root_index] + origin_ms
                 )
@@ -617,7 +618,7 @@ class TrajectorySource(ConversationSource):
                 None,
             )
             self._loop_lanes.append(LoopLane(entry_ms, root_index, laps))
-            self._loop_entry_roots.append(root_index if laps == 0 else None)
+            self._loop_entries.append((root_index, from_ms, laps))
             trajectories.append(
                 Trajectory(
                     conversation_id=root,
@@ -659,13 +660,19 @@ class TrajectorySource(ConversationSource):
         count either.
         """
         counts = [0] * self._concurrency
+        slice_ms = self.loop_slice_ms
+        burn_in_ms = self._loop.burn_in_seconds * MILLIS_PER_SECOND
         for place_ms, root_index in self._loop_turn_roots:
             if place_ms >= self._loop_ms:
                 continue
-            lane = min(int(place_ms / self.loop_slice_ms), self._concurrency - 1)
-            entered = self._loop_entry_roots[lane]
-            # A lane that began past the loop's end starts on its next pass, outside its slice.
-            if entered is not None and root_index >= entered:
+            lane = min(int(place_ms / slice_ms), self._concurrency - 1)
+            entered_root, from_ms, laps = self._loop_entries[lane]
+            # The pass on which the lane reaches this turn: the one it starts on, for the session it enters from
+            # where it enters it and for the sessions after; the next, for everything before.
+            reached_on = laps + ((root_index, place_ms) < (entered_root, from_ms))
+            # The pass its slice lies on: the next, when burn-in starts the lane before the loop's own start.
+            slice_on = 1 if lane * slice_ms < burn_in_ms else 0
+            if reached_on == slice_on:
                 counts[lane] += 1
         return counts
 

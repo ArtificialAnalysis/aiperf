@@ -327,3 +327,43 @@ def test_grade_results_file_with_no_metadata_is_graded_without_a_verdict(
     verdict = graded(capsys)
     assert verdict["submission_valid"] is None
     assert verdict["pooled_speed"]["slice_requests"]["requests"] == 1
+
+
+def test_grade_failure_the_run_stored_is_not_replaced_by_a_missing_count(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A write failed during the run: it stored the failure, and no count. The rows that reached the file look sound.
+    checks = [stored_check("request_records", RunCheckStatus.FAIL)]
+    reasons = ["run_check_failed:request_records"]
+    write_run(tmp_path, checks, reasons, rows=orjson.dumps(REPLY) + b"\n")
+    results_file = tmp_path / "profile_export_aiperf.json"
+    results = orjson.loads(results_file.read_bytes())
+    results["loop_run"] = {"lanes": 1}
+    results_file.write_bytes(orjson.dumps(results))
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    records = [c for c in verdict["run_checks"] if c["name"] == "request_records"]
+    assert [check["status"] for check in records] == ["fail"]
+    assert verdict["submission_invalid_reasons"] == ["run_check_failed:request_records"]
+    assert verdict["submission_valid"] is False
+
+
+def test_grade_fault_in_the_rows_is_not_replaced_by_a_missing_count(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The count was taken out of the results, and a request has two rows.
+    twice = REPLY | {"metadata": REPLY["metadata"] | {"x_request_id": "request-1"}}
+    write_run(tmp_path, checks=[], reasons=[], rows=(orjson.dumps(twice) + b"\n") * 2)
+    results_file = tmp_path / "profile_export_aiperf.json"
+    results = orjson.loads(results_file.read_bytes())
+    results["loop_run"] = {"lanes": 1}
+    results_file.write_bytes(orjson.dumps(results))
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    records = [c for c in verdict["run_checks"] if c["name"] == "request_records"]
+    assert [check["status"] for check in records] == ["fail"]
+    assert verdict["submission_valid"] is False
