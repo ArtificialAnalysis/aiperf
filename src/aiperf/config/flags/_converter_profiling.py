@@ -584,6 +584,27 @@ def _validate_profiling(prof: dict[str, Any], cli: CLIConfig) -> None:
     apply_cancellation(prof, cli)
 
 
+def _apply_scenario_default_duration(prof: dict[str, Any], cli: CLIConfig) -> None:
+    """Bound a scenario run that set no stop condition by the scenario's own default duration.
+
+    Runs before the dataset and request-count defaults: either would end the run first.
+    """
+    from aiperf.common.scenario.registry import SCENARIOS
+    from aiperf.config.phases import PhaseType
+
+    scenario = SCENARIOS.get(cli.scenario or "")
+    if (
+        scenario is None
+        or not scenario.default_benchmark_duration_seconds
+        or prof["type"] == PhaseType.FIXED_SCHEDULE
+        or any(k in prof for k in ("requests", "duration", "sessions"))
+    ):
+        return
+    prof["duration"] = float(scenario.default_benchmark_duration_seconds)
+    # Requests in flight at the limit get the same wait as with --benchmark-duration.
+    prof.setdefault("grace_period", cli.benchmark_grace_period)
+
+
 def _maybe_auto_promote_trace(
     prof: dict[str, Any], cli: CLIConfig, file_path: Path | None
 ) -> None:
@@ -811,6 +832,9 @@ def build_profiling(cli: CLIConfig) -> dict[str, Any]:
 
     if prof["type"] == PhaseType.FIXED_SCHEDULE and "start_offset" in prof:
         prof.setdefault("auto_offset", False)
+
+    # Before the grace-period check and the dataset and request-count defaults.
+    _apply_scenario_default_duration(prof, cli)
 
     # grace_period is a duration-phase concept (a tail on top of ``duration``);
     # PhaseConfig rejects it without ``duration`` set. Refuse the combination

@@ -73,7 +73,7 @@ The other settings:
 
 - `--benchmark-duration 7200` stops the run after 2 hours at most. It is a time limit, not the length of the run. Below
   16 users, pass `--benchmark-duration 43200`, 12 hours, in its place: a run that replays the whole rung can take more
-  than 2 hours. Do not leave the flag out: without it, aiperf stops the run after 10 requests.
+  than 2 hours. Without the flag, the limit is 12 hours.
 - On Linux, aiperf drops a connection when the server has not acknowledged data it sent within 30 seconds.
   `AIPERF_HTTP_TCP_USER_TIMEOUT=900000` raises that to 15 minutes, as prompts reach about a million tokens.
 - At high concurrency, cap aiperf's session cache so finished sessions cannot use up the client's memory: set
@@ -129,8 +129,8 @@ an invalid submission, and aiperf exits with code 1. `AIPERF_LOOP_MEASURE_WAIT_C
 
 A run also stops, in the same way, when failed requests show the server is dead: more than 20 requests fail in a row,
 or more than 2 × `N` if that is larger; or more than half of the requests that ended in any 2 minutes failed, with at
-least 20 ending, or 2 × `N` if that is larger. Requests that overflow the context count as failed. Requests cut off by
-aiperf itself are not counted.
+least 20 ending, or 2 × `N` if that is larger. Requests that overflow the context count as failed, and so do requests
+that reach `--request-timeout-seconds`. Requests that aiperf cancels when it stops a run are not counted.
 
 Your server's and router's own time limits decide whether a slow start shows as long waits or as failed requests, so
 state them with each submission: for example a router's request timeout, or the timeouts between prefill and decode
@@ -187,7 +187,9 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   seconds skipped.
 - `run_stop` in `profile_export_aiperf.json` is present when the run was stopped before its end, with a `reason` and a
   `detail`. A stopped run is an invalid submission, with `run_stopped:<reason>` in
-  `metadata.submission_invalid_reasons`. The reasons are `first_reply_cap` and `dead_server`.
+  `metadata.submission_invalid_reasons`. The reasons are `first_reply_cap`, `dead_server` and `run_limit`. `run_limit`
+  means the run reached `--benchmark-duration`, or a request or session count, before measuring was whole; aiperf
+  still exits with code 0 for it.
 - `profile_export.jsonl` keeps every request. Requests with `outside_slice: true` were sent for load, or before measuring
   started, and are not in the results. Measured requests carry `slice_lane`. Every request carries `lane`, the user that
   sent it, numbered from 0. Each request's `metadata` also carries `reply_end`, the `max_tokens` it was sent with and
@@ -200,9 +202,10 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
 
 The log shows how a run ended. `Loop: measured for 3600 s` means measuring stopped at 60 minutes; the warning
 `Loop: stopped with ... slices unfinished` that follows it is expected. `Loop: lane ... passed its slice, 0 left` means
-every user finished its slice first. Below 16 users, only the second should appear. If neither appears, the run reached
-`--benchmark-duration` first: its results do not cover the whole measuring time, so do not compare them with a
-finished run.
+every user finished its slice first. Below 16 users, only the second should appear. If neither appears, the run was
+stopped before measuring was whole. `Loop: the run reached its own limit` means `--benchmark-duration` came first:
+the results are written, as an invalid submission, and do not cover the whole measuring time. The other two stops
+are described above.
 
 ## Run checks
 
@@ -279,5 +282,4 @@ The dataset is `dag_jsonl` with these additions on each turn:
   server counted them. They are not sent; the run checks compare the server's counts with them.
 
 To run your own file, use `--input-file <file> --custom-dataset-type dag_jsonl` in place of `--public-dataset` and
-`--hf-subset`, and set `--benchmark-duration` yourself, or the run stops after one pass of the sessions. Every turn needs a
-`timestamp`.
+`--hf-subset`. Every turn needs a `timestamp`.

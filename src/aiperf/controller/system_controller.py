@@ -58,6 +58,7 @@ from aiperf.common.mixins import PodStateTrackerMixin
 from aiperf.common.models import (
     ErrorDetails,
     ProcessRecordsResult,
+    ProfileResults,
 )
 from aiperf.common.models.error_models import ExitErrorInfo
 from aiperf.common.models.export_models import TelemetryExportData
@@ -102,6 +103,19 @@ _PRE_BENCHMARK_STATES = frozenset(
     {SystemState.INITIALIZING, SystemState.CONFIGURING, SystemState.READY}
 )
 """States in which no benchmark result can legitimately have been produced yet."""
+
+
+def every_request_failed_unreported(results: ProfileResults) -> bool:
+    """Whether every request of a run failed and nothing else has made that an exit error.
+
+    A run stopped by the first-reply cap or as a dead server already carries an exit error for the stop. One that
+    reached its own limit carries none, so a run that failed in full before its limit must not exit as a success.
+    """
+    all_failed = (
+        results.successful_request_count == 0 and results.error_request_count > 0
+    )
+    stopped_by = results.run_stop.reason if results.run_stop else None
+    return all_failed and stopped_by in (None, "run_limit")
 
 
 class SystemController(
@@ -1408,7 +1422,8 @@ class SystemController(
             )
 
         run_stop = message.results.results and message.results.results.run_stop
-        if run_stop:
+        # A run that reached its own limit did what it was asked: only its verdict marks it.
+        if run_stop and run_stop.reason != "run_limit":
             # Results are still exported; the exit code marks the run as stopped.
             self._exit_errors.append(
                 ExitErrorInfo(
@@ -2382,12 +2397,7 @@ class SystemController(
             return
 
         results = self._profile_results.results
-        # A stopped run is written even when every request failed: its verdict says why.
-        if (
-            results.successful_request_count == 0
-            and results.error_request_count > 0
-            and not results.run_stop
-        ):
+        if every_request_failed_unreported(results):
             self.error(
                 f"All {results.error_request_count} inference request(s) failed; "
                 "no successful responses were collected."
@@ -2407,7 +2417,9 @@ class SystemController(
                     service_id=self.id,
                 )
             )
-            return
+            # A stopped run is written even when every request failed: its verdict says why.
+            if not results.run_stop:
+                return
 
         console = Console()
         if console.width < 100:
