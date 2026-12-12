@@ -8,16 +8,17 @@ import orjson
 import pytest
 from pytest import param
 
-from aiperf.common.scenario import ScenarioLockError, apply_scenario
+from aiperf.common.scenario import ScenarioLockError, apply_scenario, model_settings
 from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
 from aiperf.common.scenario.model_settings import (
     SAMPLING_FIELDS,
     ModelSettings,
     load_model_settings,
+    model_settings_record,
 )
 from aiperf.config.config import BenchmarkConfig
 from aiperf.config.resolution.plan import BenchmarkRun
-from aiperf.dataset.loader.dag_jsonl import DagJsonlLoader
+from aiperf.dataset.loader.dag_jsonl import DagJsonlLoader, DagLoadError
 from aiperf.metrics.loop_grading import DEFAULT_LEVELS
 
 SETTINGS_DIR = AGENTPERF_V2.model_settings_dir
@@ -27,6 +28,17 @@ SETTINGS_FILES = sorted(
     if file.name.endswith(".json")
 )
 KIMI_SAMPLING = load_model_settings(SETTINGS_DIR, "kimi-k3.1-pro").sampling
+
+
+NEUTRAL_SAMPLING = {
+    "temperature": 1.0,
+    "top_p": 1.0,
+    "top_k": -1,
+    "min_p": 0.0,
+    "presence_penalty": 0.0,
+    "frequency_penalty": 0.0,
+    "repetition_penalty": 1.0,
+}
 
 
 def build_run(
@@ -203,13 +215,50 @@ def test_apply_scenario_another_way_of_writing_a_pinned_value_is_sent_as_given()
 
 
 def test_apply_scenario_value_the_settings_do_not_accept_is_still_refused() -> None:
-    with pytest.raises(ScenarioLockError, match="top_k"):
+    # The refusal names the other value a server may need, so a TensorRT-LLM submitter learns of it here.
+    with pytest.raises(ScenarioLockError, match="top_k=-1 .*; 0 is accepted too"):
         apply_scenario(build_run(extra={"top_k": 40}))
 
 
 def test_model_settings_alternative_for_a_field_that_is_not_set_is_refused() -> None:
     with pytest.raises(ValueError, match="sampling_also_accepted"):
-        ModelSettings(model="m", sampling={"top_k": -1}, sampling_also_accepted={"top_n": [0]})  # fmt: skip
+        ModelSettings(model="m", sampling=NEUTRAL_SAMPLING, sampling_also_accepted={"top_n": [0]})  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        param({"min_p": None}, "missing min_p", id="one-field-left-out"),
+        param({"top_a": 0.0}, "not a sampling field: top_a", id="a-field-of-its-own"),
+    ],
+)  # fmt: skip
+def test_model_settings_file_that_does_not_set_exactly_the_sampling_fields_is_refused(
+    change: dict[str, Any], said: str
+) -> None:
+    # --extra-inputs may hold the seven fields and no others: a file must pin each one, and only those.
+    sampling = {k: v for k, v in (NEUTRAL_SAMPLING | change).items() if v is not None}
+
+    with pytest.raises(ValueError, match=said):
+        ModelSettings(model="m", sampling=sampling)
+
+
+def test_load_model_settings_check_that_does_not_exist_is_refused_when_the_file_is_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Found before the run starts, not when it is graded at its end.
+    (tmp_path / "some-model.json").write_bytes(
+        orjson.dumps(
+            {
+                "model": "some-model",
+                "sampling": NEUTRAL_SAMPLING,
+                "checks": {"reply_at_cap": {"flag_above": 1}},
+            }
+        )
+    )
+    monkeypatch.setattr(model_settings, "_settings_file", lambda _, model: tmp_path / f"{model}.json")  # fmt: skip
+
+    with pytest.raises(ValueError, match="checks that do not exist: reply_at_cap"):
+        load_model_settings("agentperf_v2_models", "some-model")
 
 
 def test_apply_scenario_boolean_given_for_a_pinned_number_is_refused() -> None:
@@ -223,6 +272,7 @@ def test_dag_loader_pinned_field_on_a_turn_gives_way_to_the_pinned_value(
 ) -> None:
     turn = {
         "messages": [{"role": "user", "content": "hello"}],
+        "max_tokens": 32_768,
         "extra": {"temperature": 0.6, "reasoning_effort": "max"},
     }
     dataset = tmp_path / "sets.dag.jsonl"
@@ -267,15 +317,12 @@ def test_apply_scenario_export_level_that_writes_no_per_request_file_is_refused(
         param(32_768, 32_768, id="under-the-cap-is-kept"),
         param(131_072, 131_072, id="at-the-cap-is-kept"),
         param(500_000, 131_072, id="over-the-cap-is-held-to-it"),
-        param(None, 131_072, id="no-cap-gets-the-cap"),
     ],
 )  # fmt: skip
 def test_dag_loader_turns_output_cap_is_held_to_the_models_maximum(
-    tmp_path: Path, max_tokens: int | None, sent: int
+    tmp_path: Path, max_tokens: int, sent: int
 ) -> None:
-    turn = {"messages": [{"role": "user", "content": "hello"}]}
-    if max_tokens is not None:
-        turn["max_tokens"] = max_tokens
+    turn = {"messages": [{"role": "user", "content": "hello"}], "max_tokens": max_tokens}  # fmt: skip
     dataset = tmp_path / "sets.dag.jsonl"
     dataset.write_bytes(orjson.dumps({"session_id": "root", "turns": [turn]}))
 
@@ -359,3 +406,56 @@ def test_apply_scenario_run_that_counts_tokens_itself_is_refused() -> None:
     assert [violation.flag for violation in refused.value.violations] == [
         "--use-server-token-count"
     ]
+
+
+def test_dag_loader_turn_with_no_output_cap_is_refused_for_a_model_with_pinned_settings(
+    tmp_path: Path,
+) -> None:
+    # The largest cap is four times the usual one: sending it for every such turn would change the replies.
+    turn = {"messages": [{"role": "user", "content": "hello"}]}
+    dataset = tmp_path / "sets.dag.jsonl"
+    dataset.write_bytes(orjson.dumps({"session_id": "root", "turns": [turn]}))
+
+    with pytest.raises(DagLoadError, match="no max_tokens"):
+        DagJsonlLoader(filename=dataset, run=build_run()).load()
+
+
+def test_dag_loader_turn_field_that_replaces_one_passed_with_extra_inputs_is_warned_of(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Every Ergo turn carries its own chat_template_kwargs, which replaces the run's whole value on the wire.
+    turn = {
+        "messages": [{"role": "user", "content": "hello"}],
+        "max_tokens": 32_768,
+        "extra": {"chat_template_kwargs": {"enable_thinking": True}},
+    }
+    dataset = tmp_path / "sets.dag.jsonl"
+    dataset.write_bytes(orjson.dumps({"session_id": "root", "turns": [turn]}))
+    run = build_run(extra={"chat_template_kwargs": {"thinking": True}})
+
+    DagJsonlLoader(filename=dataset, run=run).load()
+
+    assert "the value passed with --extra-inputs is not sent on them" in caplog.text
+
+
+def test_model_settings_record_gives_the_model_its_files_digest_and_what_was_sent() -> (
+    None
+):
+    run = build_run(extra={"top_k": 0})
+    apply_scenario(run)
+
+    record = model_settings_record(run)
+
+    assert record["model"] == "kimi-k3.1-pro"
+    assert len(record["file_sha256"]) == 64
+    # The accepted alternative the run sent, not the file's -1.
+    assert record["sampling"]["top_k"] == 0
+    assert record["sampling"]["temperature"] == 1.0
+    assert record["max_output_tokens"] == 131_072
+
+
+def test_model_settings_record_run_with_no_settings_file_has_none() -> None:
+    run = build_run(subset="minimax-m4/sets")
+    apply_scenario(run)
+
+    assert model_settings_record(run) is None

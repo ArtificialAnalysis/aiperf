@@ -112,13 +112,18 @@ The run must write its per-request file, `profile_export.jsonl`, because its fig
 cap checks compare each reply with a token count that the recording's server made.
 
 Each request carries the recording's reasoning settings and the `max_tokens` written on its turn in the dataset. The
-model's settings file gives the most any turn may ask for, `max_output_tokens`; a turn that asks for more, or names no
-cap, is sent with that. No turn of the published datasets does.
+model's settings file gives the most any turn may ask for, `max_output_tokens`: a turn that asks for more is sent with
+that, and a dataset with a turn that names no cap is refused. No turn of the published datasets does either. Your
+server must accept a `max_tokens` of up to 131,072, and a prompt and cap that together come to about 900,000 tokens:
+a server whose own output limit is lower cuts the longest replies short, which the cap checks count.
 
 Your server must reason as the recording did, or replies come out much shorter: if it needs another switch to think,
-pass it with `--extra-inputs`, for example `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. A field the
-recording also sets keeps the recording's value. Your server must also report cached tokens in its usage figures for the
-cache results to appear: for example, `--enable-cache-report` on SGLang.
+pass it with `--extra-inputs`, for example `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. Where a
+recording's turns set `chat_template_kwargs` themselves, as every Ergo turn does, the recording's whole value is sent
+and yours is not; aiperf warns of this when it loads the dataset. Your server must also report its token counts in
+the usage of each reply: the reasoning count as `completion_tokens_details.reasoning_tokens`, which vLLM reports only
+with `--reasoning-parser`, and cached tokens for the cache results to appear, for example `--enable-cache-report` on
+SGLang.
 
 ## What a run does
 
@@ -224,7 +229,9 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   its error. It counts in the `failed_requests` check and the overflow rate, and in no latency or token figure.
 - `profile_export_aiperf.json` names exactly what ran. `metadata.dataset` gives the file, the commit of the dataset repo it
   came from (`hf_revision`) and the file's `file_sha256`. `metadata.aiperf_git_commit` gives aiperf's commit when it runs
-  from a git checkout, ending in `-dirty` when the checkout has local edits.
+  from a git checkout, ending in `-dirty` when the checkout has local edits. `metadata.model_settings` gives the model
+  whose settings the run was held to, the `file_sha256` of that settings file, the `sampling` values the run sent and
+  `max_output_tokens`.
 
 The log shows how a run ended. `Loop: measured for 3600 s` means measuring stopped at 60 minutes; the warning
 `Loop: stopped with ... slices unfinished` that follows it is expected. `Loop: lane ... passed its slice, 0 left` means
@@ -285,7 +292,10 @@ A reply ran until its cap when the server reports `finish_reason` `length`, or w
 with its request. The first catches a server that applies a lower cap of its own.
 
 Each check's levels come from the model's settings file, under `checks`. The table gives the levels in the three
-files. A model with no settings file is graded with the table's levels, without Kimi's.
+files. A model with no settings file is graded with the table's levels, without Kimi's and without a level for
+`reasoning_share`. A check that a settings file states replaces the client's levels for that check whole, so a file
+states every level of a check it names. A settings file is checked when a run starts: it must set exactly the seven
+sampling fields, and name only checks that exist.
 
 `output_vs_recorded` and `prompt_vs_recorded` need the recorded token counts on each turn (see below). When
 `acceptance_length` is not reported, its detail says whether no server metrics were collected, the metrics URL was

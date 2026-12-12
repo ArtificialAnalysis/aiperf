@@ -20,7 +20,11 @@ app = App(name="grade")
 
 def _run_model(results: JsonExportData) -> str | None:
     """The model folder of the run's dataset, from its results file: an older file gives it only in its config."""
-    dataset = (getattr(results, "metadata", None) or {}).get("dataset") or {}
+    metadata = getattr(results, "metadata", None) or {}
+    held_to = (metadata.get("model_settings") or {}).get("model")
+    if held_to:
+        return held_to
+    dataset = metadata.get("dataset") or {}
     subset = dataset.get("hf_subset")
     if not subset and results.input_config is not None:
         datasets = results.input_config.model_dump().get("datasets") or [{}]

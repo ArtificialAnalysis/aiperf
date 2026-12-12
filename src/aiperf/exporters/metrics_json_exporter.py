@@ -19,6 +19,7 @@ from aiperf.common.models.export_models import (
     JsonMetricResult,
     RunInfo,
 )
+from aiperf.common.scenario.model_settings import model_settings_record
 from aiperf.exporters.exporter_config import ExporterConfig, FileExportInfo
 from aiperf.exporters.metrics_base_exporter import MetricsBaseExporter
 
@@ -230,6 +231,8 @@ class MetricsJsonExporter(MetricsBaseExporter):
                 )
             )
 
+        run_metadata.update(self._model_settings_metadata())
+
         if run_metadata:
             export_data.metadata = run_metadata
 
@@ -248,6 +251,11 @@ class MetricsJsonExporter(MetricsBaseExporter):
         return orjson.dumps(
             scrub_non_finite(payload), option=orjson.OPT_INDENT_2
         ).decode("utf-8")
+
+    def _model_settings_metadata(self) -> dict[str, object]:
+        """Which settings the run was held to, and what it sent: the per-request rows do not carry the fields."""
+        pinned = model_settings_record(self._run)
+        return {} if pinned is None else {"model_settings": pinned}
 
     def _splice_run_level_aggregates(self, export_data: JsonExportData) -> None:
         """Attach optional run-level aggregates that live on ``ProfileResults``

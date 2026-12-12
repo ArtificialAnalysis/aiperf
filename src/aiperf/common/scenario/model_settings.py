@@ -59,6 +59,19 @@ class ModelSettings(AIPerfBaseModel):
     )
 
     @model_validator(mode="after")
+    def _sampling_sets_every_field(self) -> Self:
+        # The scenario lets --extra-inputs hold these fields and no others, so a file that pins fewer would leave
+        # one free, and one that pins more would have its own field refused.
+        missing = sorted(set(SAMPLING_FIELDS) - self.sampling.keys())
+        unknown = sorted(self.sampling.keys() - set(SAMPLING_FIELDS))
+        if missing or unknown:
+            raise ValueError(
+                f"sampling must set exactly {', '.join(SAMPLING_FIELDS)}: "
+                f"missing {', '.join(missing) or 'none'}; not a sampling field: {', '.join(unknown) or 'none'}"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _alternatives_are_for_sampling_fields(self) -> Self:
         unknown = sorted(self.sampling_also_accepted.keys() - self.sampling.keys())
         if unknown:
@@ -78,10 +91,49 @@ def load_model_settings(directory: str, model: str) -> ModelSettings | None:
     # The name comes from the command line and becomes part of a path.
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", model):
         return None
-    file = resources.files(__package__) / directory / f"{model}.json"
+    file = _settings_file(directory, model)
     if not file.is_file():
         return None
-    return ModelSettings.model_validate_json(file.read_bytes())
+    settings = ModelSettings.model_validate_json(file.read_bytes())
+    # Imported here: the checks' module reads these settings.
+    from aiperf.metrics.loop_grading import DEFAULT_LEVELS
+
+    unknown = sorted(settings.checks.keys() - DEFAULT_LEVELS.keys())
+    if unknown:
+        # Found now, not when the run is graded at its end.
+        raise ValueError(
+            f"{model}.json names checks that do not exist: {', '.join(unknown)}"
+        )
+    return settings
+
+
+def _settings_file(directory: str, model: str) -> Any:
+    return resources.files(__package__) / directory / f"{model}.json"
+
+
+def model_settings_record(run: BenchmarkRun | None) -> dict[str, Any] | None:
+    """What a run's results say of the model's pinned settings: the model, a digest of its settings file, the
+    sampling values the run sent and the most a turn may ask for. None for a run with no settings file.
+
+    The values sent can differ from the file's by an accepted alternative, such as top_k 0, or under an override.
+    """
+    import hashlib
+
+    from aiperf.common.scenario.registry import SCENARIOS
+
+    settings = run_model_settings(run)
+    if settings is None:
+        return None
+    scenario = SCENARIOS[run.cfg.scenario]
+    file = _settings_file(scenario.model_settings_dir, settings.model)
+    return {
+        "model": settings.model,
+        "file_sha256": hashlib.sha256(file.read_bytes()).hexdigest(),
+        "sampling": {
+            field: run.cfg.endpoint.extra.get(field) for field in settings.sampling
+        },
+        "max_output_tokens": settings.max_output_tokens,
+    }
 
 
 def dataset_model(run: BenchmarkRun) -> str | None:

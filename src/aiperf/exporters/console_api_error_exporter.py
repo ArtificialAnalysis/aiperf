@@ -60,7 +60,7 @@ class MaxCompletionTokensDetector:
                         "This backend only supports 'max_tokens'."
                     ),
                     causes=[
-                        "AIPerf generated 'max_completion_tokens' due to --output-tokens-mean.",
+                        "AIPerf sends 'max_completion_tokens' for a cap set by the dataset or by --output-tokens-mean.",
                         "The backend rejects 'max_completion_tokens' because it only supports 'max_tokens'.",
                     ],
                     investigation=[
@@ -68,9 +68,9 @@ class MaxCompletionTokensDetector:
                         "Check the backend's supported parameters.",
                     ],
                     fixes=[
-                        "Remove --output-tokens-mean.",
-                        'Or use --extra-inputs "max_tokens:<value>".',
-                        "Or run AIPerf with '--use-legacy-max-tokens' to force use of the legacy 'max_tokens' field instead of 'max_completion_tokens'.",
+                        "Run AIPerf with '--use-legacy-max-tokens' to send the legacy 'max_tokens' field instead of 'max_completion_tokens'. A scenario accepts this flag.",
+                        "Or, outside a scenario, remove --output-tokens-mean.",
+                        'Or, outside a scenario, use --extra-inputs "max_tokens:<value>".',
                     ],
                 )
 
