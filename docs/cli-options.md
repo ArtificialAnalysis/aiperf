@@ -400,12 +400,13 @@ Grade a run again from the files it exported.
 
 Reads ``profile_export.jsonl`` and ``profile_export_aiperf.json``, and prints as JSON the run's figures, its checks and whether it is a valid submission. The run grades itself the same way, from the same file, so the two agree; a later aiperf grades an older run by its own rules.
 
-A check that is not graded from the per-request records, such as ``acceptance_length``, is carried over as the run left it. So is a reason that is not a failed check, such as ``run_stopped:dead_server``.
+Taken from the results file as the run left them: the measuring window and idle skips, a check that is not graded from the per-request records, such as ``acceptance_length``, a check the saved file cannot support, and a reason that is not a failed check, such as ``unsafe_override``. A stop is read from ``run_stop``.
 
 **Examples:**
 
 ```bash
 aiperf grade ./results/kimi-k3.1-pro-c16/
+aiperf grade ./results/held-out-c16/ --model kimi-k3.1-pro
 ```
 
 ### `--artifact-dir` `<str>` _(Required)_
@@ -415,6 +416,10 @@ The run's artifact directory.
 ### `--profile-export-prefix` `<str>`
 
 The run's --profile-export-prefix, if it set one.
+
+### `--model` `<str>`
+
+The model whose levels grade the run, such as kimi-k3.1-pro. Needed for a run made from a file of your own, whose results do not name the dataset's model.
 
 <hr/>
 

@@ -32,16 +32,24 @@ def stored_check(name: str, status: RunCheckStatus) -> RunCheck:
 
 
 def write_run(
-    directory: Path, checks: list[RunCheck], reasons: list[str], rows: bytes
+    directory: Path,
+    checks: list[RunCheck] | None,
+    reasons: list[str],
+    rows: bytes,
+    subset: str | None = "deepseek-v4.1-flash-1017/sets",
+    **results_fields: Any,
 ) -> None:
-    """A run's two exported files: its results, with the verdict it reached, and its per-request records."""
+    """A run's two exported files: its results, with the verdict it reached, and its per-request records. The run
+    is of the published dataset's ``subset``, or of a file of the user's own when that is None."""
     results = JsonExportData(
         run_checks=checks,
         metadata={
             "scenario": "agentperf-v2",
             "submission_valid": not reasons,
             "submission_invalid_reasons": reasons,
-        },
+        }
+        | ({"dataset": {"hf_subset": subset}} if subset else {}),
+        **results_fields,
     )
     (directory / "profile_export_aiperf.json").write_bytes(
         orjson.dumps(results.model_dump(mode="json", exclude_none=True))
@@ -134,7 +142,9 @@ def test_grade_uses_the_levels_of_the_runs_model(
 def test_grade_older_results_file_gives_the_runs_model_in_its_config(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    write_run(tmp_path, checks=[], reasons=[], rows=orjson.dumps(REPLY) + b"\n")
+    write_run(
+        tmp_path, checks=[], reasons=[], rows=orjson.dumps(REPLY) + b"\n", subset=None
+    )
     results_file = tmp_path / "profile_export_aiperf.json"
     results = orjson.loads(results_file.read_bytes())
     # No dataset record in the metadata, as before it was written.
@@ -217,3 +227,103 @@ def test_grade_file_that_holds_a_request_twice_is_invalid(
     assert verdict["submission_invalid_reasons"] == ["run_check_failed:request_records"]
     records = [c for c in verdict["run_checks"] if c["name"] == "request_records"]
     assert "1 rows repeat a request that has another row" in records[0]["detail"]
+
+
+def test_grade_check_the_saved_file_cannot_support_stays_as_the_run_graded_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A capped reply from before its compression figure was exported: the file cannot say whether it looped.
+    capped = {
+        "metadata": REPLY["metadata"]
+        | {"reply_end": {"max_tokens": 100, "finish_reason": "length"}},
+        "metrics": REPLY["metrics"],
+    }
+    checks = [stored_check("looping_replies", RunCheckStatus.FAIL)]
+    reasons = ["run_check_failed:looping_replies"]
+    write_run(tmp_path, checks, reasons, rows=orjson.dumps(capped) + b"\n")
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    looping = next(c for c in verdict["run_checks"] if c["name"] == "looping_replies")
+    assert looping["status"] == "fail"
+    assert "Kept as the run graded it" in looping["detail"]
+    assert "run_check_failed:looping_replies" in verdict["submission_invalid_reasons"]
+
+
+def test_grade_stop_is_read_from_the_results_not_only_from_the_reasons(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The reasons list has lost the stop that the results still record.
+    write_run(
+        tmp_path,
+        checks=[],
+        reasons=[],
+        rows=orjson.dumps(REPLY) + b"\n",
+        run_stop={"reason": "dead_server", "detail": "The server stopped answering."},
+    )
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    assert verdict["submission_invalid_reasons"] == ["run_stopped:dead_server"]
+    assert verdict["submission_valid"] is False
+
+
+def test_grade_run_of_a_scenario_with_no_checks_gets_none(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Every reply reaches its cap by design in such a scenario; that is not a failure there.
+    write_run(tmp_path, checks=None, reasons=[], rows=orjson.dumps(REPLY) + b"\n")
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    assert verdict["run_checks"] is None
+    assert verdict["submission_valid"] is True
+
+
+def test_grade_run_from_a_file_of_the_users_own_names_no_model_and_is_not_valid(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_run(
+        tmp_path, checks=[], reasons=[], rows=orjson.dumps(REPLY) + b"\n", subset=None
+    )
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    assert verdict["graded_with"] == {"model": None, "levels": "default"}
+    assert verdict["submission_invalid_reasons"] == ["model_settings_missing"]
+
+
+def test_grade_model_option_grades_such_a_run_with_that_models_levels(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_run(
+        tmp_path, checks=[], reasons=[], rows=orjson.dumps(REPLY) + b"\n", subset=None
+    )
+
+    grade(tmp_path, model="kimi-k3.1-pro")
+
+    verdict = graded(capsys)
+    assert verdict["graded_with"] == {"model": "kimi-k3.1-pro", "levels": "model"}
+    limits = {check["name"]: check["limits"] for check in verdict["run_checks"]}
+    assert limits["replies_at_cap"].startswith("warn > 0.05%")
+    assert verdict["submission_valid"] is True
+
+
+def test_grade_results_file_with_no_metadata_is_graded_without_a_verdict(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_run(tmp_path, checks=None, reasons=[], rows=orjson.dumps(REPLY) + b"\n")
+    results_file = tmp_path / "profile_export_aiperf.json"
+    results = orjson.loads(results_file.read_bytes())
+    del results["metadata"]
+    results_file.write_bytes(orjson.dumps(results))
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    assert verdict["submission_valid"] is None
+    assert verdict["pooled_speed"]["slice_requests"]["requests"] == 1
