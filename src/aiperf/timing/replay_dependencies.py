@@ -381,6 +381,7 @@ class ReplayIssueGate:
     def hold(self, let_through: Callable[[TurnToSend], bool]) -> None:
         """Queue, unsent, every turn submitted from now on that ``let_through`` refuses, until ``release``."""
         self._held, self._let_through = [], let_through
+        self._holding_ended_unsent = False
 
     def release(self) -> list[Callable[[], Awaitable[bool]]]:
         """Stop holding, and return the sends of the queued turns in the order they were submitted."""
@@ -399,10 +400,12 @@ class ReplayIssueGate:
         *,
         child_refusal_cleanup: bool = False,
     ) -> bool:
+        # Before the hold's own test: a turn it would let through, such as one of a lane that is sending its
+        # first request again, must not go out either once sending has stopped.
+        if self._holding_ended_unsent:
+            await self._refuse(turn, child_refusal_cleanup)
+            return False
         if self._held is not None and not self._let_through(turn):
-            if self._holding_ended_unsent:
-                await self._refuse(turn, child_refusal_cleanup)
-                return False
             self._held.append((turn, issue, child_refusal_cleanup))
             return True
         if self._coordinator is None:

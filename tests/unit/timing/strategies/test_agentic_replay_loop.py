@@ -441,12 +441,22 @@ def test_measuring_first_replies_back_as_a_run_limit_is_reached_starts_no_measur
     strategy.credit_issuer.replay_gate.release.assert_not_called()
 
 
-def test_loop_slice_times_read_before_sending_is_over_records_no_stop() -> None:
+def test_loop_slice_times_read_before_sending_is_over_ends_nothing() -> None:
     strategy = make_loop_strategy(lanes=2)
     strategy.measuring_started_wall_ns = 1_000
 
-    assert strategy.loop_slice_times().run_stop is None
-    assert strategy.run_stop is None
+    early = strategy.loop_slice_times()
+
+    assert early.run_stop is None
+    assert early.loop_run.window is None
+    # Measuring goes on: the run then finishes every slice, and is not marked as cut short.
+    strategy.lanes_scheduled_past.update({0, 1})
+    strategy.finish_lane_if_done(0)
+    strategy.finish_lane_if_done(1)
+    strategy.lifecycle.is_sending_complete = True
+    at_the_end = strategy.loop_slice_times()
+    assert at_the_end.loop_run.window.ended_by == "slices"
+    assert at_the_end.run_stop is None
 
 
 def test_loop_slice_times_run_limit_before_measuring_started_is_a_stop() -> None:
