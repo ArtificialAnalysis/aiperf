@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import asyncio
+import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -12,6 +13,7 @@ from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
 from aiperf.common.scenario.base import LoopRules
 from aiperf.credit.structs import Credit, TurnToSend
 from aiperf.dataset.dataset_samplers import SequentialSampler
+from aiperf.metrics.loop_scoring import window_throughput
 from aiperf.plugin.enums import DatasetSamplingStrategy
 from aiperf.timing.strategies.agentic_replay import AgenticReplayStrategy
 from aiperf.timing.trajectory_source import TrajectorySource
@@ -75,6 +77,7 @@ def make_loop_strategy(
     issuer.stop_issuing = MagicMock()
     issuer.signal_sending_complete = MagicMock()
     lifecycle = MagicMock(is_sending_complete=False)
+    lifecycle.now_ns.side_effect = time.time_ns
     return AgenticReplayStrategy(
         config=config,
         conversation_source=source,
@@ -457,6 +460,59 @@ def test_loop_slice_times_read_before_sending_is_over_ends_nothing() -> None:
     at_the_end = strategy.loop_slice_times()
     assert at_the_end.loop_run.window.ended_by == "slices"
     assert at_the_end.run_stop is None
+
+
+def test_idle_skip_made_as_measuring_ends_is_outside_the_window_on_a_clock_that_has_not_ticked() -> (
+    None
+):
+    strategy = make_loop_strategy(lanes=1)
+    strategy.lifecycle.now_ns.side_effect = None
+    strategy.lifecycle.now_ns.return_value = 1_200_000_000_000
+    strategy._system_idle_gap_cap_seconds = 0.0
+    strategy.scheduler.running_count = 0
+    strategy.scheduler.cap_pending_delay.return_value = 60.0
+    strategy.measuring_started_wall_ns = 1_000
+    # The last measured reply returns: its lane retires, which ends measuring, and with nothing in flight the
+    # next pause is skipped, in the same instant.
+    strategy.lanes_scheduled_past.add(0)
+    strategy.finish_lane_if_done(0)
+    strategy.enforce_system_idle_cap(0)
+
+    loop_run = strategy.loop_slice_times().loop_run
+
+    assert loop_run.idle_skips[0][0] > loop_run.window.end_ns
+    assert window_throughput([], loop_run).idle_skipped_s == 0
+
+
+def test_idle_skip_made_once_sending_has_stopped_is_not_set_against_the_window() -> (
+    None
+):
+    # A skip stamped then could share the instant the run limit ended the window, and count inside it.
+    strategy = make_loop_strategy(lanes=1)
+    strategy._system_idle_gap_cap_seconds = 0.0
+    strategy.scheduler.running_count = 0
+    strategy.scheduler.cap_pending_delay.return_value = 60.0
+    strategy.lifecycle.is_sending_complete = True
+
+    strategy.enforce_system_idle_cap(0)
+
+    assert strategy._idle_skips == []
+    # The pause is still pulled forward, as before, and counted: a turn that finishes what its parent began
+    # may be waiting on it.
+    strategy.scheduler.cap_pending_delay.assert_called_once()
+    assert strategy._system_idle_seconds_skipped == 60.0
+
+
+def test_idle_skip_made_while_sending_is_set_against_the_window() -> None:
+    strategy = make_loop_strategy(lanes=1)
+    strategy._system_idle_gap_cap_seconds = 0.0
+    strategy.scheduler.running_count = 0
+    strategy.scheduler.cap_pending_delay.return_value = 60.0
+    strategy.lifecycle.is_sending_complete = False
+
+    strategy.enforce_system_idle_cap(0)
+
+    assert [seconds for _, seconds in strategy._idle_skips] == [60.0]
 
 
 def test_loop_slice_times_run_limit_before_measuring_started_is_a_stop() -> None:

@@ -312,6 +312,11 @@ class TrajectorySource(ConversationSource):
         self._loop_lanes: list[LoopLane] = []
         self._loop_roots: list[str] = []
         self._loop_turns: list[tuple[float, float]] = []
+        # Each loop turn's place and the position in the loop of the session tree it belongs to.
+        self._loop_turn_roots: list[tuple[float, int]] = []
+        # Where each lane entered the loop: the position of its first session, the place in it that the lane
+        # starts from, and the pass it starts on. A lane's place moves on as it replays; this does not.
+        self._loop_entries: list[tuple[int, float, int]] = []
         self._loop_ms = 0.0
         self._loop_origin_ms = 0.0
         self.trajectories: list[Trajectory] = (
@@ -572,6 +577,14 @@ class TrajectorySource(ConversationSource):
             for turn in meta.turns
             if (timestamp_ms := _as_timestamp_ms(turn.timestamp_ms)) is not None
         )
+        self._loop_turn_roots = [
+            (timestamp_ms - origin_ms, index)
+            for index, root in enumerate(self._loop_roots)
+            for cid in self._collect_trace_conversation_ids(root)
+            if (meta := self._metadata_lookup.get(cid)) is not None
+            for turn in meta.turns
+            if (timestamp_ms := _as_timestamp_ms(turn.timestamp_ms)) is not None
+        ]
         if self._expected_loop_requests not in (None, len(self._loop_turns)):
             raise ValueError(
                 f"The loop for {self._concurrency} users holds {len(self._loop_turns)} requests, but the dataset's "
@@ -589,12 +602,13 @@ class TrajectorySource(ConversationSource):
             snapshot = self._snapshot_for(
                 self._loop_roots[root_index], entry_ms + origin_ms
             )
-            laps = 0
+            laps, from_ms = 0, entry_ms
             # Past the last turn of a root, so the lane begins at the next one.
             while snapshot is None:
                 root_index += 1
                 if root_index == size:
                     root_index, laps = 0, 1
+                from_ms = starts[root_index]
                 snapshot = self._snapshot_for(
                     self._loop_roots[root_index], starts[root_index] + origin_ms
                 )
@@ -604,6 +618,7 @@ class TrajectorySource(ConversationSource):
                 None,
             )
             self._loop_lanes.append(LoopLane(entry_ms, root_index, laps))
+            self._loop_entries.append((root_index, from_ms, laps))
             trajectories.append(
                 Trajectory(
                     conversation_id=root,
@@ -634,15 +649,31 @@ class TrajectorySource(ConversationSource):
         return self._loop_ms / self._concurrency
 
     def loop_slice_turns(self) -> list[int]:
-        """How many of the loop's turns each lane can measure: those in_slice puts in its slice.
+        """How many of the loop's turns each lane can measure: those in its slice that it sends.
+
+        A lane replays the session it enters and the ones after it. A session that began before that one, and still
+        runs inside this lane's slice, is sent by the lane before, past its own slice, so its turns here are in no
+        count. The published Kimi sessions overlap in this way; where sessions follow one another, every turn in a
+        slice is its lane's.
 
         The loop's last turn sits on the seam where its end meets its start. No lane measures it, so it is in no
-        count.
+        count either.
         """
         counts = [0] * self._concurrency
-        for place_ms, _ in self._loop_turns:
-            if place_ms < self._loop_ms:
-                lane = min(int(place_ms / self.loop_slice_ms), self._concurrency - 1)
+        slice_ms = self.loop_slice_ms
+        burn_in_ms = self._loop.burn_in_seconds * MILLIS_PER_SECOND
+        for place_ms, root_index in self._loop_turn_roots:
+            if place_ms >= self._loop_ms:
+                continue
+            lane = min(int(place_ms / slice_ms), self._concurrency - 1)
+            entered_root, from_ms, laps = self._loop_entries[lane]
+            # The pass on which the lane first reaches this turn: the one it starts on, for the session it enters
+            # from where it enters it and for the sessions after; the next, for everything before.
+            first_reached_on = laps + ((root_index, place_ms) < (entered_root, from_ms))
+            # The pass its slice lies on: a later one when burn-in starts the lane before the loop's own start.
+            # The lane comes by the turn again on every pass after its first, so it sends it on that one too.
+            slice_on = -math.floor((lane * slice_ms - burn_in_ms) / self._loop_ms)
+            if first_reached_on <= slice_on:
                 counts[lane] += 1
         return counts
 

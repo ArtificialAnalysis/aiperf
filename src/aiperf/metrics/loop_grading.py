@@ -241,8 +241,8 @@ def check_throughput_collapse(
         starts = [row.start_ns for row in replies]
         start_ns, end_ns = min(starts, default=0), max(starts, default=0)
     bin_ns = THROUGHPUT_BIN_SECONDS * NANOS_PER_SECOND
-    # The window is timed on one clock and stamped with another, so an hour can come out a millisecond short.
-    # A bin that lacks under a second still counts.
+    # An hour's window has come out a millisecond short on a real run, by a timer firing early or a clock's step:
+    # which is not known. A bin that lacks under a second still counts.
     bin_count = int((end_ns - start_ns + NANOS_PER_SECOND) // bin_ns)
     low_bins, detail = None, "Measuring lasted under two 5-minute bins."
     if bin_count >= 2:

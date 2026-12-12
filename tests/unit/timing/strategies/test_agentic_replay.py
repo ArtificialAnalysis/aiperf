@@ -100,7 +100,7 @@ def _make_strategy(
         scheduler=scheduler,
         stop_checker=MagicMock(),
         credit_issuer=issuer,
-        lifecycle=MagicMock(),
+        lifecycle=MagicMock(now_ns=time.time_ns),
         run=run,
         progress=progress,
     )
@@ -150,7 +150,7 @@ def test_constructor_rejects_unknown_phase():
             scheduler=MagicMock(),
             stop_checker=MagicMock(),
             credit_issuer=AsyncMock(),
-            lifecycle=MagicMock(),
+            lifecycle=MagicMock(now_ns=time.time_ns),
         )
 
 
@@ -167,7 +167,7 @@ def test_constructor_rejects_non_trajectory_source():
             scheduler=MagicMock(),
             stop_checker=MagicMock(),
             credit_issuer=AsyncMock(),
-            lifecycle=MagicMock(),
+            lifecycle=MagicMock(now_ns=time.time_ns),
         )
 
 
@@ -648,7 +648,7 @@ async def test_warmup_spreads_globally_aligned_on_t_star_by_default():
     scheduler.schedule_later.side_effect = lambda delay, coro: scheduled.append(
         (delay, coro)
     )
-    lifecycle = MagicMock()
+    lifecycle = MagicMock(now_ns=time.time_ns)
     lifecycle.is_sending_complete = False
 
     cfg = MagicMock()
@@ -734,7 +734,7 @@ async def test_warmup_lead_clamped_to_idle_gap_cap():
     scheduled: list[float] = []
     scheduler = MagicMock()
     scheduler.schedule_later.side_effect = lambda d, c: scheduled.append(d)
-    lifecycle = MagicMock()
+    lifecycle = MagicMock(now_ns=time.time_ns)
     lifecycle.is_sending_complete = False
 
     cfg = MagicMock()
@@ -997,7 +997,7 @@ async def test_profiling_snapshot_dispatches_inflight_child_and_seeds_join():
         scheduler=scheduler,
         stop_checker=MagicMock(),
         credit_issuer=issuer,
-        lifecycle=MagicMock(),
+        lifecycle=MagicMock(now_ns=time.time_ns),
         branch_orchestrator=branch_orchestrator,
     )
     strategy._burst_phase_starts = True  # exercise the burst (T0-normalize) path
@@ -1129,7 +1129,7 @@ async def test_profiling_burst_normalizes_offsets_first_request_fires_at_zero():
         scheduler=scheduler,
         stop_checker=MagicMock(),
         credit_issuer=issuer,
-        lifecycle=MagicMock(),
+        lifecycle=MagicMock(now_ns=time.time_ns),
         branch_orchestrator=branch_orchestrator,
     )
     strategy._burst_phase_starts = True  # exercise the burst (T0-normalize) path
@@ -1244,7 +1244,7 @@ async def test_profiling_idle_trajectory_caps_leading_idle_preserving_subagent_s
         scheduler=scheduler,
         stop_checker=MagicMock(),
         credit_issuer=issuer,
-        lifecycle=MagicMock(),
+        lifecycle=MagicMock(now_ns=time.time_ns),
         branch_orchestrator=MagicMock(),
     )
     strategy._phase_offset_cap_ms = 60_000.0  # agentx idle-gap cap of 60s
@@ -1367,7 +1367,7 @@ async def test_profiling_preserve_start_gap_delays_first_request_by_default():
         scheduler=scheduler,
         stop_checker=MagicMock(),
         credit_issuer=issuer,
-        lifecycle=MagicMock(),
+        lifecycle=MagicMock(now_ns=time.time_ns),
     )
 
     await strategy.setup_phase()
@@ -1458,7 +1458,7 @@ async def test_profiling_gated_parent_not_dispatched_child_profiles():
         scheduler=MagicMock(),
         stop_checker=MagicMock(),
         credit_issuer=issuer,
-        lifecycle=MagicMock(),
+        lifecycle=MagicMock(now_ns=time.time_ns),
         branch_orchestrator=branch_orchestrator,
     )
     strategy._burst_phase_starts = True  # exercise the burst (T0-normalize) path
@@ -1529,7 +1529,7 @@ async def test_profiling_single_turn_root_profiles_its_own_turn_zero():
         scheduler=MagicMock(),
         stop_checker=MagicMock(),
         credit_issuer=issuer,
-        lifecycle=MagicMock(),
+        lifecycle=MagicMock(now_ns=time.time_ns),
     )
 
     await strategy.setup_phase()
@@ -1707,7 +1707,7 @@ async def test_continuing_session_keeps_warmup_marker_across_phase_boundary():
             scheduler=MagicMock(),
             stop_checker=MagicMock(),
             credit_issuer=issuer,
-            lifecycle=MagicMock(),
+            lifecycle=MagicMock(now_ns=time.time_ns),
             run=run,
         )
 
@@ -1947,7 +1947,7 @@ async def test_handle_credit_return_honors_delay_ms_via_scheduler():
         scheduler=scheduler,
         stop_checker=MagicMock(),
         credit_issuer=issuer,
-        lifecycle=MagicMock(),
+        lifecycle=MagicMock(now_ns=time.time_ns),
     )
     await strategy.setup_phase()
     issuer.issue_credit.reset_mock()
