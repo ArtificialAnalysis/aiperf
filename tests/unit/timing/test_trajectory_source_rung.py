@@ -108,3 +108,45 @@ def test_loop_slice_turns_stay_the_same_as_lanes_move_along_the_loop() -> None:
 
     assert loop.loop_slice_turns() == at_the_start
     assert sum(at_the_start) == 79  # every turn but the one on the seam
+
+
+def loop_of_four_sessions(lanes: int, burn_in_seconds: float = 0.0) -> TrajectorySource:
+    """Four sessions of four requests, one after another: a request every 1,000 s, the last at 15,000 s."""
+    sessions = [session(f"s{k}::part-1", 4000 * k, 4) for k in range(4)]
+    dataset = DatasetMetadata(
+        sampling_strategy=DatasetSamplingStrategy.SEQUENTIAL, conversations=sessions
+    )
+    rules = AGENTPERF_V2.loop.for_run(
+        users=lanes,
+        rung_hours=15_000 / 3600,
+        set_hours=None,
+        longest_pass_seconds=None,
+        measure_wait_cap_seconds=None,
+    )
+    return TrajectorySource(
+        dataset_metadata=dataset,
+        dataset_sampler=SequentialSampler([c.conversation_id for c in sessions]),
+        concurrency=lanes,
+        random_seed=0,
+        loop=rules.model_copy(update={"burn_in_seconds": burn_in_seconds}),
+        loop_requests=16,
+    )
+
+
+def test_loop_slice_turns_lane_that_enters_between_sessions_counts_from_the_next_one() -> (
+    None
+):
+    # Three lanes: slices of 5,000 s. The second enters at 5,000 s, inside the second session; the third at
+    # 10,000 s, inside the third.
+    assert loop_of_four_sessions(lanes=3).loop_slice_turns() == [5, 5, 5]
+
+
+def test_loop_slice_turns_with_a_burn_in_count_the_slice_the_lane_reaches_after_it() -> (
+    None
+):
+    # The first lane starts 500 s before the loop's start, which is in the last session, and reaches its own
+    # slice on its next pass. Its slice still holds the first eight requests.
+    loop = loop_of_four_sessions(lanes=2, burn_in_seconds=500)
+
+    # The second lane's slice holds the other eight, less the one on the seam.
+    assert loop.loop_slice_turns() == [8, 7]

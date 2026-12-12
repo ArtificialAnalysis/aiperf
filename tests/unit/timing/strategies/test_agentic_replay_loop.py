@@ -474,6 +474,19 @@ def test_idle_skip_made_as_measuring_ends_is_outside_the_window_on_a_clock_that_
     assert window_throughput([], loop_run).idle_skipped_s == 0
 
 
+def test_idle_time_is_not_skipped_once_sending_has_stopped() -> None:
+    # A skip stamped then could share the instant the run limit ended the window, and count inside it.
+    strategy = make_loop_strategy(lanes=1)
+    strategy._system_idle_gap_cap_seconds = 0.0
+    strategy.scheduler.running_count = 0
+    strategy.scheduler.cap_pending_delay.return_value = 60.0
+    strategy.lifecycle.is_sending_complete = True
+
+    strategy.enforce_system_idle_cap(0)
+
+    assert strategy._idle_skips == []
+
+
 def test_loop_slice_times_run_limit_before_measuring_started_is_a_stop() -> None:
     strategy = make_loop_strategy(lanes=2)
     strategy.lifecycle.is_sending_complete = True
