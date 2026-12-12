@@ -155,6 +155,13 @@ class DagJsonlLoader(BaseFileLoader):
         self._pinned_fields: dict[str, Any] = (
             dict(settings.sampling) if settings else {}
         )
+        # What --extra-inputs holds besides the pinned fields, such as chat_template_kwargs.
+        run_extra = getattr(getattr(self.run and self.run.cfg, "endpoint", None), "extra", None)  # fmt: skip
+        self._run_extra_fields: set[str] = (
+            set(run_extra) - set(self._pinned_fields)
+            if isinstance(run_extra, dict)
+            else set()
+        )
         self._warned_fields: set[str] = set()
         self._max_output_tokens = settings.max_output_tokens if settings else None
         self._warned_of_cap = False
@@ -436,7 +443,15 @@ class DagJsonlLoader(BaseFileLoader):
                 self._warned_fields.add(field)
                 self.warning(
                     f"The dataset sets {field}={given!r} on a turn, but the model's settings pin {pinned!r}; "
-                    f"the pinned value is sent."
+                    f"the turn's value is dropped."
+                )
+        # A turn's field replaces the run's whole value for it, so a switch passed with --extra-inputs is not sent.
+        for field in self._run_extra_fields & extra.keys():
+            if field not in self._warned_fields:
+                self._warned_fields.add(field)
+                self.warning(
+                    f"The dataset sets {field} on its turns, so the value passed with --extra-inputs is not "
+                    f"sent on them: the recording's {field}={extra[field]!r} is."
                 )
         if self._max_output_tokens is not None:
             # A cap among a turn's extra fields would replace the turn's own on the wire, unheld and unrecorded.
@@ -453,18 +468,27 @@ class DagJsonlLoader(BaseFileLoader):
     def _capped(self, max_tokens: int | None) -> int | None:
         """A turn's output cap, held to the most the model's settings allow.
 
-        The dataset sets each turn's cap. A turn that asks for more than the top of the cap formula, or names no
-        cap and so would get the server's default, is sent with the settings' cap.
+        The dataset sets each turn's cap. A turn that asks for more than the top of the cap formula is sent with
+        the settings' cap.
+
+        Raises:
+            DagLoadError: a turn names no cap. The largest cap is four times the usual one, so sending it for
+                every such turn would change the run's replies; a dataset for a model with pinned settings states
+                each turn's cap.
         """
         cap = self._max_output_tokens
         if cap is None or (max_tokens is not None and max_tokens <= cap):
             return max_tokens
+        if max_tokens is None:
+            raise DagLoadError(
+                f"The dataset has a turn with no max_tokens, and the model's settings pin the most a turn may ask "
+                f"for ({cap}). State each turn's max_tokens in the dataset."
+            )
         if not self._warned_of_cap:
             self._warned_of_cap = True
-            asks = "no max_tokens" if max_tokens is None else f"max_tokens {max_tokens}"
             self.warning(
-                f"The dataset has a turn with {asks}, but the model's settings allow at most {cap}; such turns "
-                f"are sent with {cap}."
+                f"The dataset has a turn with max_tokens {max_tokens}, but the model's settings allow at most "
+                f"{cap}; such turns are sent with {cap}."
             )
         return cap
 

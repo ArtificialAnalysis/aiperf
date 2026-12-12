@@ -845,6 +845,8 @@ def _apply_model_settings(
                     message=f"scenario {spec.name!r} sends {field}={pinned} for {model}",
                 )
             )
+    # Assigned, not only filled in place, so that the results file's copy of the config shows what was sent.
+    run.cfg.endpoint.extra = dict(extra)
     applied.append("model_settings")
 
 

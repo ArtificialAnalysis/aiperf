@@ -38,6 +38,15 @@ from aiperf.metrics.loop_grading import (
 from aiperf.metrics.loop_scoring import RequestRow
 
 S = 1_000_000_000
+NEUTRAL_SAMPLING = {
+    "temperature": 1.0,
+    "top_p": 1.0,
+    "top_k": -1,
+    "min_p": 0.0,
+    "presence_penalty": 0.0,
+    "frequency_penalty": 0.0,
+    "repetition_penalty": 1.0,
+}
 OK, WARN, FAIL = RunCheckStatus.OK, RunCheckStatus.WARN, RunCheckStatus.FAIL
 NOT_REPORTED = RunCheckStatus.NOT_REPORTED
 NOT_APPLICABLE = RunCheckStatus.NOT_APPLICABLE
@@ -926,7 +935,7 @@ def test_reply_checks_field_the_models_settings_require_fails_when_not_reported(
 
 def test_levels_for_models_stated_levels_replace_the_shipped_ones() -> None:
     stated = CheckLevels(flag_above=0.05, invalid_above=0.25, min_count=3)
-    settings = ModelSettings(model="kimi", sampling={}, checks={"replies_at_cap": stated})  # fmt: skip
+    settings = ModelSettings(model="kimi", sampling=NEUTRAL_SAMPLING, checks={"replies_at_cap": stated})  # fmt: skip
 
     levels = levels_for(settings)
 
@@ -939,7 +948,7 @@ def test_levels_for_model_with_no_settings_gets_the_shipped_levels() -> None:
 
 
 def test_levels_for_check_that_does_not_exist_is_refused() -> None:
-    settings = ModelSettings(model="kimi", sampling={}, checks={"reply_at_cap": CheckLevels()})  # fmt: skip
+    settings = ModelSettings(model="kimi", sampling=NEUTRAL_SAMPLING, checks={"reply_at_cap": CheckLevels()})  # fmt: skip
 
     with pytest.raises(ValueError, match="reply_at_cap"):
         levels_for(settings)
