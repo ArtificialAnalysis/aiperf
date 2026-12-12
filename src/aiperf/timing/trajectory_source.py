@@ -667,12 +667,13 @@ class TrajectorySource(ConversationSource):
                 continue
             lane = min(int(place_ms / slice_ms), self._concurrency - 1)
             entered_root, from_ms, laps = self._loop_entries[lane]
-            # The pass on which the lane reaches this turn: the one it starts on, for the session it enters from
-            # where it enters it and for the sessions after; the next, for everything before.
-            reached_on = laps + ((root_index, place_ms) < (entered_root, from_ms))
-            # The pass its slice lies on: the next, when burn-in starts the lane before the loop's own start.
-            slice_on = 1 if lane * slice_ms < burn_in_ms else 0
-            if reached_on == slice_on:
+            # The pass on which the lane first reaches this turn: the one it starts on, for the session it enters
+            # from where it enters it and for the sessions after; the next, for everything before.
+            first_reached_on = laps + ((root_index, place_ms) < (entered_root, from_ms))
+            # The pass its slice lies on: a later one when burn-in starts the lane before the loop's own start.
+            # The lane comes by the turn again on every pass after its first, so it sends it on that one too.
+            slice_on = -math.floor((lane * slice_ms - burn_in_ms) / self._loop_ms)
+            if first_reached_on <= slice_on:
                 counts[lane] += 1
         return counts
 
