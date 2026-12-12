@@ -64,7 +64,11 @@ def _kept_if_not_graded_again(again: RunCheck, stored: RunCheck | None) -> RunCh
 def _checks(score: LoopScore, results: JsonExportData) -> list[RunCheck] | None:
     """The run's checks: graded again from the records where the file supports it, else as the run left them. None
     for a run whose scenario runs no checks."""
-    from aiperf.metrics.loop_grading import GRADED_FROM_RECORDS, check_rows_all_there
+    from aiperf.metrics.loop_grading import (
+        GRADED_FROM_RECORDS,
+        check_rows_all_there,
+        with_one_records_check,
+    )
 
     if results.run_checks is None:
         return None
@@ -82,9 +86,8 @@ def _checks(score: LoopScore, results: JsonExportData) -> list[RunCheck] | None:
     short = check_rows_all_there(score.request_rows, results.request_rows)
     if short is None and results.request_rows is None and results.loop_run is not None:
         short = _no_count_of_requests()
-    if short is not None:
-        checks = [check for check in checks if check.name != short.name] + [short]
-    return checks
+    # A failure the run stored, or one found in the rows, is never replaced by the lesser finding.
+    return with_one_records_check(checks, short)
 
 
 def _reasons(

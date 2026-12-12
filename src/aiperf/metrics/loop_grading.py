@@ -174,6 +174,9 @@ def _at_least_unreported(check: RunCheck, levels: CheckLevels, note: str) -> Run
     """The check, when some replies lack a field it reads: not reported, or failed where the model's settings
     require the field. A check that already warns or fails keeps the worse of the two. The note says what is
     missing."""
+    # A check that a model's settings leave with no level flags nothing, a missing field included.
+    if not levels.grades:
+        return check
     unreported = _unreported(levels)
     keeps_its_own = check.status == RunCheckStatus.FAIL or (
         check.status == RunCheckStatus.WARN and unreported != RunCheckStatus.FAIL
@@ -541,6 +544,24 @@ def records_missing_check(why: str) -> RunCheck:
         limits="fail when missing",
         detail=why,
     )
+
+
+def with_one_records_check(
+    checks: list[RunCheck], *more: RunCheck | None
+) -> list[RunCheck]:
+    """The checks, with every request_records check among them and in ``more`` made into one.
+
+    A per-request file can be at fault in more than one way, and each is found in another place. A failure is
+    never replaced by a lesser finding: where any of them failed, the one check fails, with each failure's detail.
+    """
+    found = [*checks, *(check for check in more if check is not None)]
+    records = [check for check in found if check.name == "request_records"]
+    rest = [check for check in checks if check.name != "request_records"]
+    if not records:
+        return rest
+    kept = [c for c in records if c.status == RunCheckStatus.FAIL] or records
+    detail = " ".join(dict.fromkeys(check.detail for check in kept))
+    return [*rest, kept[0].model_copy(update={"detail": detail})]
 
 
 def check_rows_all_there(read: int, counted: int | None) -> RunCheck | None:

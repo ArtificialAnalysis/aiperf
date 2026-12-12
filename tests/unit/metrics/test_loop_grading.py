@@ -998,3 +998,49 @@ def test_request_checks_low_throughput_bin_stands_when_no_measured_reply_has_a_t
     }
 
     assert status_and_value(checks["throughput_collapse"]) == (WARN, 1)
+
+
+def test_check_looping_replies_unchecked_reply_and_missing_finish_reasons_say_both() -> (
+    None
+):
+    replies = [
+        reply(64, max_tokens=64, compression_pct=None, finish_reason=None),
+        reply(10, max_tokens=64, finish_reason=None),
+    ]
+
+    check = check_looping_replies(replies, DEFAULT_LEVELS["looping_replies"])
+
+    assert status_and_value(check) == (NOT_REPORTED, approx(0))
+    assert "carry no compression figure" in check.detail
+    assert "carried no finish reason" in check.detail
+
+
+def test_check_output_in_capped_replies_finish_reason_on_only_some_replies_is_not_reported() -> (
+    None
+):
+    replies = [reply(10, max_tokens=64), reply(10, max_tokens=64, finish_reason=None)]
+
+    check = check_output_in_capped_replies(
+        replies, DEFAULT_LEVELS["output_in_capped_replies"]
+    )
+
+    assert status_and_value(check) == (NOT_REPORTED, approx(0))
+
+
+def test_check_failed_requests_many_replies_with_no_token_count_still_fail() -> None:
+    requests = [reply() for _ in range(97)] + [no_usage_reply() for _ in range(3)]
+
+    check = check_failed_requests(requests, DEFAULT_LEVELS["failed_requests"])
+
+    assert status_and_value(check) == (FAIL, approx(3.0))
+
+
+def test_check_replies_at_cap_check_with_no_level_is_not_flagged_for_a_missing_finish_reason() -> (
+    None
+):
+    # A model's settings can leave a check with no level: it then flags nothing.
+    replies = [reply(10, max_tokens=64, finish_reason=None) for _ in range(5)]
+
+    check = check_replies_at_cap(replies, CheckLevels())
+
+    assert check.status == OK
