@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: "Run Unit Tests (PRs)"
+
+# run-unit-tests.yml runs on branch pushes only and needs NVIDIA's Linux runner.
+on:
+  pull_request:
+  push:
+    branches:
+      - agentperf-v2
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: ${{ matrix.tier }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # -n auto takes 75% of the runner's physical cores, which rounds down to one worker here.
+      PYTEST_XDIST_AUTO_NUM_WORKERS: "4"
+    strategy:
+      fail-fast: false
+      # The tiers of make test-ci, as parallel jobs.
+      matrix:
+        tier: [unit, component-integration]
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        persist-credentials: false
+
+    - name: Set up Python 3.13
+      uses: actions/setup-python@v6
+      with:
+        python-version: "3.13"
+
+    - name: Set up uv with cache
+      uses: astral-sh/setup-uv@v7
+      with:
+        enable-cache: true
+        cache-dependency-glob: "uv.lock"
+
+    # Some tests call `uv run`, which syncs .venv to uv.lock mid-run; make ci-install ignores the lock.
+    - name: Install dependencies from the lockfile
+      run: |
+        uv sync --locked --extra dev --python 3.13
+        uv pip install -e "tests/aiperf_mock_server[dev]" -e "tests/aiperf_mock_amdsmi[dev]"
+        make check-mock-server-install generate-plugin-enums generate-plugin-overloads precompile
+
+    - name: Run unit tests
+      if: matrix.tier == 'unit'
+      run: |
+        . .venv/bin/activate
+        pytest tests/unit tests/ui -n auto --dist=worksteal -m 'not performance and not stress and not slow' --tb=short
+
+    - name: Run zmq transport tests
+      if: ${{ !cancelled() && matrix.tier == 'unit' }}
+      run: |
+        . .venv/bin/activate
+        pytest tests/zmq -m 'not performance and not stress and not slow' --no-looptime --tb=short
+
+    - name: Run component integration tests
+      if: matrix.tier == 'component-integration'
+      run: |
+        . .venv/bin/activate
+        MALLOC_ARENA_MAX=2 pytest tests/component_integration -n auto --dist=worksteal -m 'not performance and not stress and not slow' --tb=short
