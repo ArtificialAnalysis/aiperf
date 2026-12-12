@@ -137,6 +137,11 @@ or more than 2 × `N` if that is larger; or more than half of the requests that 
 least 20 ending, or 2 × `N` if that is larger. Requests that overflow the context count as failed, and so do requests
 that reach `--request-timeout-seconds`. Requests that aiperf cancels when it stops a run are not counted.
 
+Both rules are judged when a request fails, so a reply never stops a run: a server that rejects part of the first burst
+and then answers carries on. The rules stop applying once measuring has ended. A server that refuses every request,
+as for a request field it does not accept, is stopped in the same way, so the stop's `detail` carries the last error
+the server gave. After a stop, aiperf waits 10 seconds for the requests it cancelled and then writes the results.
+
 Your server's and router's own time limits decide whether a slow start shows as long waits or as failed requests, so
 state them with each submission: for example a router's request timeout, or the timeouts between prefill and decode
 workers on a server that splits them.

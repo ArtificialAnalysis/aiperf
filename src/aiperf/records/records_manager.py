@@ -1495,7 +1495,10 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             ] = message.branch_stats
         if message.loop_slice_times is not None:
             self.measuring_start_s = message.loop_slice_times.measuring_start_s
-            self.run_stop = message.loop_slice_times.run_stop
+            # A later phase that ran to its end must not wipe an earlier phase's stop.
+            self.run_stop = RunStop.kept(
+                self.run_stop, message.loop_slice_times.run_stop
+            )
             self.loop_run = message.loop_slice_times.loop_run
             for target in self._metric_record_accumulators:
                 set_loop_slice_times = getattr(target, "set_loop_slice_times", None)

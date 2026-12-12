@@ -103,3 +103,24 @@ def test_observe_span_is_judged_only_once_enough_requests_ended_for_the_users(
 
     assert seen[:-1] == [None] * (minimum - 1)
     assert seen[-1] is not None
+
+
+def test_observe_span_reply_that_arrives_after_a_burst_of_failures_does_not_trip() -> (
+    None
+):
+    # The start of a 16-user run: 17 quick rejections, then the first replies come back one by one.
+    watch = DeadServerWatch(SPAN_ONLY, users=16)
+    observe_all(watch, [True] * 17, at_s=1.0)
+
+    replies = [watch.observe(False, at_s=10.0 + i) for i in range(16)]
+
+    # With the 15th reply, 32 requests have ended and 17 of them failed: the server is answering, not dead.
+    assert replies == [None] * 16
+
+
+def test_observe_span_failure_that_follows_such_replies_still_trips() -> None:
+    watch = DeadServerWatch(SPAN_ONLY, users=16)
+    observe_all(watch, [True] * 17, at_s=1.0)
+    observe_all(watch, [False] * 15, at_s=10.0)
+
+    assert watch.observe(True, at_s=11.0) is not None

@@ -74,6 +74,7 @@ from aiperf.common.models.loop_slice_times import (
     MeasuringWindow,
 )
 from aiperf.common.models.run_check_models import RunStop
+from aiperf.common.redact import redact_string
 from aiperf.common.scenario.base import TrajectoryWarmupFailedError
 from aiperf.common.scenario.context_overflow import is_context_overflow_response
 from aiperf.credit.structs import TurnToSend
@@ -957,6 +958,14 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self._stop_task = asyncio.get_running_loop().create_task(
             self.credit_issuer.cancel_in_flight()
         )
+        self._stop_task.add_done_callback(self._note_failed_cancel)
+
+    def _note_failed_cancel(self, cancelling: asyncio.Task) -> None:
+        """Log a cancel that failed: the requests it should have cut off then run to their own timeouts."""
+        if not cancelling.cancelled() and cancelling.exception() is not None:
+            self.error(
+                f"Loop: could not cancel the requests in flight after the stop: {cancelling.exception()!r}"
+            )
 
     def _end_measuring(self, ended_by: str, at_ns: int | None = None) -> None:
         """Note when measuring ended and why, unless it already has.
@@ -1092,25 +1101,32 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.credit_issuer.signal_sending_complete()
 
     def observe_credit_return(
-        self, credit: Credit, *, failed: bool, cancelled: bool = False
+        self,
+        credit: Credit,
+        *,
+        failed: bool,
+        cancelled: bool = False,
+        error: str | None = None,
     ) -> None:
         """Track the next live turn for the warmup-to-profile handoff, and each lane's first reply of the phase.
         A failed first request lets the lane's requests through the hold until its next root request is sent.
         Stops the run once failed requests show the server is dead."""
         self.credit_issuer.replay_gate.complete(credit)
-        # A request the client cut off, or never sent, says nothing about the server.
+        # A request the client cut off, or never sent, says nothing about the server. Once measuring has ended,
+        # what is still in flight only finishes: a stop then would add nothing but a misleading reason.
         if (
             self._dead_server_watch is not None
             and self.run_stop is None
+            and self.measuring_ended is None
             and not cancelled
             and not credit.no_request
         ):
             seen = self._dead_server_watch.observe(failed, time.monotonic())
             if seen is not None:
-                self.stop_run(
-                    "dead_server",
-                    f"Loop: {seen}, so the server is taken to be dead; ending the run",
-                )
+                # The count cannot tell a dead server from one that refuses every request: the error can.
+                # A server's error body can repeat what it was sent: keys and the like are taken out.
+                last = f" The last error: {redact_string(error)[:300]}" if error else ""
+                self.stop_run("dead_server", f"Loop: {seen}; ending the run.{last}")
         first_request = (credit.x_correlation_id, credit.turn_index)
         # After a stop, cancelled first requests come back; none is retried.
         if first_request in self.first_requests_out and self.run_stop is None:
