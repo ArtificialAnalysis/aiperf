@@ -54,6 +54,22 @@ def test_build_profiling_scenario_duration_takes_a_grace_period_passed_alone(
     assert prof["grace_period"] == 600
 
 
+@pytest.mark.parametrize("scenario", SCENARIOS_WITH_DEFAULT_DURATION)
+def test_build_profiling_grace_period_with_a_request_count_and_no_duration_is_refused(
+    scenario: str,
+) -> None:
+    # The request count stands in for the scenario's duration, so there is no duration for the grace period.
+    with pytest.raises(ValueError, match="requires --benchmark-duration"):
+        build_profiling(
+            make_cli(
+                scenario=scenario,
+                concurrency=16,
+                request_count=10,
+                benchmark_grace_period=600,
+            )
+        )
+
+
 def test_build_profiling_grace_period_with_no_duration_and_no_scenario_is_refused() -> (
     None
 ):
