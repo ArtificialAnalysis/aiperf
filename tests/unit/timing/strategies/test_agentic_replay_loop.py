@@ -389,15 +389,34 @@ def test_measuring_first_replies_back_after_sending_stopped_starts_no_measuring(
     strategy.lifecycle.is_sending_complete = True
     strategy.lifecycle.sending_complete_at_ns = 5_000
 
-    held_turn = MagicMock()
-    strategy.credit_issuer.replay_gate.release.return_value = [held_turn]
-
     strategy._release_if_first_requests_back()
 
     assert strategy._measuring() is False
     assert strategy.loop_slice_times().loop_run.window is None
-    # The held turn goes on to the issuer, which refuses it, so nothing is left waiting on the hold.
-    strategy.scheduler.execute_async.assert_called_once_with(held_turn.return_value)
+    # The gate refused the held turns when sending stopped: releasing them here would send a subagent's.
+    strategy.credit_issuer.replay_gate.release.assert_not_called()
+
+
+def test_measuring_first_replies_back_as_a_run_limit_is_reached_starts_no_measuring() -> (
+    None
+):
+    # The limit has been reached and the runner is about to stop the sending.
+    strategy = make_loop_strategy(lanes=2)
+    strategy.dispatching_first_requests = False
+    strategy.stop_checker.can_send_any_turn.return_value = False
+
+    strategy._release_if_first_requests_back()
+
+    assert strategy.measuring_started_wall_ns is None
+    strategy.credit_issuer.replay_gate.release.assert_not_called()
+
+
+def test_loop_slice_times_read_before_sending_is_over_records_no_stop() -> None:
+    strategy = make_loop_strategy(lanes=2)
+    strategy.measuring_started_wall_ns = 1_000
+
+    assert strategy.loop_slice_times().run_stop is None
+    assert strategy.run_stop is None
 
 
 def test_loop_slice_times_run_limit_before_measuring_started_is_a_stop() -> None:
