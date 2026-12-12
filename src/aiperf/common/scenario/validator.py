@@ -837,12 +837,14 @@ def _apply_model_settings(
         if field not in extra or not differs_from_pinned(extra[field], pinned):
             extra[field] = pinned
         elif not settings.accepts(field, extra[field]):
+            also = settings.sampling_also_accepted.get(field)
+            accepted = f"; {', '.join(map(str, also))} is accepted too" if also else ""
             violations.append(
                 ScenarioViolation(
                     flag=f"extra_inputs.{field}",
                     current_value=extra[field],
                     required_value=pinned,
-                    message=f"scenario {spec.name!r} sends {field}={pinned} for {model}",
+                    message=f"scenario {spec.name!r} sends {field}={pinned} for {model}{accepted}",
                 )
             )
     # Assigned, not only filled in place, so that the results file's copy of the config shows what was sent.
