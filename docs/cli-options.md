@@ -1240,7 +1240,7 @@ Maximum benchmark runtime in seconds. When set, AIPerf stops issuing new request
 
 #### `--benchmark-grace-period` `<float>`
 
-The grace period in seconds to wait for responses after benchmark duration ends. Only applies when --benchmark-duration is set. Responses received within this period are included in metrics. Use 'inf' to wait indefinitely for all responses.
+The grace period in seconds to wait for responses after benchmark duration ends. Only applies when --benchmark-duration is set, or a scenario supplies a default duration. Responses received within this period are included in metrics. Use 'inf' to wait indefinitely for all responses.
 <br/>_Constraints: ≥ 0_
 <br/>_Default: `30.0`_
 
@@ -2833,7 +2833,7 @@ Maximum benchmark runtime in seconds. When set, AIPerf stops issuing new request
 
 #### `--benchmark-grace-period` `<float>`
 
-The grace period in seconds to wait for responses after benchmark duration ends. Only applies when --benchmark-duration is set. Responses received within this period are included in metrics. Use 'inf' to wait indefinitely for all responses.
+The grace period in seconds to wait for responses after benchmark duration ends. Only applies when --benchmark-duration is set, or a scenario supplies a default duration. Responses received within this period are included in metrics. Use 'inf' to wait indefinitely for all responses.
 <br/>_Constraints: ≥ 0_
 <br/>_Default: `30.0`_
 
@@ -4421,7 +4421,7 @@ Maximum benchmark runtime in seconds. When set, AIPerf stops issuing new request
 
 #### `--benchmark-grace-period` `<float>`
 
-The grace period in seconds to wait for responses after benchmark duration ends. Only applies when --benchmark-duration is set. Responses received within this period are included in metrics. Use 'inf' to wait indefinitely for all responses.
+The grace period in seconds to wait for responses after benchmark duration ends. Only applies when --benchmark-duration is set, or a scenario supplies a default duration. Responses received within this period are included in metrics. Use 'inf' to wait indefinitely for all responses.
 <br/>_Constraints: ≥ 0_
 <br/>_Default: `30.0`_
 
@@ -6516,7 +6516,7 @@ Maximum benchmark runtime in seconds. When set, AIPerf stops issuing new request
 
 #### `--benchmark-grace-period` `<float>`
 
-The grace period in seconds to wait for responses after benchmark duration ends. Only applies when --benchmark-duration is set. Responses received within this period are included in metrics. Use 'inf' to wait indefinitely for all responses.
+The grace period in seconds to wait for responses after benchmark duration ends. Only applies when --benchmark-duration is set, or a scenario supplies a default duration. Responses received within this period are included in metrics. Use 'inf' to wait indefinitely for all responses.
 <br/>_Constraints: ≥ 0_
 <br/>_Default: `30.0`_
 
