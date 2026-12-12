@@ -218,6 +218,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self._rootless_lane_outstanding: dict[int, int] = {}
         self._lanes_in_slice: set[int] = set()
         self._first_measured: dict[int, tuple[str, int]] = {}
+        self._last_stamp_ns = 0
         self._idle_skips: list[tuple[int, float]] = []
         # The measuring window: whether the phase's first requests are still going out, those still out, the lanes
         # whose first request failed, and when measuring started and stopped
@@ -510,7 +511,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             return
         self._system_idle_jump_count += 1
         self._system_idle_seconds_skipped += shifted
-        wall_ns = time.time_ns()
+        wall_ns = self._stamp_ns()
         self._idle_skips.append((wall_ns, shifted))
         self.info(f"Idle skip: {shifted:.3f} s at wall {wall_ns} ns")
 
@@ -891,7 +892,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         if self.measuring_ended is not None or self.lifecycle.is_sending_complete:
             return False
         self.measuring_started_at = time.monotonic()
-        self.measuring_started_wall_ns = time.time_ns()
+        self.measuring_started_wall_ns = self._stamp_ns()
         rules = self.conversation_source.loop_rules
         users = len(self.conversation_source.trajectories)
         if rules.measure_for_seconds is None:
@@ -917,7 +918,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         and count."""
         if self.lifecycle.is_sending_complete:
             return
-        self.measured_window_ns = (self.measuring_started_wall_ns, time.time_ns())
+        self.measured_window_ns = (self.measuring_started_wall_ns, self._stamp_ns())
         self._end_measuring("time", at_ns=self.measured_window_ns[1])
         self.lanes_measured_to_stop = sorted(self._lanes_in_slice)
         self.info(
@@ -967,6 +968,13 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                 f"Loop: could not cancel the requests in flight after the stop: {cancelling.exception()!r}"
             )
 
+    def _stamp_ns(self) -> int:
+        """The time now, in the clock frame the requests' exported times are in, so that the window and the idle
+        skips can be set against them. Each stamp is later than the one before: a skip made as measuring ends is
+        then never read as inside the window, whatever the clock's step."""
+        self._last_stamp_ns = max(self.lifecycle.now_ns(), self._last_stamp_ns + 1)
+        return self._last_stamp_ns
+
     def _end_measuring(self, ended_by: str, at_ns: int | None = None) -> None:
         """Note when measuring ended and why, unless it already has.
 
@@ -977,7 +985,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             return
         if self.lifecycle.is_sending_complete:
             ended_by, at_ns = "run_limit", self.lifecycle.sending_complete_at_ns
-        self.measuring_ended = (at_ns or time.time_ns(), ended_by)
+        self.measuring_ended = (at_ns or self._stamp_ns(), ended_by)
 
     def _stopped_by_run_limit(self, end_ns: int) -> RunStop:
         """The stop to record for a run whose own limit ended it before measuring was whole. Nothing is cancelled

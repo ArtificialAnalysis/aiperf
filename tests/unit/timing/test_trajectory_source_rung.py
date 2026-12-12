@@ -63,3 +63,48 @@ def test_loop_short_session_just_past_the_rung_is_not_taken_into_it() -> None:
 def test_loop_file_that_holds_no_set_of_the_rungs_size_is_refused() -> None:
     with pytest.raises(ValueError, match="do not match"):
         loop_for_rung(requests=79)
+
+
+def test_loop_slice_turns_leave_out_turns_of_a_session_that_began_before_the_lanes_own() -> (
+    None
+):
+    # Session b starts while a is still running. The second lane enters b, the later of the two, so a's turn
+    # inside its slice is sent by the first lane, past its own slice.
+    overlapping = [
+        session("a::part-1", 0, 4),  # requests at 0, 1,000, 2,000 and 3,000 s
+        session("b::part-1", 1500, 4),  # requests at 1,500, 2,500, 3,500 and 4,500 s
+    ]
+    dataset = DatasetMetadata(
+        sampling_strategy=DatasetSamplingStrategy.SEQUENTIAL,
+        conversations=overlapping,
+    )
+    loop = TrajectorySource(
+        dataset_metadata=dataset,
+        dataset_sampler=SequentialSampler([c.conversation_id for c in overlapping]),
+        concurrency=2,
+        random_seed=0,
+        loop=AGENTPERF_V2.loop.for_run(
+            users=2,
+            rung_hours=4500 / 3600,
+            set_hours=None,
+            longest_pass_seconds=None,
+            measure_wait_cap_seconds=None,
+        ),
+        loop_requests=8,
+    )
+
+    # The first lane's slice ends at 2,250 s: three requests of a and one of b. The second lane's holds a's last
+    # request, which is not its own, two of b, and b's last on the seam.
+    assert loop.loop_slice_turns() == [4, 2]
+
+
+def test_loop_slice_turns_stay_the_same_as_lanes_move_along_the_loop() -> None:
+    # They are read when the run ends, by when every lane has moved on from the session it entered.
+    loop = loop_for_rung(requests=80)
+    at_the_start = loop.loop_slice_turns()
+
+    for lane in loop._loop_lanes:
+        lane.root_index, lane.laps = 1, 1
+
+    assert loop.loop_slice_turns() == at_the_start
+    assert sum(at_the_start) == 79  # every turn but the one on the seam
