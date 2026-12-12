@@ -355,8 +355,13 @@ class ReplayIssueGate:
         self._coordinator = coordinator
         self._child_refused: Callable[[str], Awaitable[None]] | None = None
         self._credit_issued: Callable[[Credit], Awaitable[None]] | None = None
-        self._held: list[Callable[[], Awaitable[bool]]] | None = None
+        # Each held turn, the call that would send it, and whether a refusal must be told to its parent.
+        self._held: (
+            list[tuple[TurnToSend, Callable[[], Awaitable[bool]], bool]] | None
+        ) = None
         self._let_through: Callable[[TurnToSend], bool] | None = None
+        # Sending stopped while turns were held: none of them is sent, nor any that would have been held after.
+        self._holding_ended_unsent = False
 
     @property
     def enabled(self) -> bool:
@@ -380,7 +385,12 @@ class ReplayIssueGate:
     def release(self) -> list[Callable[[], Awaitable[bool]]]:
         """Stop holding, and return the sends of the queued turns in the order they were submitted."""
         held, self._held, self._let_through = self._held or [], None, None
-        return held
+        return [
+            lambda turn=turn, issue=issue, cleanup=cleanup: self.submit(
+                turn, issue, child_refusal_cleanup=cleanup
+            )
+            for turn, issue, cleanup in held
+        ]
 
     async def submit(
         self,
@@ -390,11 +400,10 @@ class ReplayIssueGate:
         child_refusal_cleanup: bool = False,
     ) -> bool:
         if self._held is not None and not self._let_through(turn):
-            self._held.append(
-                lambda: self.submit(
-                    turn, issue, child_refusal_cleanup=child_refusal_cleanup
-                )
-            )
+            if self._holding_ended_unsent:
+                await self._refuse(turn, child_refusal_cleanup)
+                return False
+            self._held.append((turn, issue, child_refusal_cleanup))
             return True
         if self._coordinator is None:
             return await issue()
@@ -443,7 +452,18 @@ class ReplayIssueGate:
             return {}
         return self._coordinator.pending_turns_by_root()
 
+    async def _refuse(self, turn: TurnToSend, child_refusal_cleanup: bool) -> None:
+        if child_refusal_cleanup and self._child_refused is not None:
+            await self._child_refused(turn.x_correlation_id)
+
     async def cancel(self, *, notify_refused: bool) -> None:
+        """Refuse everything not yet sent. Sending has stopped, so a turn still held for the start is not sent:
+        a subagent's turn would otherwise go out, since a subagent may finish what its parent began."""
+        if self._held is not None:
+            held, self._held, self._holding_ended_unsent = self._held, [], True
+            for turn, _, cleanup in held:
+                if notify_refused:
+                    await self._refuse(turn, cleanup)
         if self._coordinator is not None:
             await self._coordinator.cancel_pending(notify_refused=notify_refused)
 
