@@ -201,6 +201,35 @@ async def test_observe_credit_return_every_request_failing_stops_run_as_dead_ser
 
 
 @pytest.mark.asyncio
+async def test_observe_credit_return_stop_says_what_the_server_last_answered() -> None:
+    strategy = make_loop_strategy()
+
+    for _ in range(100):
+        strategy.observe_credit_return(
+            make_return(), failed=True, error="400: top_k must be 0 or more"
+        )
+
+    assert "The last error: 400: top_k must be 0 or more" in strategy.run_stop.detail
+    assert "taken to be dead" not in strategy.run_stop.detail
+
+
+@pytest.mark.asyncio
+async def test_observe_credit_return_failures_after_measuring_ended_stop_nothing() -> (
+    None
+):
+    # The hour was measured in full; what was in flight then fails as the server goes away.
+    strategy = make_loop_strategy()
+    strategy.measuring_started_wall_ns = 1_000
+    strategy._end_measuring("time")
+
+    for _ in range(100):
+        strategy.observe_credit_return(make_return(), failed=True)
+
+    assert strategy.run_stop is None
+    strategy.credit_issuer.stop_issuing.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_observe_credit_return_requests_cut_off_by_client_are_not_counted() -> (
     None
 ):

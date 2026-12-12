@@ -30,6 +30,10 @@ class DeadServerWatch:
         while self.span[0][0] < at_s - rules.span_seconds:
             self.span_failures -= self.span.popleft()[1]
 
+        # Only a failure can show a dead server: a reply that arrives while the span still holds an earlier burst
+        # of failures, as at the start of a run, is the server answering.
+        if not failed:
+            return None
         if self.in_a_row > self.in_a_row_limit:
             return f"{self.in_a_row} requests in a row failed, more than {self.in_a_row_limit}"
         ended = len(self.span)

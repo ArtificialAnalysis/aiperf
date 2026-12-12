@@ -1049,10 +1049,17 @@ class PhaseRunner(TaskManagerMixin):
             self._release_stuck_slots()
         self._progress.all_credits_returned_event.set()
 
-    async def _wait_for_accelerated_warmup_handoff(self) -> None:
-        timeout = (
-            None if self._lifecycle.loop_finished else self._config.grace_period_sec
-        )
+    async def _wait_for_accelerated_warmup_handoff(
+        self, *, stopped: bool = False
+    ) -> None:
+        """Wait for the requests in flight. A loop that finished waits for them without limit: they finish and
+        count. One that was stopped has cancelled them, so it waits only as long as a cancel may take."""
+        if stopped:
+            timeout = Environment.TIMING.CANCEL_DRAIN_TIMEOUT
+        else:
+            timeout = (
+                None if self._lifecycle.loop_finished else self._config.grace_period_sec
+            )
         if timeout is None or math.isinf(timeout):
             await self._wait_for_accelerated_warmup_wire_drain()
         else:
@@ -1062,6 +1069,15 @@ class PhaseRunner(TaskManagerMixin):
                     timeout=timeout,
                 )
             except TimeoutError as exc:
+                if stopped:
+                    # A request that never comes back, as from a hung worker, must not hold the results.
+                    self.error(
+                        f"Timeout waiting {timeout}s for the stopped run's cancelled requests to return. "
+                        "Forcing phase completion."
+                    )
+                    self._release_stuck_slots()
+                    self._progress.all_credits_returned_event.set()
+                    return
                 await self._cancel_accelerated_warmup_drain(timeout=timeout)
                 raise TimeoutError(
                     "Accelerated warmup drain timed out before all wire "
@@ -1160,7 +1176,9 @@ class PhaseRunner(TaskManagerMixin):
                 return
 
             if allows_pending_branch_handoff:
-                await self._wait_for_accelerated_warmup_handoff()
+                await self._wait_for_accelerated_warmup_handoff(
+                    stopped=getattr(strategy, "run_stop", None) is not None
+                )
                 return
 
             timeout = self._lifecycle.time_left_in_seconds(include_grace_period=True)

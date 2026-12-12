@@ -1867,17 +1867,27 @@ class BranchOrchestrator:
             pass
         elif sessions_cut_short and not orphaned_children:
             logger.info(
-                "The phase stopped with %d parent turn(s) still waiting on subagents, and %d session(s) with "
-                "subagents still running; those sessions end unfinished.",
-                len(leaked),
-                len(self._descendant_counts),
-            )
+                "The phase stopped with %s; those sessions end unfinished.",
+                " and ".join(
+                    part
+                    for part in (
+                        f"{len(leaked)} parent turn(s) still waiting on subagents" if leaked else "",
+                        f"{len(self._descendant_counts)} session(s) with subagents still running"
+                        if self._descendant_counts
+                        else "",
+                    )
+                    if part
+                ),
+            )  # fmt: skip
+            now_ns = time.monotonic_ns()
             for parent_corr, pending in leaked:
+                # The age tells a wait cut short from one that was stuck for most of the run.
                 logger.debug(
-                    "Parent %s was waiting at turn %s on %d subagent step(s).",
+                    "Parent %s was waiting at turn %s on %d subagent step(s), for %d s.",
                     parent_corr,
                     pending.gated_turn_index,
                     pending.total_outstanding,
+                    (now_ns - pending.created_at_ns) // 1_000_000_000,
                 )
         else:
             logger.warning(

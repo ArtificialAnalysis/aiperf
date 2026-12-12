@@ -617,6 +617,49 @@ def test_cleanup_phase_stopped_on_purpose_reports_waiting_parents_without_a_warn
     assert orch._active_joins == {}
 
 
+def test_cleanup_phase_stopped_with_only_subagents_running_names_no_waiting_parent(
+    caplog,
+):
+    import logging
+
+    orch = BranchOrchestrator(
+        conversation_source=MagicMock(), credit_issuer=MagicMock()
+    )
+    orch._descendant_counts["session-with-a-subagent"] = 1
+
+    with caplog.at_level(logging.INFO, logger="aiperf.timing.branch_orchestrator"):
+        orch.cleanup(sessions_cut_short=True)
+
+    stopped = [r.getMessage() for r in caplog.records if "The phase stopped" in r.getMessage()]  # fmt: skip
+    assert stopped == [
+        "The phase stopped with 1 session(s) with subagents still running; those sessions end unfinished."
+    ]
+
+
+def test_cleanup_phase_stopped_on_purpose_gives_each_waits_age_at_debug_level(
+    caplog,
+):
+    import logging
+
+    orch = BranchOrchestrator(
+        conversation_source=MagicMock(), credit_issuer=MagicMock()
+    )
+    orch._active_joins["waiting-parent"] = PendingBranchJoin(
+        parent_x_correlation_id="waiting-parent",
+        parent_conversation_id="conv",
+        parent_num_turns=6,
+        gated_turn_index=5,
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="aiperf.timing.branch_orchestrator"):
+        orch.cleanup(sessions_cut_short=True)
+
+    assert any(
+        r.levelno == logging.DEBUG and "subagent step(s), for " in r.getMessage()
+        for r in caplog.records
+    )
+
+
 def test_cleanup_tracked_child_with_no_parent_waiting_warns_even_when_stopped_on_purpose(
     caplog,
 ):
