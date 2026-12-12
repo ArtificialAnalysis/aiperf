@@ -486,10 +486,6 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         # pulled forward by the replay idle guard.
         if self._accelerated_warmup_started:
             return
-        # Once sending has stopped there is nothing left to pull forward, and a skip stamped then could share
-        # the instant the run limit ended the window.
-        if self.lifecycle.is_sending_complete is True:
-            return
         # Credit returns start a new idle interval. Scheduler-drain callbacks
         # recheck the same interval after a scheduled turn is barrier-retained.
         follows_request_return = in_flight_requests is not None
@@ -516,6 +512,11 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             return
         self._system_idle_jump_count += 1
         self._system_idle_seconds_skipped += shifted
+        # A skip made once sending has stopped is after the window, so it is not set against it. Its stamp could
+        # otherwise share the instant the run limit ended the window, and be read as inside.
+        if self.lifecycle.is_sending_complete is True:
+            self.info(f"Idle skip: {shifted:.3f} s, after sending stopped")
+            return
         wall_ns = self._stamp_ns()
         self._idle_skips.append((wall_ns, shifted))
         self.info(f"Idle skip: {shifted:.3f} s at wall {wall_ns} ns")
