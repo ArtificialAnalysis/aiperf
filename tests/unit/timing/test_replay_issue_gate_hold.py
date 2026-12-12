@@ -101,3 +101,36 @@ async def test_cancel_of_a_gate_that_holds_nothing_leaves_later_turns_to_be_sent
 
     assert accepted is True
     assert sends.sent == ["root"]
+
+
+@pytest.mark.asyncio
+async def test_turn_the_hold_would_let_through_is_refused_after_a_cancel_too() -> None:
+    # A lane sending its first request again has its turns let through the hold. Once sending has stopped, its
+    # subagent's turn must not go out that way.
+    sends = Sends()
+    gate = ReplayIssueGate(None)
+    gate.set_child_refused(sends.child_refused)
+    gate.hold(lambda held: True)
+    await gate.cancel(notify_refused=True)
+
+    accepted = await gate.submit(
+        turn("child", 1), sends.issue("child"), child_refusal_cleanup=True
+    )
+
+    assert accepted is False
+    assert sends.sent == []
+    assert sends.refused == ["child"]
+
+
+@pytest.mark.asyncio
+async def test_gate_held_again_after_a_cancel_holds_and_releases_as_new() -> None:
+    sends = Sends()
+    gate = holding_gate(sends)
+    await gate.cancel(notify_refused=True)
+
+    gate.hold(lambda held: False)
+    await gate.submit(turn("root"), sends.issue("root"))
+    for send in gate.release():
+        await send()
+
+    assert sends.sent == ["root"]
