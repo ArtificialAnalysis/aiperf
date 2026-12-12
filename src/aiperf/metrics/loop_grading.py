@@ -174,6 +174,9 @@ def _at_least_unreported(check: RunCheck, levels: CheckLevels, note: str) -> Run
     """The check, when some replies lack a field it reads: not reported, or failed where the model's settings
     require the field. A check that already warns or fails keeps the worse of the two. The note says what is
     missing."""
+    # A check that a model's settings leave with no level flags nothing, a missing field included.
+    if not levels.grades:
+        return check
     unreported = _unreported(levels)
     keeps_its_own = check.status == RunCheckStatus.FAIL or (
         check.status == RunCheckStatus.WARN and unreported != RunCheckStatus.FAIL
