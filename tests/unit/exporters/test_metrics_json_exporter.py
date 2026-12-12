@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import json
 import tempfile
 from pathlib import Path
@@ -172,6 +173,31 @@ class TestMetricsJsonExporter:
             # assert data["input_config"]["output"]["artifact_directory"] == str(
             #     output_dir
             # )
+
+    @pytest.mark.asyncio
+    async def test_json_export_is_written_where_the_event_loop_cannot_start_git(
+        self, mock_results, mock_cfg, monkeypatch
+    ):
+        """The loop aiperf uses on Windows starts no subprocess: the results must still be written."""
+
+        async def cannot_start(*_args, **_kwargs):
+            raise NotImplementedError
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", cannot_start)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_dir = Path(temp_dir)
+            mock_cfg.artifact_directory = output_dir
+            exporter = MetricsJsonExporter(
+                make_exporter_config(
+                    results=mock_results, cli_config=mock_cfg, telemetry_results=None
+                )
+            )
+
+            await exporter.export()
+
+            assert (
+                output_dir / OutputDefaults.PROFILE_EXPORT_AIPERF_JSON_FILE
+            ).exists()
 
     @pytest.mark.asyncio
     async def test_json_export_count_sum_per_metric_type(self, mock_cfg):
