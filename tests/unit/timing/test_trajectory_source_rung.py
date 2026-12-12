@@ -133,12 +133,18 @@ def loop_of_four_sessions(lanes: int, burn_in_seconds: float = 0.0) -> Trajector
     )
 
 
-def test_loop_slice_turns_lane_that_enters_between_sessions_counts_from_the_next_one() -> (
-    None
-):
+def test_loop_slice_turns_lane_that_enters_inside_a_session_counts_from_there() -> None:
     # Three lanes: slices of 5,000 s. The second enters at 5,000 s, inside the second session; the third at
     # 10,000 s, inside the third.
     assert loop_of_four_sessions(lanes=3).loop_slice_turns() == [5, 5, 5]
+
+
+def test_loop_slice_turns_lane_that_enters_between_sessions_counts_from_the_next_one() -> (
+    None
+):
+    # Four lanes: slices of 3,750 s. The second enters at 3,750 s, after the first session's last request at
+    # 3,000 s and before the second session's first at 4,000 s. The last slice holds the request on the seam.
+    assert loop_of_four_sessions(lanes=4).loop_slice_turns() == [4, 4, 4, 3]
 
 
 def test_loop_slice_turns_with_a_burn_in_count_the_slice_the_lane_reaches_after_it() -> (
@@ -149,4 +155,15 @@ def test_loop_slice_turns_with_a_burn_in_count_the_slice_the_lane_reaches_after_
     loop = loop_of_four_sessions(lanes=2, burn_in_seconds=500)
 
     # The second lane's slice holds the other eight, less the one on the seam.
+    assert loop.loop_slice_turns() == [8, 7]
+
+
+@pytest.mark.parametrize("burn_in_seconds", [10_000, 20_000])
+def test_loop_slice_turns_with_a_burn_in_longer_than_a_slice_or_the_loop_are_the_same(
+    burn_in_seconds: float,
+) -> None:
+    # Each lane passes through part of its own slice during burn-in, and comes by it again on the pass it
+    # measures. With a burn-in longer than the whole loop, that is its third pass.
+    loop = loop_of_four_sessions(lanes=2, burn_in_seconds=burn_in_seconds)
+
     assert loop.loop_slice_turns() == [8, 7]
