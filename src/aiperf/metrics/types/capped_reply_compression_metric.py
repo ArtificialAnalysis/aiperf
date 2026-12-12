@@ -8,7 +8,6 @@ from aiperf.common.models import ParsedResponseRecord
 from aiperf.common.models.record_models import reply_capped
 from aiperf.metrics import BaseRecordMetric
 from aiperf.metrics.metric_dicts import MetricRecordDict
-from aiperf.metrics.types.osl_mismatch_metrics import RequestedOSLMetric
 from aiperf.metrics.types.output_sequence_length_metric import (
     OutputSequenceLengthMetric,
 )
@@ -27,7 +26,7 @@ class CappedReplyCompressionMetric(BaseRecordMetric[float]):
         | MetricFlags.RUN_CHECKS_ONLY
     )
     console_group = MetricConsoleGroup.NONE
-    required_metrics = {RequestedOSLMetric.tag, OutputSequenceLengthMetric.tag}
+    required_metrics = {OutputSequenceLengthMetric.tag}
 
     def _parse_record(
         self,
@@ -35,7 +34,9 @@ class CappedReplyCompressionMetric(BaseRecordMetric[float]):
         record_metrics: MetricRecordDict,
     ) -> float:
         output_tokens = record_metrics.get_or_raise(OutputSequenceLengthMetric)
-        max_tokens = record_metrics.get(RequestedOSLMetric.tag)
+        # The cap sent, when one was: a reply the server ended by "length" is capped with none.
+        info = record.request.request_info
+        max_tokens = info.max_tokens if info is not None else None
         if not reply_capped(output_tokens, max_tokens, record.finish_reason):
             raise NoMetricValue("Reply stopped before its cap.")
         text = "".join(
