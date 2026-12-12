@@ -6,6 +6,7 @@ import orjson
 import pytest
 
 from aiperf.metrics.loop_grading import score_export
+from aiperf.metrics.loop_scoring import read_request_rows
 from tests.harness.utils import AIPerfCLI, AIPerfMockServer
 from tests.integration.test_agentperf_v2_run_stop import write_loop_dataset
 
@@ -66,3 +67,61 @@ async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(
     ]
     assert capped
     assert all("capped_reply_compression" in metrics for metrics in capped)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_per_request_file_gives_the_grading_every_field_it_reads(
+    cli: AIPerfCLI, aiperf_mock_server: AIPerfMockServer, tmp_path: Path
+) -> None:
+    """The figures and checks are worked out from the per-request file alone, by the run and by anyone who holds
+    the file later. A field that stopped being written would read as missing on both sides, and they would still
+    agree: so this names each field the grading reads, on the rows of a real run."""
+    dataset = tmp_path / "loop.dag.jsonl"
+    write_loop_dataset(dataset, turns=6)
+    # A recording states each turn's prompt and reply token counts.
+    recorded = [orjson.loads(line) for line in dataset.read_bytes().splitlines()]
+    for session in recorded:
+        for turn in session["turns"]:
+            turn |= {"input_tokens": 8, "output_tokens": 16}
+    dataset.write_bytes(b"\n".join(orjson.dumps(session) for session in recorded))
+
+    result = await cli.run(
+        f"""
+        aiperf profile
+            --scenario agentperf-v2
+            --input-file {dataset}
+            --custom-dataset-type dag_jsonl
+            --model test-model
+            --url {aiperf_mock_server.url}
+            --endpoint-type chat
+            --streaming
+            --use-server-token-count
+            --concurrency 2
+            --benchmark-duration 60
+            --ui none
+        """,
+        timeout=120.0,
+    )
+
+    requests_file = next(result.artifacts_dir.glob("**/profile_export.jsonl"))
+    replies = [row for row in read_request_rows(requests_file) if not row.failed]
+    assert len(replies) == result.json.request_rows > 0
+    read_by_the_grading = (
+        "lane",
+        "request_id",
+        "first_token_ns",
+        "content_end_ns",
+        "prompt_tokens",
+        "max_tokens",
+        "finish_reason",
+        "recorded_input",
+        "recorded_output",
+    )
+    left_out = {
+        name for row in replies for name in read_by_the_grading if getattr(row, name) is None
+    }  # fmt: skip
+    assert left_out == set()
+    assert all(row.replied and row.output_tokens > 0 for row in replies)
+    # Both kinds of request are told apart: those in a user's slice, and those sent for load.
+    assert {row.measured for row in replies} == {True, False}
