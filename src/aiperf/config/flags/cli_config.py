@@ -2118,7 +2118,7 @@ class CLIConfig(BaseConfig):
         Field(
             ge=0,
             description="The grace period in seconds to wait for responses after benchmark duration ends. "
-            "Only applies when --benchmark-duration is set. Responses received within this period "
+            "Only applies when --benchmark-duration is set, or a scenario supplies a default duration. Responses received within this period "
             "are included in metrics. Use 'inf' to wait indefinitely for all responses.",
         ),
         CLIParameter(

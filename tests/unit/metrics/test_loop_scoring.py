@@ -276,6 +276,23 @@ def test_first_token_waits_reply_that_failed_after_its_first_token_waited_until_
     assert (waits.over_flag, waits.over_invalid) == (0, 0)
 
 
+def test_first_token_waits_token_of_a_reply_that_later_failed_ends_an_earlier_failed_requests_wait() -> (
+    None
+):
+    rows = [
+        row(0, 10, lane=0),
+        # Refused at once; the request sent next gets a first token 2 s later and fails ten minutes on.
+        row(100, 101, failed=True, lane=0),
+        row(101, 703, first_token_s=103, failed=True, lane=0),
+        row(703, 710, first_token_s=705, lane=0),
+    ]
+
+    waits = first_token_waits(rows, window=None)
+
+    # The refused request waited 3 s for its user's next token, not the ten minutes that reply then ran.
+    assert waits.longest_after_first_s == approx(3)
+
+
 def test_first_token_waits_first_request_that_failed_mid_reply_is_not_the_lanes_first_reply() -> (
     None
 ):

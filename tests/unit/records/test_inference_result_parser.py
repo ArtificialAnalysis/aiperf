@@ -16,6 +16,7 @@ from aiperf.common.models import (
     TextResponseData,
     Usage,
 )
+from aiperf.common.models.record_models import SSEMessage
 from aiperf.endpoints.openai_chat import ChatEndpoint
 from aiperf.records.inference_result_parser import InferenceResultParser
 from tests.unit.records.conftest import (
@@ -1068,3 +1069,58 @@ class TestFirstContentPerfNs:
             )
             is None
         )
+
+    def test_reply_read_in_full_and_then_found_at_fault_keeps_its_first_content(self):
+        # Its raw messages are freed once it is read; a fault found after that must not lose the token it had.
+        record = SimpleNamespace(
+            responses=None,
+            _parsed_responses_cache=[
+                ParsedResponse(perf_ns=10, data=None),
+                ParsedResponse(perf_ns=20, data=TextResponseData(text="Hi")),
+            ],
+        )
+
+        first = InferenceResultParser.first_content_perf_ns(
+            self.parser_reading({}), record
+        )
+
+        assert first == 20
+
+    @pytest.mark.parametrize(
+        ("delta", "found_at"),
+        [
+            param({"reasoning_content": "Let me think"}, 3, id="reasoning"),
+            param({"content": "Hello"}, 3, id="answer"),
+            param(
+                {"tool_calls": [{"index": 0, "function": {"name": "read", "arguments": ""}}]},
+                3,
+                id="tool-call",
+            ),
+        ],
+    )  # fmt: skip
+    def test_chat_reply_first_content_is_past_the_role_chunk_and_before_the_end(
+        self, delta: dict, found_at: int
+    ):
+        """The real chat endpoint: a comment, the empty role chunk, the usage chunk and [DONE] carry no content."""
+
+        def chunk(delta: dict | None = None, **more) -> str:
+            choices = [] if delta is None else [{"index": 0, "delta": delta}]
+            body = {"object": "chat.completion.chunk", "choices": choices, **more}
+            return "data: " + orjson.dumps(body).decode()
+
+        stream = [
+            ": keep-alive",
+            chunk({"role": "assistant", "content": ""}),
+            chunk(delta),
+            chunk({"content": " more"}),
+            chunk(usage={"completion_tokens": 5}),
+            "data: [DONE]",
+        ]
+        record = SimpleNamespace(
+            responses=[SSEMessage.parse(raw, at) for at, raw in enumerate(stream, 1)]
+        )
+        parser = SimpleNamespace(
+            endpoint=ChatEndpoint.__new__(ChatEndpoint), debug=lambda message: message()
+        )
+
+        assert InferenceResultParser.first_content_perf_ns(parser, record) == found_at
