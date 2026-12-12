@@ -74,6 +74,7 @@ from aiperf.common.models.loop_slice_times import (
     MeasuringWindow,
 )
 from aiperf.common.models.run_check_models import RunStop
+from aiperf.common.redact import redact_string
 from aiperf.common.scenario.base import TrajectoryWarmupFailedError
 from aiperf.common.scenario.context_overflow import is_context_overflow_response
 from aiperf.credit.structs import TurnToSend
@@ -821,15 +822,14 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.dispatching_first_requests
             or self.first_requests_out
             or self.lanes_retrying_first_request
-            or self.run_stop is not None
+            # A limit on the run ended sending first: nothing is measured. The gate refused the held turns when
+            # sending stopped, and a limit that was reached a moment ago is about to stop it.
+            or self.lifecycle.is_sending_complete
+            or self.measuring_ended is not None
+            or not self.stop_checker.can_send_any_turn()
         ):
             return
         held = self.credit_issuer.replay_gate.release()
-        if self.lifecycle.is_sending_complete or self.measuring_ended is not None:
-            # A limit on the run ended sending first: nothing is measured, and the issuer refuses the held turns.
-            for send in held:
-                self.scheduler.execute_async(send())
-            return
         self.info(
             f"Loop: every lane has had a successful first reply, "
             f"{time.monotonic() - self.phase_started_at:.0f} s into the phase; sending the {len(held)} turns held "
@@ -1004,7 +1004,9 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         source = self.conversation_source
         self._end_measuring("run_limit")
         end_ns, ended_by = self.measuring_ended
-        if self.run_stop is None and ended_by == "run_limit":
+        # Only once sending is over: read any earlier, nothing has cut the run short yet.
+        cut_short = ended_by == "run_limit" and self.lifecycle.is_sending_complete
+        if self.run_stop is None and cut_short:
             self.run_stop = self._stopped_by_run_limit(end_ns)
         window = None
         if self.measuring_started_wall_ns is not None:
@@ -1120,7 +1122,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             seen = self._dead_server_watch.observe(failed, time.monotonic())
             if seen is not None:
                 # The count cannot tell a dead server from one that refuses every request: the error can.
-                last = f" The last error: {error[:300]}" if error else ""
+                # A server's error body can repeat what it was sent: keys and the like are taken out.
+                last = f" The last error: {redact_string(error)[:300]}" if error else ""
                 self.stop_run("dead_server", f"Loop: {seen}; ending the run.{last}")
         first_request = (credit.x_correlation_id, credit.turn_index)
         # After a stop, cancelled first requests come back; none is retried.
