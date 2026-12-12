@@ -155,8 +155,14 @@ class InferenceResultParser(CommunicationMixin):
     def first_content_perf_ns(self, request_record: RequestRecord) -> int | None:
         """When a request's first message with content arrived, read from its raw messages; None if none did.
 
-        A failed request's messages are not parsed into the record, so its first token is found here.
+        A failed request's messages are not parsed into the record, so its first token is found here. A reply that
+        was read in full and only then found at fault has had its raw messages freed: what was read of it is kept.
         """
+        read_already = getattr(request_record, "_parsed_responses_cache", None)
+        if read_already is not None:
+            return next(
+                (parsed.perf_ns for parsed in read_already if parsed.data), None
+            )
         for response in request_record.responses or []:
             try:
                 parsed = self.endpoint.parse_response(response)

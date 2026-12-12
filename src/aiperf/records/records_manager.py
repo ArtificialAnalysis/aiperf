@@ -96,6 +96,7 @@ from aiperf.metrics.loop_grading import (
     levels_for,
     records_missing_check,
     score_export,
+    with_one_records_check,
 )
 from aiperf.metrics.run_checks import RunChecksAccumulator
 from aiperf.network_latency.accumulator import NetworkLatencyAccumulator
@@ -741,6 +742,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         self._incomplete_reason: str | None = None
         # Why the run could not be graded from its per-request file, when it could not.
         self._not_graded_because: str | None = None
+        # The run's own count of profiling requests when its per-request file was closed; None if it has none.
+        self._requests_counted_at_close: int | None = None
         self.measuring_start_s: float | None = None
         self.run_stop: RunStop | None = None
         self.loop_run: LoopRun | None = None
@@ -1493,7 +1496,9 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         if message.loop_slice_times is not None:
             self.measuring_start_s = message.loop_slice_times.measuring_start_s
             # A later phase that ran to its end must not wipe an earlier phase's stop.
-            self.run_stop = self.run_stop or message.loop_slice_times.run_stop
+            self.run_stop = RunStop.kept(
+                self.run_stop, message.loop_slice_times.run_stop
+            )
             self.loop_run = message.loop_slice_times.loop_run
             for target in self._metric_record_accumulators:
                 set_loop_slice_times = getattr(target, "set_loop_slice_times", None)
@@ -2318,14 +2323,14 @@ class RecordsManager(PullClientMixin, BaseComponentService):
     def _held_to_the_runs_count(self, score: LoopScore) -> LoopScore:
         """The score with the run's own count of profiling requests in place of the rows read back, and a failed
         request_records check when the two differ: a request the run counted that has no row, or a row too many."""
-        counted = self._records_tracker.total_records_for_phase(CreditPhase.PROFILING)
+        counted = self._requests_counted_at_close
         short = check_rows_all_there(score.request_rows, counted)
         if short is not None:
             self.error(f"Not vouching for the run's per-request file: {short.detail}")
         return score.model_copy(
             update={
-                "request_rows": counted,
-                "checks": score.checks + ([short] if short else []),
+                "request_rows": score.request_rows if counted is None else counted,
+                "checks": with_one_records_check(score.checks, short),
             }
         )
 
@@ -2507,6 +2512,14 @@ class RecordsManager(PullClientMixin, BaseComponentService):
 
         warmup_records_results = await self._summarize_warmup_metric_records()
 
+        # The count the per-request file is held to, taken as the file is closed. A run that was cancelled, or
+        # finalized before all its records came, can still receive one after this: it has no such count.
+        whole = not cancelled and self._incomplete_reason is None
+        self._requests_counted_at_close = (
+            self._records_tracker.total_records_for_phase(CreditPhase.PROFILING)
+            if whole
+            else None
+        )
         error_results.extend(await self._finalize_stream_exporters())
 
         phase_stats = RecordsManager._create_result_stats_for_phase(self, phase)
