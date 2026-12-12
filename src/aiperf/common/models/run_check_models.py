@@ -235,3 +235,12 @@ class RunStop(AIPerfBaseModel):
 
     reason: str = Field(description="Reason code, e.g. 'first_reply_cap'.")
     detail: str = Field(description="What happened, with the counts behind it.")
+
+    @staticmethod
+    def kept(earlier: "RunStop | None", later: "RunStop | None") -> "RunStop | None":
+        """The stop a run keeps when a later phase reports its own: the earliest, except that a stop for the
+        run's own limit gives way to any other. A later phase that ran to its end wipes nothing."""
+        if earlier is None or later is None:
+            return earlier or later
+        only_a_limit = earlier.reason == "run_limit" and later.reason != "run_limit"
+        return later if only_a_limit else earlier
