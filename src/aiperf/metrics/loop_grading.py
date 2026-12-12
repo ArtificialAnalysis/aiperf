@@ -510,6 +510,24 @@ def records_missing_check(why: str) -> RunCheck:
     )
 
 
+def with_one_records_check(
+    checks: list[RunCheck], *more: RunCheck | None
+) -> list[RunCheck]:
+    """The checks, with every request_records check among them and in ``more`` made into one.
+
+    A per-request file can be at fault in more than one way, and each is found in another place. A failure is
+    never replaced by a lesser finding: where any of them failed, the one check fails, with each failure's detail.
+    """
+    found = [*checks, *(check for check in more if check is not None)]
+    records = [check for check in found if check.name == "request_records"]
+    rest = [check for check in checks if check.name != "request_records"]
+    if not records:
+        return rest
+    kept = [c for c in records if c.status == RunCheckStatus.FAIL] or records
+    detail = " ".join(dict.fromkeys(check.detail for check in kept))
+    return [*rest, kept[0].model_copy(update={"detail": detail})]
+
+
 def check_rows_all_there(read: int, counted: int | None) -> RunCheck | None:
     """A failed request_records check when the per-request file holds another number of requests than the run
     counted: a file that lost rows, or was cut short or edited later, cannot vouch for the run. None when they

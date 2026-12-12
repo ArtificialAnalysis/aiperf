@@ -71,6 +71,7 @@ def grade(artifact_dir: Path, *, profile_export_prefix: str | None = None) -> No
         check_rows_all_there,
         levels_for,
         score_export,
+        with_one_records_check,
     )
 
     artifacts = ArtifactsConfig(dir=artifact_dir, prefix=profile_export_prefix)
@@ -95,8 +96,8 @@ def grade(artifact_dir: Path, *, profile_export_prefix: str | None = None) -> No
     short = check_rows_all_there(score.request_rows, results.request_rows)
     if short is None and results.request_rows is None and results.loop_run is not None:
         short = _no_count_of_requests()
-    if short is not None:
-        checks = [check for check in checks if check.name != short.name] + [short]
+    # A failure the run stored, or one found in the rows, is never replaced by the lesser finding.
+    checks = with_one_records_check(checks, short)
     reasons = [
         reason
         for reason in metadata.get("submission_invalid_reasons") or []

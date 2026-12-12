@@ -246,3 +246,25 @@ class TestMetricRecordProcessor:
 
         assert isinstance(result, MetricRecordsData)
         assert len(result.metrics) == 0
+
+    @pytest.mark.asyncio
+    async def test_process_record_capped_reply_whose_text_cannot_be_kept_still_has_its_record(
+        self,
+        mock_metric_registry: Mock,
+        mock_run,
+        sample_parsed_record: ParsedResponseRecord,
+    ) -> None:
+        """Keeping what a capped reply was writing is extra: failing at it must not lose the request's row."""
+        setup_mock_registry_sequences(mock_metric_registry, [RequestLatencyMetric], [])
+        processor = MetricRecordProcessor(mock_run)
+
+        with patch.object(
+            processor, "_capped_reply", side_effect=TypeError("content is a list")
+        ):
+            result = await processor.process_record(
+                sample_parsed_record, create_metric_metadata()
+            )
+
+        assert isinstance(result, MetricRecordsData)
+        assert RequestLatencyMetric.tag in result.metrics
+        assert result.capped_reply is None
