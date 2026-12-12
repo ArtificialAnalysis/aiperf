@@ -367,3 +367,21 @@ def test_grade_fault_in_the_rows_is_not_replaced_by_a_missing_count(
     records = [c for c in verdict["run_checks"] if c["name"] == "request_records"]
     assert [check["status"] for check in records] == ["fail"]
     assert verdict["submission_valid"] is False
+
+
+def test_grade_failure_the_run_stored_and_one_found_in_the_rows_are_one_check_with_both(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    twice = REPLY | {"metadata": REPLY["metadata"] | {"x_request_id": "request-1"}}
+    checks = [stored_check("request_records", RunCheckStatus.FAIL)]
+    reasons = ["run_check_failed:request_records"]
+    write_run(tmp_path, checks, reasons, rows=(orjson.dumps(twice) + b"\n") * 2)
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    records = [c for c in verdict["run_checks"] if c["name"] == "request_records"]
+    assert [check["status"] for check in records] == ["fail"]
+    assert "1 rows repeat a request" in records[0]["detail"]
+    assert "As the run left it." in records[0]["detail"]
+    assert verdict["submission_invalid_reasons"] == ["run_check_failed:request_records"]

@@ -77,7 +77,8 @@ def _checks(score: LoopScore, results: JsonExportData) -> list[RunCheck] | None:
         _kept_if_not_graded_again(check, stored.get(check.name))
         for check in score.checks
     ]
-    graded_again = {check.name for check in checks}
+    # A stored request_records failure is kept beside one found now: the two are made one check below.
+    graded_again = {check.name for check in checks} - {"request_records"}
     checks += [
         check
         for name, check in stored.items()
