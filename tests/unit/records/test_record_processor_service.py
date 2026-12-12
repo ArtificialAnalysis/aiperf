@@ -13,6 +13,7 @@ from aiperf.common.messages import (
     MetricRecordsData,
     RecordsMessage,
 )
+from aiperf.common.models import ErrorDetails
 from aiperf.common.utils import compute_time_ns
 from aiperf.records.record_processor_service import RecordProcessor
 from tests.unit.post_processors.conftest import create_metric_metadata
@@ -218,6 +219,37 @@ class TestRecordProcessorCreateMetricRecordMetadata:
         )
         assert metadata.request_end_ns == expected_end_ns
         assert metadata.worker_id == worker_id
+
+    def test_create_metadata_failed_request_ends_when_it_failed(
+        self, mock_record_processor, sample_request_record
+    ):
+        """A stream that got a message and then failed ends at the failure, not at that message."""
+        start_perf_ns = sample_request_record.start_perf_ns
+        sample_request_record.end_perf_ns = start_perf_ns + 600_000
+        sample_request_record.error = ErrorDetails(
+            type="TimeoutError", message="timed out", code=0
+        )
+
+        metadata = RecordProcessor._create_metric_record_metadata(
+            mock_record_processor,
+            sample_request_record,
+            "worker-1",
+            last_response_perf_ns=start_perf_ns + 2_000,
+            first_token_perf_ns=start_perf_ns + 2_000,
+        )
+
+        assert metadata.request_end_ns - metadata.request_start_ns == 600_000
+        assert metadata.first_token_ns - metadata.request_start_ns == 2_000
+
+    def test_create_metadata_successful_request_has_no_first_token_time(
+        self, mock_record_processor, sample_request_record
+    ):
+        """A successful request's first token is in its metrics, so the metadata holds none."""
+        metadata = RecordProcessor._create_metric_record_metadata(
+            mock_record_processor, sample_request_record, "worker-1"
+        )
+
+        assert metadata.first_token_ns is None
 
     def test_create_metadata_with_cancellation(
         self, mock_record_processor, sample_request_record

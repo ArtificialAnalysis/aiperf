@@ -122,7 +122,8 @@ The JSONL output contains one record per line, for each request sent during the 
 - `recorded_tokens`: For datasets that record token counts on each turn, the prompt (`input`) and reply (`output`) token counts of the recorded request the turn replays. Absent otherwise.
 - `request_start_ns`: Epoch time in nanoseconds when request was initiated by AIPerf.
 - `request_ack_ns`: Epoch time in nanoseconds when server acknowledged the request. This is only applicable to streaming requests.
-- `request_end_ns`: Epoch time in nanoseconds when the last response was received from the endpoint.
+- `request_end_ns`: Epoch time in nanoseconds when the last response was received from the endpoint. For a failed request, when it failed.
+- `first_token_ns`: For a failed request, epoch time in nanoseconds when its first token arrived, if one did before it failed. Absent otherwise: a successful request's is in its `time_to_first_token` metric.
 - `worker_id`: ID of the AIPerf worker that executed the request against the endpoint.
 - `record_processor_id`: ID of the AIPerf record processor that processed the results from the server.
 - `benchmark_phase`: Phase of the benchmark. Currently only `profiling` is supported.

@@ -73,7 +73,6 @@ class RequestRow:
         if metadata.get("benchmark_phase") != "profiling":
             return None
         failed = row.get("error") is not None
-        first_token = None if failed else metrics.get("time_to_first_token")
         output = None if failed else metrics.get("output_sequence_length")
         start_ns = metadata["request_start_ns"]
         reply_end = metadata.get("reply_end") or {}
@@ -96,8 +95,9 @@ class RequestRow:
             measured=not metadata.get("outside_slice", False),
             start_ns=start_ns,
             end_ns=max(metadata["request_end_ns"], start_ns),
-            first_token_ns=None
-            if first_token is None
+            # A failed request's row holds no metrics: its first token, if it had one, is in its metadata.
+            first_token_ns=metadata.get("first_token_ns")
+            if failed
             else at_ns("time_to_first_token"),
             output_tokens=float(output["value"]) if output else 0.0,
             failed=failed,
@@ -310,7 +310,9 @@ def first_token_waits(
             (later_waits_ns if had_first_reply else first_waits_ns).append(
                 max(0, waited_until_ns - row.start_ns)
             )
-            had_first_reply = had_first_reply or row.first_token_ns is not None
+            had_first_reply = had_first_reply or (
+                row.first_token_ns is not None and not row.failed
+            )
     every_wait_ns = first_waits_ns + later_waits_ns
     return FirstTokenWaits(
         longest_s=max(every_wait_ns) / NANOS_PER_SECOND if every_wait_ns else None,

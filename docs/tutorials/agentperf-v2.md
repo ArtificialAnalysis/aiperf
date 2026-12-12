@@ -237,7 +237,7 @@ the run wrote, `request_rows`, and `aiperf grade` fails the same check when the 
 | `burst_delivery` | Share of measured replies of 256 tokens or more that arrived faster than 5,000 tokens/s, from the first token to the last content chunk. A server that holds replies back and sends each whole reads 100%. | > 10% | > 50% |
 | `reasoning_share` | Reasoning tokens as a share of output tokens, by the server's count, over the measured replies. A model that reasons, served with reasoning off or not told apart from its answer, reads near 0. | – | < 10% |
 | `failed_requests` | Share of requests that failed, overflowed the context, or succeeded with no token count, measured or not. Requests cut off by the run's own stop do not count. | > 0.5% | > 1% |
-| `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops. | > 5 minutes | > 10 minutes |
+| `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops; a reply that fails after its first token has waited only until that token. | > 5 minutes | > 10 minutes |
 | `completion` | Users with a slice turn left to measure who completed no measured request. A user's first request goes out before measuring starts, as does one sent again because the first failed, so a user whose slice holds no other turn is owed nothing. | – | any |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | not reported | – |
 
