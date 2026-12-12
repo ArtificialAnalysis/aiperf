@@ -66,7 +66,8 @@ class MetricsJsonExporter(MetricsBaseExporter):
                     break
             else:
                 self._aiperf_git_commit = stdout.decode().strip()
-        except (OSError, TimeoutError):
+        # NotImplementedError: the event loop aiperf uses on Windows cannot start a subprocess.
+        except (OSError, TimeoutError, NotImplementedError):
             self._aiperf_git_commit = None
         await super().export()
 
