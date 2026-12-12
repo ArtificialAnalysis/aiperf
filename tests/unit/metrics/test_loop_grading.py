@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+from dataclasses import replace
 from pathlib import Path
 
 import orjson
@@ -25,6 +26,7 @@ from aiperf.metrics.loop_grading import (
     check_prompt_vs_recorded,
     check_reasoning_share,
     check_replies_at_cap,
+    check_rows_sound,
     check_throughput_collapse,
     check_time_after_last_content,
     levels_for,
@@ -860,3 +862,35 @@ def test_levels_for_check_that_does_not_exist_is_refused() -> None:
 
     with pytest.raises(ValueError, match="reply_at_cap"):
         levels_for(settings)
+
+
+def test_check_rows_sound_request_that_appears_twice_fails_request_records() -> None:
+    once = reply(100)
+    rows = [
+        replace(once, request_id="a"),
+        replace(once, request_id="a"),
+        replace(once, request_id="b"),
+    ]
+
+    unsound = check_rows_sound(rows, every_row_names_its_lane=True)
+
+    assert unsound.status == RunCheckStatus.FAIL
+    assert "1 rows repeat a request that has another row" in unsound.detail
+
+
+def test_check_rows_sound_row_with_no_user_fails_request_records_for_a_client_that_names_it() -> (
+    None
+):
+    rows = [reply(100), replace(reply(100), lane=None)]
+
+    unsound = check_rows_sound(rows, every_row_names_its_lane=True)
+
+    assert "1 rows do not name the user that sent them" in unsound.detail
+    # An export from before every row named its lane is not at fault.
+    assert check_rows_sound(rows, every_row_names_its_lane=False) is None
+
+
+def test_check_rows_sound_whole_file_has_no_fault() -> None:
+    assert (
+        check_rows_sound([reply(100), reply(50)], every_row_names_its_lane=True) is None
+    )

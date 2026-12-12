@@ -419,6 +419,31 @@ class TestRecordProcessorLockstepGuard:
         assert pushed.error is not None
 
     @pytest.mark.asyncio
+    async def test_forward_failed_record_fallback_row_names_the_loop_user(
+        self, sample_request_record
+    ):
+        """A loop run's wait limit places a request by its user, so the fallback row carries it too."""
+        sample_request_record.request_info.lane = 4
+        sample_request_record.request_info.outside_slice = True
+        mock_self = MagicMock(spec=RecordProcessor)
+        mock_self.service_id = "rp"
+        mock_self.records_push_client = AsyncMock()
+        mock_self._create_metric_record_metadata = MagicMock(
+            side_effect=ValueError("bad finish reason")
+        )
+
+        await RecordProcessor._forward_failed_record(
+            mock_self,
+            MagicMock(service_id="w1"),
+            sample_request_record,
+            None,
+            RuntimeError("boom"),
+        )
+
+        metadata = mock_self.records_push_client.push.await_args.args[0].metadata
+        assert (metadata.lane, metadata.outside_slice) == (4, True)
+
+    @pytest.mark.asyncio
     async def test_on_inference_results_forward_failed_record_raises_does_not_escape(
         self,
     ):

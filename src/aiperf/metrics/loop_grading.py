@@ -510,14 +510,53 @@ def records_missing_check(why: str) -> RunCheck:
     )
 
 
-def check_rows_all_there(read: int, written: int | None) -> RunCheck | None:
-    """A failed request_records check when a saved per-request file holds another number of requests than the run
-    wrote: a file cut short, or edited, cannot vouch for the run. None when they agree, or the run recorded no count.
+def with_one_records_check(
+    checks: list[RunCheck], *more: RunCheck | None
+) -> list[RunCheck]:
+    """The checks, with every request_records check among them and in ``more`` made into one.
+
+    A per-request file can be at fault in more than one way, and each is found in another place. A failure is
+    never replaced by a lesser finding: where any of them failed, the one check fails, with each failure's detail.
     """
-    if written is None or read == written:
+    found = [*checks, *(check for check in more if check is not None)]
+    records = [check for check in found if check.name == "request_records"]
+    rest = [check for check in checks if check.name != "request_records"]
+    if not records:
+        return rest
+    kept = [c for c in records if c.status == RunCheckStatus.FAIL] or records
+    detail = " ".join(dict.fromkeys(check.detail for check in kept))
+    return [*rest, kept[0].model_copy(update={"detail": detail})]
+
+
+def check_rows_all_there(read: int, counted: int | None) -> RunCheck | None:
+    """A failed request_records check when the per-request file holds another number of requests than the run
+    counted: a file that lost rows, or was cut short or edited later, cannot vouch for the run. None when they
+    agree, or the run recorded no count.
+    """
+    if counted is None or read == counted:
         return None
     return records_missing_check(
-        f"The per-request file holds {read:,} profiling requests, and the run wrote {written:,}."
+        f"The per-request file holds {read:,} profiling requests, and the run counted {counted:,}."
+    )
+
+
+def check_rows_sound(
+    rows: list[RequestRow], *, every_row_names_its_lane: bool
+) -> RunCheck | None:
+    """A failed request_records check when rows of the per-request file cannot be what a run wrote: a request that
+    appears twice, or, from a client that names the lane on every row, a row with none. None when the rows are sound.
+    """
+    ids = [row.request_id for row in rows if row.request_id is not None]
+    repeated = len(ids) - len(set(ids))
+    unnamed = sum(row.lane is None for row in rows) if every_row_names_its_lane else 0
+    faults = [
+        f"{repeated:,} rows repeat a request that has another row" if repeated else "",
+        f"{unnamed:,} rows do not name the user that sent them" if unnamed else "",
+    ]
+    if not any(faults):
+        return None
+    return records_missing_check(
+        f"In the per-request file, {' and '.join(fault for fault in faults if fault)}."
     )
 
 
@@ -534,12 +573,18 @@ def score_export(
     levels = levels or DEFAULT_LEVELS
     window = loop_run.window if loop_run else None
     rows = list(read_request_rows(requests_file))
-    waits = first_token_waits(rows, window, levels["first_token_wait"])
+    # A file that comes with a loop_run was written by a client that names the lane on every row.
+    named = loop_run is not None
+    waits = first_token_waits(
+        rows, window, levels["first_token_wait"], every_row_names_its_lane=named
+    )
+    unsound = check_rows_sound(rows, every_row_names_its_lane=named)
     return LoopScore(
         request_rows=len(rows),
         pooled_speed=pooled_speed(rows, window),
         first_token_waits=waits,
         window_throughput=window_throughput(rows, loop_run),
-        checks=request_checks(rows, loop_run, levels, waits=waits),
+        checks=request_checks(rows, loop_run, levels, waits=waits)
+        + ([unsound] if unsound else []),
         checks_all_traffic=all_traffic_checks(rows, loop_run, levels),
     )

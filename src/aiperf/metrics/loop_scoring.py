@@ -63,6 +63,8 @@ class RequestRow:
     compression_pct: float | None = None
     """Share of a capped reply's text that zlib removes."""
     context_overflow: bool = False
+    request_id: str | None = None
+    """The request's own id, which no two rows share."""
 
     @classmethod
     def from_export(cls, row: dict[str, Any]) -> RequestRow | None:
@@ -71,21 +73,22 @@ class RequestRow:
         if metadata.get("benchmark_phase") != "profiling":
             return None
         failed = row.get("error") is not None
-        output = None if failed else metrics.get("output_sequence_length")
         start_ns = metadata["request_start_ns"]
         reply_end = metadata.get("reply_end") or {}
         recorded = metadata.get("recorded_tokens") or {}
 
         def value(tag: str) -> float | None:
+            # The writer turns a value that is not a number into null: read it as a metric that is not there.
             metric = metrics.get(tag)
             return None if metric is None else metric["value"]
 
         def at_ns(tag: str) -> int | None:
-            metric = metrics.get(tag)
-            if metric is None:
+            if value(tag) is None:
                 return None
+            metric = metrics[tag]
             return start_ns + round(metric["value"] * _NANOS_PER_UNIT[metric["unit"]])
 
+        output = None if failed else value("output_sequence_length")
         return cls(
             lane=metadata.get("slice_lane")
             if metadata.get("lane") is None
@@ -97,7 +100,7 @@ class RequestRow:
             first_token_ns=metadata.get("first_token_ns")
             if failed
             else at_ns("time_to_first_token"),
-            output_tokens=float(output["value"]) if output else 0.0,
+            output_tokens=float(output) if output else 0.0,
             failed=failed,
             replied=output is not None,
             content_end_ns=at_ns("request_latency"),
@@ -109,6 +112,7 @@ class RequestRow:
             recorded_output=recorded.get("output"),
             compression_pct=value("capped_reply_compression"),
             context_overflow=bool(metadata.get("context_overflow_skip")),
+            request_id=metadata.get("x_request_id"),
         )
 
 
@@ -265,6 +269,8 @@ def first_token_waits(
     rows: list[RequestRow],
     window: MeasuringWindow | None,
     levels: CheckLevels = WAIT_LEVELS,
+    *,
+    every_row_names_its_lane: bool = False,
 ) -> FirstTokenWaits | None:
     """Each request's wait for a first token, by the lane that sent it.
 
@@ -275,9 +281,12 @@ def first_token_waits(
     the request ended, or until sending stopped: replies that other lanes still had in flight do not lengthen it.
 
     None when a row names no lane, as in an export from before every row did: its lanes' first requests cannot
-    be told apart.
+    be told apart. With ``every_row_names_its_lane``, the client that wrote the file names the lane on every row,
+    so a row with none is a fault in the records: it is left out here, and the rest are still graded.
     """
-    if any(row.lane is None for row in rows):
+    if every_row_names_its_lane:
+        rows = [row for row in rows if row.lane is not None]
+    elif any(row.lane is None for row in rows):
         return None
     sending_stopped_ns = (
         window.end_ns if window else max((row.end_ns for row in rows), default=0)
