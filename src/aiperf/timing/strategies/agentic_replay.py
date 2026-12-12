@@ -1002,14 +1002,16 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         if not self._is_loop or self.config.phase != CreditPhase.PROFILING:
             return None
         source = self.conversation_source
-        self._end_measuring("run_limit")
-        end_ns, ended_by = self.measuring_ended
-        # Only once sending is over: read any earlier, nothing has cut the run short yet.
-        cut_short = ended_by == "run_limit" and self.lifecycle.is_sending_complete
-        if self.run_stop is None and cut_short:
-            self.run_stop = self._stopped_by_run_limit(end_ns)
+        # Only once sending is over. Read any earlier, measuring has not ended, and noting an end here would keep
+        # the run from measuring on and mark it as cut short when it later finishes.
+        if self.lifecycle.is_sending_complete:
+            self._end_measuring("run_limit")
+        ended = self.measuring_ended
+        if self.run_stop is None and ended is not None and ended[1] == "run_limit":
+            self.run_stop = self._stopped_by_run_limit(ended[0])
         window = None
-        if self.measuring_started_wall_ns is not None:
+        if self.measuring_started_wall_ns is not None and ended is not None:
+            end_ns, ended_by = ended
             window = MeasuringWindow(
                 start_ns=self.measuring_started_wall_ns,
                 end_ns=max(end_ns, self.measuring_started_wall_ns),
