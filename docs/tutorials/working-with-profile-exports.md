@@ -120,6 +120,8 @@ The JSONL output contains one record per line, for each request sent during the 
 - `turn_index`: Position within a multi-turn conversation (0-indexed), or 0 for single-turn conversations.
 - `reply_end`: The output cap sent with the request (`max_tokens`, absent when none was sent) and why the server stopped the reply (`finish_reason`, such as `stop`, `length` or `tool_calls`; absent when the server sent none).
 - `recorded_tokens`: For datasets that record token counts on each turn, the prompt (`input`) and reply (`output`) token counts of the recorded request the turn replays. Absent otherwise.
+- `lane`, `slice_lane`, `outside_slice`: For a loop scenario such as `agentperf-v2`. `lane` is the user that sent the request, numbered from 0. `slice_lane` is the user whose slice holds it, absent outside a slice. `outside_slice` is true for a request sent for load or before measuring started: it is in the all-traffic figures and not in the others.
+- `context_overflow_skip`: True for a request the server refused because it overflowed the context, under a loop scenario. The row also carries its `error`.
 - `request_start_ns`: Epoch time in nanoseconds when request was initiated by AIPerf.
 - `request_ack_ns`: Epoch time in nanoseconds when server acknowledged the request. This is only applicable to streaming requests.
 - `request_end_ns`: Epoch time in nanoseconds when the last response was received from the endpoint. For a failed request, when it failed.

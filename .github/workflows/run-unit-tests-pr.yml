@@ -21,6 +21,9 @@ jobs:
     name: ${{ matrix.tier }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # -n auto takes 75% of the runner's physical cores, which rounds down to one worker here.
+      PYTEST_XDIST_AUTO_NUM_WORKERS: "4"
     strategy:
       fail-fast: false
       # The tiers of make test-ci, as parallel jobs.

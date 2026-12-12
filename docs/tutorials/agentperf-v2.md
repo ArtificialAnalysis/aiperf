@@ -118,7 +118,8 @@ server must accept a `max_tokens` of up to 131,072, and a prompt and cap that to
 a server whose own output limit is lower cuts the longest replies short, which the cap checks count.
 
 Your server must reason as the recording did, or replies come out much shorter: if it needs another switch to think,
-pass it with `--extra-inputs`, for example `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. Where a
+pass it with `--extra-inputs`. For DeepSeek V4.1 Flash on SGLang that is
+`--extra-inputs '{"chat_template_kwargs": {"thinking": true, "reasoning_effort": "max"}}'`. Where a
 recording's turns set `chat_template_kwargs` themselves, as every Ergo turn does, the recording's whole value is sent
 and yours is not; aiperf warns of this when it loads the dataset. Your server must also report its token counts in
 the usage of each reply: the reasoning count as `completion_tokens_details.reasoning_tokens`, which vLLM reports only
@@ -134,7 +135,7 @@ along it, and each replays the stretch up to the next user, which is its slice.
 | --- | --- | --- |
 | Start | Every user sends the first request of its slice at once. It carries the user's whole history, so the server has to read it all. Nothing else goes out until every user has had a successful first reply. | No |
 | Slice | Each user replays its slice. | Yes, while measuring |
-| Overrun | A user that finishes its slice keeps replaying, so load stays at `N` until the run stops. | No |
+| Overrun | A user that finishes its slice keeps replaying, so load stays at `N` until the run stops. | In the all-traffic figures and checks only |
 
 Measuring starts when every user has had a successful first reply, and the requests held until then go out. A user
 whose first request fails sends its next request in its place, and measuring waits for that one. From 16 users,
@@ -168,6 +169,9 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
 
 ## Reading the results
 
+- The two axes are `pooled_speed`, the speed each user gets, and `window_throughput.tokens_per_second`, the server's
+  rate. Both are described below. The older rates in the same file, such as `total_token_throughput`, are over another
+  set of requests and another time base, and read a few percent lower: do not plot them against these.
 - Latency and token figures count measured requests only.
 - Rates, such as output tokens per second, divide by the average wall time over which a user was measured, because slices
   overlap without lining up exactly. For a user that finished its slice, that is the time from its first measured request
@@ -180,7 +184,7 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
 - `pooled_speed` in `profile_export_aiperf.json` is the speed each user gets: total output tokens, reasoning included,
   divided by the total time users spent waiting on the model, from sending each request to the end of its reply. So
   time to first token counts, a failed request counts its waiting with no tokens, and a user with two requests in
-  flight counts both. It is given on two counts:
+  flight counts both. The tokens are the server's count of each reply. It is given on two counts:
   - `slice_requests`: each user's measured requests, each one whole;
   - `all_traffic`: every request in flight inside the measuring window, clipped to it, the requests users send past
     their slices included. A reply's tokens are spread evenly from its first token to its end.
@@ -226,7 +230,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   sent it, numbered from 0. Each request's `metadata` also carries `reply_end`, the `max_tokens` it was sent with and
   the server's `finish_reason`, and `recorded_tokens`, the recorded prompt and reply token counts of its turn.
 - A request that overflowed the server's context is in `profile_export.jsonl` with `context_overflow_skip: true` and
-  its error. It counts in the `failed_requests` check and the overflow rate, and in no latency or token figure.
+  its error. It counts in the `failed_requests` check and the overflow rate. Its waiting counts in pooled speed, as
+  any failed request's does, and it is in no latency or token figure.
 - `profile_export_aiperf.json` names exactly what ran. `metadata.dataset` gives the file, the commit of the dataset repo it
   came from (`hf_revision`) and the file's `file_sha256`. `metadata.aiperf_git_commit` gives aiperf's commit when it runs
   from a git checkout, ending in `-dirty` when the checkout has local edits. `metadata.model_settings` gives the model

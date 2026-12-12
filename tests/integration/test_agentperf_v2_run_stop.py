@@ -8,8 +8,15 @@ import pytest
 from tests.harness.utils import AIPerfCLI
 
 
-def write_loop_dataset(path: Path, sessions: int = 4, turns: int = 3) -> None:
-    """Sessions laid end to end on one timeline, two seconds per turn."""
+def write_loop_dataset(
+    path: Path, sessions: int = 4, turns: int = 3, first_turns_reach_cap: bool = False
+) -> None:
+    """Sessions laid end to end on one timeline, two seconds per turn.
+
+    The mock server picks each reply's length from its prompt, which differs from run to run, so whether any
+    reply reaches its cap is chance. ``first_turns_reach_cap`` asks for at least the cap on each session's first.
+    """
+    reach_cap = {"extra": {"min_tokens": 16}} if first_turns_reach_cap else {}
     lines = [
         orjson.dumps(
             {
@@ -22,6 +29,7 @@ def write_loop_dataset(path: Path, sessions: int = 4, turns: int = 3) -> None:
                         "delay": 100,
                         "timestamp": 2000 * (s * turns + t),
                     }
+                    | (reach_cap if t == 0 else {})
                     for t in range(turns)
                 ],
             }
