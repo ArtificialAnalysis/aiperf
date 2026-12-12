@@ -74,6 +74,7 @@ from aiperf.common.models.loop_slice_times import (
     MeasuringWindow,
 )
 from aiperf.common.models.run_check_models import RunStop
+from aiperf.common.redact import redact_string
 from aiperf.common.scenario.base import TrajectoryWarmupFailedError
 from aiperf.common.scenario.context_overflow import is_context_overflow_response
 from aiperf.credit.structs import TurnToSend
@@ -1121,7 +1122,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             seen = self._dead_server_watch.observe(failed, time.monotonic())
             if seen is not None:
                 # The count cannot tell a dead server from one that refuses every request: the error can.
-                last = f" The last error: {error[:300]}" if error else ""
+                # A server's error body can repeat what it was sent: keys and the like are taken out.
+                last = f" The last error: {redact_string(error)[:300]}" if error else ""
                 self.stop_run("dead_server", f"Loop: {seen}; ending the run.{last}")
         first_request = (credit.x_correlation_id, credit.turn_index)
         # After a stop, cancelled first requests come back; none is retried.

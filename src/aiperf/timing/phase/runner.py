@@ -1084,7 +1084,9 @@ class PhaseRunner(TaskManagerMixin):
                     "requests returned"
                 ) from exc
         self.info(
-            "All accelerated-warmup wire requests returned; "
+            "All requests in flight returned after the loop ended."
+            if self._lifecycle.loop_finished
+            else "All accelerated-warmup wire requests returned; "
             "preserving paused DAG work for profiling handoff."
         )
         self._progress.all_credits_returned_event.set()

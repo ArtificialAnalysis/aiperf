@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -211,6 +212,35 @@ async def test_observe_credit_return_stop_says_what_the_server_last_answered() -
 
     assert "The last error: 400: top_k must be 0 or more" in strategy.run_stop.detail
     assert "taken to be dead" not in strategy.run_stop.detail
+
+
+@pytest.mark.asyncio
+async def test_observe_credit_return_stop_leaves_a_key_out_of_the_servers_last_error() -> (
+    None
+):
+    strategy = make_loop_strategy()
+    echoed = "401: invalid key in header Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz012345"
+
+    for _ in range(100):
+        strategy.observe_credit_return(make_return(), failed=True, error=echoed)
+
+    assert "401: invalid key" in strategy.run_stop.detail
+    assert "sk-abcdefghijklmnopqrstuvwxyz012345" not in strategy.run_stop.detail
+
+
+@pytest.mark.asyncio
+async def test_stop_run_cancel_that_fails_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    strategy = make_loop_strategy()
+    strategy.credit_issuer.cancel_in_flight.side_effect = RuntimeError("router is gone")
+
+    strategy.stop_run("dead_server", "The server stopped answering.")
+    with pytest.raises(RuntimeError):
+        await strategy._stop_task
+    await asyncio.sleep(0)
+
+    assert "could not cancel the requests in flight" in caplog.text
 
 
 @pytest.mark.asyncio
