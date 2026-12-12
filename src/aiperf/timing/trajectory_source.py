@@ -499,6 +499,23 @@ class TrajectorySource(ConversationSource):
                 trajectories.append(trajectory)
         return trajectories
 
+    def _set_holding(self, requests: int | None, roots: list[str]) -> int | None:
+        """How many of the loop's sessions, in time order, hold exactly ``requests`` turns; None when no such set
+        does, or the dataset names no count."""
+        if requests is None:
+            return None
+        held = 0
+        for size, root in enumerate(roots, start=1):
+            held += sum(
+                _as_timestamp_ms(turn.timestamp_ms) is not None
+                for cid in self._collect_trace_conversation_ids(root)
+                if (meta := self._metadata_lookup.get(cid)) is not None
+                for turn in meta.turns
+            )
+            if held >= requests:
+                return size if held == requests else None
+        return None
+
     def _build_loop_trajectories(self) -> list[Trajectory]:
         """Space one lane per concurrency slot evenly along the sessions' timeline.
 
@@ -531,8 +548,11 @@ class TrajectorySource(ConversationSource):
             )
 
         if self._loop.rung_hours is not None:
-            # The dataset names the rung, so no other set competes with it.
-            size = set_ending_nearest(self._loop.rung_hours)
+            # The dataset names the rung, so no other set competes with it. Its request count places its end
+            # exactly; the hours alone can pick one session too many when a short session follows the rung.
+            size = self._set_holding(
+                self._expected_loop_requests, [root for _, root in timed]
+            ) or set_ending_nearest(self._loop.rung_hours)
         else:
             sizes = {set_ending_nearest(hours) for hours in self._loop.set_hours}
             sizes.add(len(ends))

@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import orjson
 import pytest
-from huggingface_hub.errors import LocalEntryNotFoundError, RemoteEntryNotFoundError
+from huggingface_hub.errors import EntryNotFoundError, LocalEntryNotFoundError
 
 from aiperf.common.exceptions import DatasetLoaderError
 from aiperf.dataset.loader import agentperf_v2
@@ -21,9 +21,12 @@ RUNGS = {
 
 
 def make_loader(
-    users: int | None, subset: str = "some-model/sets"
+    users: int | None,
+    subset: str = "some-model/sets",
+    scenario: str | None = "agentperf-v2",
 ) -> AgentPerfV2Loader:
     run = MagicMock()
+    run.cfg.scenario = scenario
     run.cfg.get_profiling_phases.return_value = [MagicMock(concurrency=users)]
     return AgentPerfV2Loader(run=run, hf_dataset_name="org/dataset", hf_subset=subset)
 
@@ -54,17 +57,38 @@ def test_find_rung_user_count_in_no_rung_is_refused_with_the_points(
         make_loader(users=12)._find_rung()
 
 
-def test_find_rung_file_other_than_sets_has_no_rung(hub: MagicMock) -> None:
-    rung = make_loader(users=16, subset="some-model/public")._find_rung()
+def test_find_rung_file_other_than_sets_is_refused_under_the_loop_scenario(
+    hub: MagicMock,
+) -> None:
+    # Its loop would follow the scenario's own rules, not a rung, and still read as a valid submission.
+    with pytest.raises(DatasetLoaderError, match="--hf-subset some-model/sets"):
+        make_loader(users=16, subset="some-model/public")._find_rung()
 
-    assert rung is None
     hub.assert_not_called()
 
 
-def test_find_rung_dataset_without_rungs_json_has_no_rung(hub: MagicMock) -> None:
-    hub.side_effect = RemoteEntryNotFoundError("404", response=MagicMock())
+def test_find_rung_dataset_without_rungs_json_is_refused_under_the_loop_scenario(
+    hub: MagicMock,
+) -> None:
+    hub.side_effect = EntryNotFoundError("404")
 
-    assert make_loader(users=16)._find_rung() is None
+    with pytest.raises(DatasetLoaderError, match="has no some-model/rungs.json"):
+        make_loader(users=16)._find_rung()
+
+
+def test_find_rung_run_with_no_loop_scenario_looks_for_no_rung(hub: MagicMock) -> None:
+    # Any user count loads, and nothing claims a rung the run does not replay.
+    assert make_loader(users=12, scenario=None)._find_rung() is None
+    hub.assert_not_called()
+
+
+def test_find_rung_rungs_json_of_another_shape_is_refused_with_its_name(
+    hub: MagicMock, tmp_path: Path
+) -> None:
+    Path(hub.return_value).write_bytes(orjson.dumps({"sets": []}))
+
+    with pytest.raises(DatasetLoaderError, match="is not a list of rungs"):
+        make_loader(users=16)._find_rung()
 
 
 def test_find_rung_offline_without_rungs_json_in_the_cache_is_refused(
