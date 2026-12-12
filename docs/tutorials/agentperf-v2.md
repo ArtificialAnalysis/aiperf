@@ -189,6 +189,13 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
 - `aiperf grade <artifact dir>` grades a run again from `profile_export.jsonl` and `profile_export_aiperf.json`. It
   prints pooled speed, the waits, the run checks and whether the run is a valid submission. The run grades itself
   the same way, from the same file, so the two agree.
+  - It takes these from the results file as the run left them: the measuring window and idle skips in `loop_run`,
+    `acceptance_length`, and any reason that is not a failed check or a stop. A stop is read from `run_stop`.
+  - A check the saved file cannot support, such as looping on an export from before each capped reply's compression
+    was written, stays as the run graded it, and its detail says so.
+  - `graded_with` names the model whose levels graded the run. A run made from a file of your own names no model:
+    pass `--model`, such as `--model kimi-k3.1-pro`, or it is graded with the default levels and is not valid.
+  - It exits with code 0 whatever the verdict, so read `submission_valid` from its output.
 - `loop_run` in `profile_export_aiperf.json` holds what the figures need besides the per-request records: `lanes`, the
   number of users; `slice_turns`, how many of the loop's turns sit in each user's slice, and
   `slice_turns_before_measuring`, how many of those went out before measuring started; `window`, when measuring

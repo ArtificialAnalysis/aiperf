@@ -14,6 +14,7 @@ that ends every multi-run benchmark.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -120,6 +121,25 @@ def _sum_runtime_response_counts(results: list) -> tuple[int, int]:
     return total_responses, context_overflow_count
 
 
+def _runs_not_valid(results: list) -> list[str]:
+    """Labels of the runs whose own results file says they are not a valid submission."""
+    import orjson
+
+    labels = []
+    for run in results:
+        directory = getattr(run, "artifacts_path", None)
+        if directory is None:
+            continue
+        results_file = Path(directory) / "profile_export_aiperf.json"
+        try:
+            metadata = orjson.loads(results_file.read_bytes()).get("metadata") or {}
+        except (OSError, orjson.JSONDecodeError):
+            continue
+        if metadata.get("submission_valid") is False:
+            labels.append(run.label)
+    return labels
+
+
 def _stamp_scenario_submission_metadata(
     aggregate: AggregateResult,
     results: list,
@@ -193,6 +213,11 @@ def _stamp_scenario_submission_metadata(
         submission_valid = False
         if "scenario_with_sweep" not in submission_invalid_reasons:
             submission_invalid_reasons.append("scenario_with_sweep")
+
+    # A failed check or an early stop is recorded in the run's own results file, not here.
+    for label in _runs_not_valid(results):
+        submission_valid = False
+        submission_invalid_reasons.append(f"invalid_run:{label}")
 
     total_responses, context_overflow_count = _sum_runtime_response_counts(results)
 
