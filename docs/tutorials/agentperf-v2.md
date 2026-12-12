@@ -43,8 +43,9 @@ uv run aiperf profile \
 
 ## The dataset
 
-The dataset has one folder per model: `deepseek-v4.1-flash-1017`, `kimi-k3.1-pro` and `ergo`, with `minimax-m4` to
-follow. Use the recordings of the model your server is serving. Each folder holds three files:
+The dataset has one folder per model: `deepseek-v4.1-flash-1017`, `kimi-k3.1-pro`, `ergo` and `minimax-m4`. The
+client has no settings file for `minimax-m4` yet, so a run of it is not a valid submission. Use the recordings of the
+model your server is serving. Each folder holds three files:
 
 | File | What it holds |
 | --- | --- |
@@ -52,8 +53,14 @@ follow. Use the recordings of the model your server is serving. Each folder hold
 | `rungs.json` | The rungs. Each has `points`, the user counts that replay it, and `hours`, its length on the loop. |
 | `public.dag.jsonl` | Every published session for the model, which the rungs are drawn from. Runs do not need it. |
 
-`--public-dataset agentperf_v2 --hf-subset <model>/sets` downloads `<model>/sets.dag.jsonl` into the Hugging Face cache.
-`uv run hf download ArtificialAnalysis/agentperf-v2 <file> --repo-type dataset --local-dir data` fetches any file.
+`--public-dataset agentperf_v2 --hf-subset <model>/sets` downloads `<model>/sets.dag.jsonl` and `<model>/rungs.json` into
+the Hugging Face cache. The scenario refuses another subset, such as `<model>/public`: it has no rung, so its loop
+would not be the one every other run replays.
+
+To run on a machine with no network access, fill the cache first, on a machine that has it. Both files must come from
+one download, so that they are from the same version of the dataset:
+`uv run hf download ArtificialAnalysis/agentperf-v2 <model>/sets.dag.jsonl <model>/rungs.json --repo-type dataset`.
+With `--local-dir`, the same command fetches a file to read, and does not fill the cache.
 
 ## Running a point
 
