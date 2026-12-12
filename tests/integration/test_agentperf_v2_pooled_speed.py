@@ -17,7 +17,7 @@ async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(
     cli: AIPerfCLI, aiperf_mock_server: AIPerfMockServer, tmp_path: Path
 ) -> None:
     dataset = tmp_path / "loop.dag.jsonl"
-    write_loop_dataset(dataset, turns=6)
+    write_loop_dataset(dataset, turns=6, first_turns_reach_cap=True)
 
     result = await cli.run(
         f"""
