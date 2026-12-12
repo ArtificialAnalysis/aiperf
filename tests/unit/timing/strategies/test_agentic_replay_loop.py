@@ -484,7 +484,9 @@ def test_idle_skip_made_as_measuring_ends_is_outside_the_window_on_a_clock_that_
     assert window_throughput([], loop_run).idle_skipped_s == 0
 
 
-def test_idle_time_is_not_skipped_once_sending_has_stopped() -> None:
+def test_idle_skip_made_once_sending_has_stopped_is_not_set_against_the_window() -> (
+    None
+):
     # A skip stamped then could share the instant the run limit ended the window, and count inside it.
     strategy = make_loop_strategy(lanes=1)
     strategy._system_idle_gap_cap_seconds = 0.0
@@ -495,6 +497,22 @@ def test_idle_time_is_not_skipped_once_sending_has_stopped() -> None:
     strategy.enforce_system_idle_cap(0)
 
     assert strategy._idle_skips == []
+    # The pause is still pulled forward, as before, and counted: a turn that finishes what its parent began
+    # may be waiting on it.
+    strategy.scheduler.cap_pending_delay.assert_called_once()
+    assert strategy._system_idle_seconds_skipped == 60.0
+
+
+def test_idle_skip_made_while_sending_is_set_against_the_window() -> None:
+    strategy = make_loop_strategy(lanes=1)
+    strategy._system_idle_gap_cap_seconds = 0.0
+    strategy.scheduler.running_count = 0
+    strategy.scheduler.cap_pending_delay.return_value = 60.0
+    strategy.lifecycle.is_sending_complete = False
+
+    strategy.enforce_system_idle_cap(0)
+
+    assert [seconds for _, seconds in strategy._idle_skips] == [60.0]
 
 
 def test_loop_slice_times_run_limit_before_measuring_started_is_a_stop() -> None:
