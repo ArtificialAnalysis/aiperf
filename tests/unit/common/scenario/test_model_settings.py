@@ -215,7 +215,8 @@ def test_apply_scenario_another_way_of_writing_a_pinned_value_is_sent_as_given()
 
 
 def test_apply_scenario_value_the_settings_do_not_accept_is_still_refused() -> None:
-    with pytest.raises(ScenarioLockError, match="top_k"):
+    # The refusal names the other value a server may need, so a TensorRT-LLM submitter learns of it here.
+    with pytest.raises(ScenarioLockError, match="top_k=-1 .*; 0 is accepted too"):
         apply_scenario(build_run(extra={"top_k": 40}))
 
 
