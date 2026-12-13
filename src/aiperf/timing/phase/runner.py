@@ -203,6 +203,7 @@ class PhaseRunner(TaskManagerMixin):
         self._return_wait_task: asyncio.Task | None = None
         self._router_phase_started = False
         self._was_cancelled = False
+        self._strategy: TimingStrategyProtocol | None = None
         self._rampers: list[RateControllerProtocol] = []
         self._baseline_start_ns: int | None = None
         self._baseline_end_ns: int | None = None
@@ -429,6 +430,25 @@ class PhaseRunner(TaskManagerMixin):
             ramper.stop()
         self._scheduler.cancel_all()
 
+    async def publish_cancelled(self) -> None:
+        """Publish what the phase had recorded when it was cancelled: its counts, its branch counters and, on the
+        loop, its record with measuring ended at the cancel. A cancelled run's results are written at once, before
+        the phase complete message that carries these for a phase that ends by itself."""
+        if self._strategy is None or not self._lifecycle.is_started:
+            return
+        loop_slice_times = getattr(self._strategy, "loop_slice_times", None)
+        try:
+            await self._phase_publisher.publish_phase_complete(
+                self._progress.create_stats(self._lifecycle),
+                branch_stats=self._snapshot_branch_stats(),
+                loop_slice_times=loop_slice_times(cancelled=True)
+                if callable(loop_slice_times)
+                else None,
+                cancelled=True,
+            )
+        except Exception as e:  # noqa: BLE001 - the cancel goes on without the record
+            self.warning(f"Could not publish the cancelled phase's record: {e!r}")
+
     def _raise_if_control_node_failed(self) -> None:
         """Re-raise a fatal request-free control-node failure recorded on the
         progress tracker (via the router's fatal-error sink), so the phase exits
@@ -514,7 +534,7 @@ class PhaseRunner(TaskManagerMixin):
         Returns:
             CreditPhaseStats snapshot of final phase state.
         """
-        strategy = self._build_strategy()
+        strategy = self._strategy = self._build_strategy()
         try:
             self._register_strategy_with_callback_handler(strategy)
             return await self._run_strategy(

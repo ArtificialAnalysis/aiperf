@@ -637,7 +637,10 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
         # Cancel all in-flight credits first
         await self._credit_router.cancel_all_credits()
 
+        cancelled_runners = list(self._active_runners)
         self._cancel_active_runners()
+        for runner in cancelled_runners:
+            await runner.publish_cancelled()
         # If seamless profiling deferred stop, cancel may skip the drain callback.
         await self._stop_server_profiler_warn_only()
 

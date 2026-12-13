@@ -546,6 +546,77 @@ async def test_loop_slice_times_stopped_run_ends_the_window_by_stop() -> None:
     assert strategy.loop_slice_times().loop_run.window.ended_by == "stop"
 
 
+def test_loop_slice_times_cancelled_run_ends_the_window_at_the_cancel_with_no_stop() -> (
+    None
+):
+    strategy = make_loop_strategy(lanes=2)
+    strategy.phase_started_at, strategy.measuring_started_at = 100.0, 172.0
+    strategy.measuring_started_wall_ns = 1_000
+
+    times = strategy.loop_slice_times(cancelled=True)
+
+    window = times.loop_run.window
+    assert window.ended_by == "cancel"
+    assert window.start_ns == 1_000 < window.end_ns <= time.time_ns()
+    assert times.measuring_start_s == 72.0
+    assert times.loop_run.slice_turns == [8, 7]
+    # A cancel is not a stop rule: the run is invalid as cancelled, with no stop's reason beside it.
+    assert times.run_stop is None
+
+
+def test_loop_slice_times_run_cancelled_before_measuring_started_has_no_window() -> (
+    None
+):
+    times = make_loop_strategy(lanes=2).loop_slice_times(cancelled=True)
+
+    assert times.loop_run.window is None
+    assert times.measuring_start_s is None
+    assert times.run_stop is None
+
+
+@pytest.mark.asyncio
+async def test_loop_slice_times_run_cancelled_after_a_stop_keeps_the_stop() -> None:
+    strategy = make_loop_strategy(lanes=2)
+    strategy.measuring_started_wall_ns = 1_000
+    strategy.stop_run("dead_server", "The server stopped answering.")
+    await strategy._stop_task
+    stopped_at = strategy.measuring_ended[0]
+
+    times = strategy.loop_slice_times(cancelled=True)
+
+    assert (times.loop_run.window.end_ns, times.loop_run.window.ended_by) == (
+        stopped_at,
+        "stop",
+    )
+    assert times.run_stop.reason == "dead_server"
+
+
+def test_loop_slice_times_run_cancelled_after_its_limit_stopped_the_sending_is_ended_by_the_limit() -> (
+    None
+):
+    strategy = make_loop_strategy(lanes=2)
+    strategy.measuring_started_wall_ns = 1_000
+    strategy.lifecycle.is_sending_complete = True
+    strategy.lifecycle.sending_complete_at_ns = 5_000
+
+    times = strategy.loop_slice_times(cancelled=True)
+
+    assert (times.loop_run.window.end_ns, times.loop_run.window.ended_by) == (
+        5_000,
+        "run_limit",
+    )
+    assert times.run_stop.reason == "run_limit"
+
+
+def test_measuring_first_replies_back_after_a_cancel_start_no_measuring() -> None:
+    strategy = make_loop_strategy(lanes=2)
+    strategy.loop_slice_times(cancelled=True)
+    strategy.dispatching_first_requests = False
+
+    assert strategy._measuring() is False
+    assert strategy.loop_slice_times().loop_run.window is None
+
+
 @pytest.mark.asyncio
 async def test_loop_slice_times_run_limit_ends_the_window_when_sending_stopped() -> (
     None

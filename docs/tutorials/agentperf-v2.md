@@ -264,10 +264,13 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   number of users; `slice_turns`, how many of the loop's turns each user sends inside its slice, and
   `slice_turns_before_measuring`, how many of those went out before measuring started; `window`, when measuring
   started and ended (`start_ns`, `end_ns`, as Unix time in nanoseconds) and what ended it (`ended_by`: `time`,
-  `slices`, `stop` or `run_limit`); and `idle_skips`, each stretch of idle time the run skipped, as a time and the
-  seconds skipped. The slices sum to one less than the rung's `rung_requests`: the turn on the seam where the loop's
-  end meets its start is in no slice. A run you interrupted has no `loop_run`, `window_throughput` or
-  `measuring_start_s`.
+  `slices`, `stop`, `cancel` or `run_limit`); and `idle_skips`, each stretch of idle time the run skipped, as a time
+  and the seconds skipped. The slices sum to one less than the rung's `rung_requests`: the turn on the seam where the
+  loop's end meets its start is in no slice.
+  - A run you interrupted has its `loop_run` as far as it got: the `window` ends at the interrupt, with `ended_by`
+    `cancel`. It has `measuring_start_s`. `window_throughput` and the all-traffic figures and checks are over that
+    window, and the `throughput_collapse` check takes its bins from it. A run interrupted before measuring started
+    has a `loop_run` with no `window`, and none of those.
 - `run_stop` in `profile_export_aiperf.json` is present when the run was stopped before its end, with a `reason` and a
   `detail`. A stopped run is an invalid submission, with `run_stopped:<reason>` in
   `metadata.submission_invalid_reasons`. The reasons are `first_reply_cap`, `dead_server` and `run_limit`. `run_limit`

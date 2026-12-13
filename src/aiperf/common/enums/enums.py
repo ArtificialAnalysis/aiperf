@@ -428,6 +428,7 @@ class MessageType(CaseInsensitiveStrEnum):
     BENCHMARK_COMPLETE = "benchmark_complete"
     CONVERSATION_TURN_REQUEST = "conversation_turn_request"
     CONVERSATION_TURN_RESPONSE = "conversation_turn_response"
+    CREDIT_PHASE_CANCELLED = "credit_phase_cancelled"
     CREDIT_PHASE_COMPLETE = "credit_phase_complete"
     CREDIT_PHASE_PROGRESS = "credit_phase_progress"
     CREDIT_PHASE_SENDING_COMPLETE = "credit_phase_sending_complete"

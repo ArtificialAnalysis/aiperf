@@ -303,13 +303,13 @@ def check_throughput_collapse(
     """Count 5-minute bins of output throughput under half the median bin.
 
     The bins count every reply in flight, measured or not. They cover the measuring window when the measuring time
-    ended it; otherwise they run from the first measured request's start to the last one's.
+    or a cancel ended it; otherwise they run from the first measured request's start to the last one's.
 
     The settling time at the start is left out: until every user has had its first measured reply, at most 15
     minutes. A user that lost its cached history during the held start waits for the server to read it again, and
     the low output of that time is not a collapse.
     """
-    if window is not None and window.ended_by == "time":
+    if window is not None and window.ended_by in ("time", "cancel"):
         start_ns, end_ns = window.start_ns, window.end_ns
     else:
         starts = [row.start_ns for row in replies]

@@ -592,6 +592,25 @@ def test_check_throughput_collapse_run_that_ended_by_slices_leaves_out_the_settl
     assert "0 of 3 bins" in check.detail
 
 
+def test_check_throughput_collapse_run_that_was_cancelled_bins_its_window() -> None:
+    # As on a real run interrupted 600.7 s into measuring: its last measured request started 3 s before that.
+    rows = [
+        *output_per_bin([3000, 3000]),
+        first_measured_reply(0, end_s=1),
+        reply(1, start_s=597, end_s=600),
+    ]
+    window = MeasuringWindow(start_ns=0, end_ns=round(600.7 * S), ended_by="cancel")
+    measured_replies = [row for row in rows if row.measured]
+
+    check = check_throughput_collapse(
+        rows, measured_replies, window, DEFAULT_LEVELS["throughput_collapse"]
+    )
+
+    # The window's two bins. Between the measured starts there is one, which would read as measuring under two.
+    assert status_and_value(check) == (OK, 0)
+    assert "0 of 2 bins" in check.detail
+
+
 @pytest.mark.parametrize(
     ("window_s", "bins"),
     [
@@ -728,6 +747,29 @@ def test_request_checks_request_the_client_cancelled_is_a_failed_request() -> No
     }
 
     assert checks["failed_requests"].value == approx(50)
+
+
+def test_request_checks_cancelled_run_says_which_users_completed_a_measured_request() -> (
+    None
+):
+    # Interrupted 42 s into measuring, before user 1 had a measured reply.
+    loop_run = LoopRun(
+        lanes=2,
+        window=MeasuringWindow(start_ns=0, end_ns=42 * S, ended_by="cancel"),
+        slice_turns=[8, 7],
+        slice_turns_before_measuring=[1, 1],
+    )
+    rows = [reply(start_s=1, end_s=5), reply(start_s=6, end_s=9)]
+
+    checks = {
+        check.name: check
+        for check in request_checks(rows, loop_run, DEFAULT_LEVELS, waits=None)
+    }
+
+    assert status_and_value(checks["completion"]) == (FAIL, 1)
+    assert "1 of 2 users" in checks["completion"].detail
+    assert "Without one: user 1." in checks["completion"].detail
+    assert checks["throughput_collapse"].detail == "Measuring lasted under two 5-minute bins."  # fmt: skip
 
 
 def test_all_traffic_checks_count_replies_sent_past_slices_while_measuring() -> None:

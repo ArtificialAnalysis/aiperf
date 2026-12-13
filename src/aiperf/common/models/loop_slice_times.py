@@ -16,9 +16,10 @@ class MeasuringWindow(AIPerfBaseModel):
         description="When measuring started: every lane had had a successful first reply."
     )
     end_ns: NonNegativeInt = Field(description="When measuring ended.")
-    ended_by: Literal["time", "slices", "stop", "run_limit"] = Field(
+    ended_by: Literal["time", "slices", "stop", "cancel", "run_limit"] = Field(
         description="What ended it: the measuring time ran out; every lane finished its slice; the run was stopped "
-        "early; or the phase ended some other way, such as at --benchmark-duration.",
+        "early; the run was cancelled, as by an interrupt; or the phase ended some other way, such as at "
+        "--benchmark-duration.",
     )
 
 

@@ -1049,14 +1049,17 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.warning(detail)
         return RunStop(reason="run_limit", detail=detail)
 
-    def loop_slice_times(self) -> LoopSliceTimes | None:
+    def loop_slice_times(self, *, cancelled: bool = False) -> LoopSliceTimes | None:
         """Each lane's slice edges and the idle skips, for the throughput time base, and the run's measuring window.
 
-        Called as the phase completes: measuring that nothing else ended, ends here.
+        Called as the phase completes, or with ``cancelled`` as the run is cancelled: measuring that nothing else
+        ended, ends here.
         """
         if not self._is_loop or self.config.phase != CreditPhase.PROFILING:
             return None
         source = self.conversation_source
+        if cancelled:
+            self._end_measuring("cancel")
         # Only once sending is over. Read any earlier, measuring has not ended, and noting an end here would keep
         # the run from measuring on and mark it as cut short when it later finishes.
         if self.lifecycle.is_sending_complete:
