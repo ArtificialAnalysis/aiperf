@@ -2340,7 +2340,9 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             self.error(f"Not grading the run from {requests_file}: {self._not_graded_because}")  # fmt: skip
             return None
         try:
-            if not await asyncio.to_thread(requests_file.is_file):
+            # A writer that wrote no row removes its file: the run is then graded on no requests.
+            wrote_rows = getattr(writer, "lines_written", None) != 0
+            if wrote_rows and not await asyncio.to_thread(requests_file.is_file):
                 self._not_graded_because = "the per-request file is not there"
                 return None
             levels = levels_for(run_model_settings(self.run))

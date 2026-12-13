@@ -124,6 +124,33 @@ def test_grade_directory_with_no_run_exits_with_a_message(tmp_path: Path) -> Non
         grade(tmp_path)
 
 
+def test_grade_run_in_which_no_request_ended_is_graded_with_no_per_request_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # No first reply came by the cap: the run wrote its stop, a count of no requests, and no per-request file.
+    stop = {"reason": "first_reply_cap", "detail": "No first reply in 1,800 s."}
+    reasons = ["run_stopped:first_reply_cap"]
+    write_run(tmp_path, [], reasons, rows=b"", run_stop=stop, request_rows=0)
+    (tmp_path / "profile_export.jsonl").unlink()
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    assert verdict["submission_invalid_reasons"] == ["run_stopped:first_reply_cap"]
+    assert {check["status"] for check in verdict["run_checks"]} == {"not_applicable"}
+    assert verdict["pooled_speed"]["slice_requests"]["requests"] == 0
+
+
+def test_grade_run_that_counted_requests_and_has_no_per_request_file_exits_with_a_message(
+    tmp_path: Path,
+) -> None:
+    write_run(tmp_path, checks=[], reasons=[], rows=b"", request_rows=3)
+    (tmp_path / "profile_export.jsonl").unlink()
+
+    with pytest.raises(SystemExit, match="missing: .*profile_export.jsonl"):
+        grade(tmp_path)
+
+
 def test_grade_uses_the_levels_of_the_runs_model(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

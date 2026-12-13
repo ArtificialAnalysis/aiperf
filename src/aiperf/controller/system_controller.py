@@ -2339,8 +2339,12 @@ class SystemController(
         exportable record set.
         """
         results = self._profile_results and self._profile_results.results
-        # A run stopped early has a verdict to write even when no request was measured.
-        return bool(results and (results.records or results.run_stop))
+        if not results:
+            return False
+        # Results with no list of records are a failure to process them, which an interrupt does not make a verdict.
+        interrupted = self._interrupted_at is not None and results.records is not None
+        # A run stopped early, or one the user interrupted, has a verdict to write though nothing was measured.
+        return bool(results.records or results.run_stop or interrupted)
 
     def _print_degraded_producers(self, console: Console) -> None:
         """Name the producers whose results are missing from this export.
@@ -2432,9 +2436,20 @@ class SystemController(
                     service_id=self.id,
                 )
             )
-            # A stopped run is written even when every request failed: its verdict says why.
-            if not results.run_stop:
+            # A stopped or interrupted run is written even when every request failed: its verdict says why.
+            if not results.run_stop and self._interrupted_at is None:
                 return
+        elif not results.records and not results.run_stop:
+            # An interrupt with nothing measured still exits with an error, as when it wrote no results.
+            self._exit_errors.append(
+                ExitErrorInfo(
+                    error_details=ErrorDetails(
+                        message="The run was interrupted before any request was measured."
+                    ),
+                    operation="export_results",
+                    service_id=self.id,
+                )
+            )
 
         console = Console()
         if console.width < 100:

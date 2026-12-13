@@ -160,10 +160,12 @@ def grade(
     artifacts = ArtifactsConfig(dir=artifact_dir, prefix=profile_export_prefix)
     results_file = artifacts.profile_export_json_file
     requests_file = artifacts.profile_export_jsonl_file
-    missing = [str(f) for f in (results_file, requests_file) if not f.is_file()]
-    if missing:
-        sys.exit(f"Not a run's artifact directory, missing: {', '.join(missing)}")
+    if not results_file.is_file():
+        sys.exit(f"Not a run's artifact directory, missing: {results_file}")
     results = JsonExportData.model_validate_json(results_file.read_bytes())
+    # A run in which no request ended wrote no per-request file, and its results say it counted none.
+    if not requests_file.is_file() and results.request_rows != 0:
+        sys.exit(f"Not a run's artifact directory, missing: {requests_file}")
     metadata = getattr(results, "metadata", None) or {}
     scenario = SCENARIOS.get(metadata.get("scenario") or "")
     # The levels are this aiperf's for the model, whatever the run was graded with.

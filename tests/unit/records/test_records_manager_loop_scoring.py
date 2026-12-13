@@ -143,3 +143,31 @@ async def test_score_run_cancelled_run_has_no_count_to_hold_its_file_to(
 
     assert score.request_rows == 1
     assert "request_records" not in {check.name for check in score.checks}
+
+
+@pytest.mark.asyncio
+async def test_score_run_run_in_which_no_request_ended_is_graded_on_no_requests(
+    tmp_path: Path,
+) -> None:
+    # The writer was given no row, and removed its empty file as it closed.
+    writer = MagicMock(write_failed=False, lines_written=0)
+    manager = make_manager(tmp_path, writer=writer, requests_counted=0)
+    (tmp_path / "profile_export.jsonl").unlink()
+
+    score = await RecordsManager._score_run(manager)
+
+    assert score.request_rows == 0
+    assert "request_records" not in {check.name for check in score.checks}
+    assert {check.status for check in score.checks} == {RunCheckStatus.NOT_APPLICABLE}
+
+
+@pytest.mark.asyncio
+async def test_score_run_file_that_is_gone_though_rows_were_written_is_not_scored(
+    tmp_path: Path,
+) -> None:
+    writer = MagicMock(write_failed=False, lines_written=1)
+    manager = make_manager(tmp_path, writer=writer)
+    (tmp_path / "profile_export.jsonl").unlink()
+
+    assert await RecordsManager._score_run(manager) is None
+    assert manager._not_graded_because == "the per-request file is not there"

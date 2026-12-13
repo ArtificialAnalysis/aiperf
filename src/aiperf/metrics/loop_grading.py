@@ -690,11 +690,12 @@ def score_export(
     """A run's figures and checks, from its profile_export.jsonl and the loop_run in its results file.
 
     ``loop_run`` is None for a run that exported none. ``levels`` are the model's; left out, the checks use the
-    levels the client ships with.
+    levels the client ships with. A run in which no request ended wrote no profile_export.jsonl, and is graded
+    on no requests.
     """
     levels = levels or DEFAULT_LEVELS
     window = loop_run.window if loop_run else None
-    rows = list(read_request_rows(requests_file))
+    rows = list(read_request_rows(requests_file)) if requests_file.is_file() else []
     # A file that comes with a loop_run was written by a client that names the lane on every row.
     named = loop_run is not None
     waits = first_token_waits(

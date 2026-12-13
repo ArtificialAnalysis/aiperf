@@ -60,8 +60,9 @@ The run writes its files to `results/$model-c$users/`:
 While it runs, aiperf also keeps a copy of the dataset in the system's temporary folder, of about the same size.
 
 To stop a run, press Ctrl-C once, or send the client one interrupt signal. It cancels the requests in flight and writes
-its results, as an invalid submission with `run_cancelled`. A second interrupt, more than a second after the first,
-kills the run before anything is written.
+its results, as an invalid submission with `run_cancelled`. It writes them even when no request was measured yet, and
+then exits with code 1. A second interrupt, more than a second after the first, kills the run before anything is
+written.
 
 ## The dataset
 
@@ -324,6 +325,10 @@ records are missing or cannot be read fails the `request_records` check, and its
 file holds another number of requests than the run counted, a request twice, or a row that names no user. The results
 file gives the number the run counted, `request_rows`, and `aiperf grade` fails the same check when the file it reads
 holds another number.
+
+A run in which no request ended, such as one stopped because no first reply came, writes no `profile_export.jsonl`.
+Its results file is still written, with the stop in `run_stop`, `request_rows` 0 and each of those checks
+`not_applicable`. `aiperf grade` grades it the same way from the results file alone.
 
 | Check | What it measures | Warn | Fail |
 | --- | --- | --- | --- |

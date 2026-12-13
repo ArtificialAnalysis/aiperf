@@ -836,6 +836,21 @@ def test_records_missing_check_fails_the_run() -> None:
     assert (check.name, check.status) == ("request_records", FAIL)
 
 
+def test_score_export_run_that_wrote_no_requests_file_is_graded_on_no_requests(
+    tmp_path: Path,
+) -> None:
+    # Stopped before any request ended, as by the first-reply cap: measuring never started.
+    loop_run = LoopRun(lanes=2, slice_turns=[8, 7], slice_turns_before_measuring=[1, 1])
+
+    score = score_export(tmp_path / "profile_export.jsonl", loop_run)
+
+    assert score.request_rows == 0
+    assert score.pooled_speed.slice_requests.requests == 0
+    assert score.window_throughput is None
+    assert {check.status for check in score.checks} == {NOT_APPLICABLE}
+    assert score.checks_all_traffic == []
+
+
 def test_score_export_reads_the_requests_file(tmp_path: Path) -> None:
     line = {
         "metadata": {
