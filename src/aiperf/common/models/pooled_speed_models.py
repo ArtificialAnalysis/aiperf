@@ -102,6 +102,16 @@ class FirstTokenWaits(AIPerfBaseModel):
         description="The longest wait among requests after each lane's first reply, which the wait limit grades. "
         "None when no lane sent one.",
     )
+    longest_after_first_reply_tokens: NonNegativeFloat | None = Field(
+        default=None,
+        description="Output tokens of the reply that ended the longest wait after its lane's first reply. None "
+        "when that request got no first token, or did not succeed with a token count.",
+    )
+    longest_after_first_reply_s: NonNegativeFloat | None = Field(
+        default=None,
+        description="Seconds from that reply's first token to its end. A long reply that took under a second "
+        "arrived whole: the server had generated it before sending anything.",
+    )
     over_flag: NonNegativeInt = Field(
         default=0,
         description="Requests after their lane's first reply that waited longer than the limit's flag level.",

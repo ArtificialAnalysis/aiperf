@@ -295,7 +295,7 @@ def first_token_waits(
     for row in rows:
         by_lane[row.lane].append(row)
     first_waits_ns: list[int] = []
-    later_waits_ns: list[int] = []
+    later_waits: list[tuple[int, RequestRow]] = []
     for lane_rows in by_lane.values():
         lane_rows.sort(key=lambda row: (row.start_ns, row.end_ns))
         first_tokens_ns = sorted(
@@ -313,21 +313,41 @@ def first_token_waits(
                     if later < len(first_tokens_ns)
                     else max(row.end_ns, sending_stopped_ns)
                 )
-            (later_waits_ns if had_first_reply else first_waits_ns).append(
-                max(0, waited_until_ns - row.start_ns)
-            )
+            wait_ns = max(0, waited_until_ns - row.start_ns)
+            if had_first_reply:
+                later_waits.append((wait_ns, row))
+            else:
+                first_waits_ns.append(wait_ns)
             had_first_reply = had_first_reply or (
                 row.first_token_ns is not None and not row.failed
             )
+    later_waits_ns = [wait_ns for wait_ns, _ in later_waits]
     every_wait_ns = first_waits_ns + later_waits_ns
+    reply = _reply_after_longest_wait(later_waits)
     return FirstTokenWaits(
         longest_s=max(every_wait_ns) / NANOS_PER_SECOND if every_wait_ns else None,
         longest_after_first_s=max(later_waits_ns) / NANOS_PER_SECOND
         if later_waits_ns
         else None,
+        longest_after_first_reply_tokens=reply.output_tokens if reply else None,
+        longest_after_first_reply_s=max(0, reply.end_ns - reply.first_token_ns)
+        / NANOS_PER_SECOND
+        if reply
+        else None,
         over_flag=_waits_over(later_waits_ns, levels.flag_above),
         over_invalid=_waits_over(later_waits_ns, levels.invalid_above),
     )
+
+
+def _reply_after_longest_wait(waits: list[tuple[int, RequestRow]]) -> RequestRow | None:  # fmt: skip
+    """The reply that ended the longest of the waits after a lane's first reply, each given with its request.
+
+    None when that request got no first token of its own, or did not succeed with a token count.
+    """
+    if not waits:
+        return None
+    _, row = max(waits, key=lambda wait: wait[0])
+    return row if row.replied and row.first_token_ns is not None else None
 
 
 def _waits_over(waits_ns: list[int], level_s: float | None) -> int:

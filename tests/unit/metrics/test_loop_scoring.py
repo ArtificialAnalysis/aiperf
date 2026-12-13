@@ -339,6 +339,49 @@ def test_first_token_waits_request_with_no_first_token_waits_for_the_lanes_next_
     assert (waits.over_flag, waits.over_invalid) == (2, 0)
 
 
+def test_first_token_waits_give_the_tokens_and_time_of_the_reply_after_the_longest_wait() -> (
+    None
+):
+    rows = [
+        row(0, 10, lane=0),
+        row(10, 30, tokens=400, first_token_s=12, lane=0),
+        # Nothing arrives for ten minutes, then 6,547 tokens within a fifth of a second.
+        row(30, 635.1, tokens=6547, first_token_s=634.9, lane=0),
+    ]
+
+    waits = first_token_waits(rows, window=None)
+
+    assert waits.longest_after_first_s == approx(604.9)
+    assert waits.longest_after_first_reply_tokens == approx(6547)
+    assert waits.longest_after_first_reply_s == approx(0.2)
+
+
+@pytest.mark.parametrize(
+    "waited_longest",
+    [
+        param(row(10, 70, failed=True, lane=0), id="request-with-no-first-token"),
+        param(
+            dataclasses.replace(row(10, 400, first_token_s=380, lane=0), replied=False),
+            id="reply-with-no-token-count",
+        ),
+    ],
+)  # fmt: skip
+def test_first_token_waits_longest_wait_that_did_not_end_in_a_counted_reply_gives_no_reply(
+    waited_longest: RequestRow,
+) -> None:
+    rows = [
+        row(0, 10, lane=0),
+        waited_longest,
+        row(400, 420, tokens=100, first_token_s=402, lane=0),
+    ]
+
+    waits = first_token_waits(rows, window=None)
+
+    assert waits.longest_after_first_s > 300
+    assert waits.longest_after_first_reply_tokens is None
+    assert waits.longest_after_first_reply_s is None
+
+
 def test_first_token_waits_first_token_of_a_request_sent_alongside_does_not_end_the_wait() -> (
     None
 ):

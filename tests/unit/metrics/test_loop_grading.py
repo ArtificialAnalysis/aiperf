@@ -643,6 +643,58 @@ def test_check_first_token_wait_grades_the_longest_wait_after_each_lanes_first(
     )
 
 
+def ten_minute_wait(reply_tokens: float | None, reply_s: float | None) -> RunCheck:
+    """The check on a run whose longest wait was 604.9 s, for a reply of the given tokens and time."""
+    waits = FirstTokenWaits(
+        longest_after_first_s=604.9,
+        longest_after_first_reply_tokens=reply_tokens,
+        longest_after_first_reply_s=reply_s,
+        over_flag=1,
+        over_invalid=1,
+    )
+    return check_first_token_wait(waits, DEFAULT_LEVELS["first_token_wait"])
+
+
+def test_check_first_token_wait_says_when_the_reply_after_the_longest_wait_arrived_whole() -> (
+    None
+):
+    # As on a real run: the server sent a 6,547-token tool call only once it had generated all of it.
+    check = ten_minute_wait(reply_tokens=6547, reply_s=0.2)
+
+    assert "carried 6,547 output tokens and took 200 ms from its first token to its end." in check.detail  # fmt: skip
+    assert "That reply arrived whole, so the server had generated it before sending anything." in check.detail  # fmt: skip
+    assert "An engine build that streams such replies would not show this wait." in check.detail  # fmt: skip
+    # Nothing reached the user for that long, so the wait fails as before.
+    assert status_and_value(check) == (FAIL, approx(604.9))
+
+
+def test_check_first_token_wait_reply_streamed_after_the_longest_wait_is_not_called_whole() -> (
+    None
+):
+    check = ten_minute_wait(reply_tokens=6547, reply_s=131.0)
+
+    assert "carried 6,547 output tokens and took 131.0 s from its first token to its end." in check.detail  # fmt: skip
+    assert "arrived whole" not in check.detail
+    assert status_and_value(check) == (FAIL, approx(604.9))
+
+
+def test_check_first_token_wait_short_reply_is_not_called_whole() -> None:
+    # A few tokens end within a second of the first however they are sent.
+    check = ten_minute_wait(reply_tokens=12, reply_s=0.2)
+
+    assert "carried 12 output tokens and took 200 ms" in check.detail
+    assert "arrived whole" not in check.detail
+
+
+def test_check_first_token_wait_longest_wait_with_no_reply_says_nothing_of_one() -> (
+    None
+):
+    check = ten_minute_wait(reply_tokens=None, reply_s=None)
+
+    assert check.detail.endswith("1 past the fail level.")
+    assert status_and_value(check) == (FAIL, approx(604.9))
+
+
 def test_check_first_token_wait_export_that_names_no_lane_is_not_applicable() -> None:
     assert (
         check_first_token_wait(None, DEFAULT_LEVELS["first_token_wait"]).status

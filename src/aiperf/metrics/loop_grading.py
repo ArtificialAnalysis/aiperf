@@ -45,6 +45,9 @@ SETTLING_LIMIT_SECONDS = 900
 BURST_MIN_TOKENS = 256
 BURST_TOKENS_PER_SECOND = 5000
 """A reply of BURST_MIN_TOKENS or more that arrives faster than this was held back and sent at once."""
+WHOLE_REPLY_MIN_TOKENS = 50
+WHOLE_REPLY_SECONDS = 1
+"""A reply of WHOLE_REPLY_MIN_TOKENS or more that ends within this long of its first token arrived whole."""
 
 DEFAULT_LEVELS: dict[str, CheckLevels] = {
     "output_vs_recorded": CheckLevels(flag_below=-15, flag_above=15, invalid_below=-20, invalid_above=30),
@@ -487,6 +490,27 @@ def check_completion_in_window(
     return _completion(list(range(loop_run.lanes)), completed, levels, what)
 
 
+def _reply_after_longest_wait(waits: FirstTokenWaits) -> str:
+    """What the wait check's detail says of the reply that ended the longest wait; nothing when it has none.
+
+    The wait of a reply that arrived whole is the time the server took to generate it, not a stall.
+    """
+    tokens, reply_s = waits.longest_after_first_reply_tokens, waits.longest_after_first_reply_s  # fmt: skip
+    if tokens is None or reply_s is None:
+        return ""
+    took = f"{reply_s * 1000:,.0f} ms" if reply_s < 1 else f"{reply_s:,.1f} s"
+    note = (
+        f" The reply after the longest wait carried {tokens:,.0f} output tokens and took {took} from its first "
+        "token to its end."
+    )
+    if tokens >= WHOLE_REPLY_MIN_TOKENS and reply_s < WHOLE_REPLY_SECONDS:
+        note += (
+            " That reply arrived whole, so the server had generated it before sending anything. An engine "
+            "build that streams such replies would not show this wait."
+        )
+    return note
+
+
 def check_first_token_wait(
     waits: FirstTokenWaits | None, levels: CheckLevels
 ) -> RunCheck:
@@ -500,6 +524,7 @@ def check_first_token_wait(
         if longest is None
         else f"The longest wait for a first token, after each user's first reply, was {longest:,.0f} s; "
         f"{waits.over_flag:,} requests waited past the warn level and {waits.over_invalid:,} past the fail level."
+        f"{_reply_after_longest_wait(waits)}"
     )
     return _graded("first_token_wait", longest, levels, unit=" s", detail=detail)
 

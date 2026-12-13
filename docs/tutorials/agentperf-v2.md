@@ -231,7 +231,9 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   request, and `longest_after_first_s` over the requests after each user's first reply, which the `first_token_wait`
   check grades. A user's first request carries its whole history and is sent with every other user's, so it is left
   out of the check, as is one sent again because the first failed. `over_flag` and `over_invalid` count the waits
-  past the check's two levels.
+  past the check's two levels. `longest_after_first_reply_tokens` and `longest_after_first_reply_s` give the output
+  tokens of the reply that ended the longest of those waits, and the time from its first token to its end. Neither
+  is given when that request got no first token, or no token count.
 - `aiperf grade <artifact dir>` grades a run again from `profile_export.jsonl` and `profile_export_aiperf.json`. It
   prints pooled speed, the waits, the run checks and whether the run is a valid submission. The run grades itself
   the same way, from the same file, so the two agree.
@@ -317,7 +319,7 @@ holds another number.
 | `burst_delivery` | Share of measured replies of 256 tokens or more that arrived faster than 5,000 tokens/s, from the first token to the last content chunk. A server that holds replies back and sends each whole reads 100%. | > 10% | > 50% |
 | `reasoning_share` | Reasoning tokens as a share of output tokens, by the server's count, over the measured replies. A model that reasons, served with reasoning off or not told apart from its answer, reads near 0. | – | < 10% |
 | `failed_requests` | Share of requests that failed, overflowed the context, or succeeded with no token count, measured or not. A request that aiperf cancels when it stops a run writes no row, so it is not in the share. | > 0.5%, or any success with no token count | > 1% |
-| `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops; a reply that fails after its first token has waited only until that token. | > 5 minutes | > 10 minutes |
+| `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops; a reply that fails after its first token has waited only until that token. The detail gives the output tokens of the reply after the longest wait, and its time from first token to end. A reply of 50 tokens or more that took under a second arrived whole: the server had generated it before sending anything, and an engine build that streams such replies would not show the wait. It is graded the same. | > 5 minutes | > 10 minutes |
 | `completion` | Users with a slice turn left to measure who completed no measured request. A user's first request goes out before measuring starts, as does one sent again because the first failed, so a user whose slice holds no other turn is owed nothing. | – | any |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | not reported | – |
 
