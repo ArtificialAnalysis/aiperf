@@ -44,6 +44,8 @@ from aiperf.common.scenario import is_context_overflow_response
             "max_tokens is too large: 32768. This model supports at most 8192 completion tokens",
             True,
         ),
+        # Another limit on tokens is not the context: it must stay an ordinary failure.
+        ("number of image tokens is too large", False),
         # JSON with a string-shaped error field.
         ('{"error": "context length too big"}', True),
         # No match -- unrelated server error.
