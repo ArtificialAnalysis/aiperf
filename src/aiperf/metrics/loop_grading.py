@@ -40,6 +40,8 @@ ALL_TRAFFIC_REPLIES = "replies in flight while measuring"
 LOOP_COMPRESSION_PCT = 80
 """A capped reply whose text zlib shrinks by more than this is a loop."""
 THROUGHPUT_BIN_SECONDS = 300
+SETTLING_LIMIT_SECONDS = 900
+"""The most of the start of measuring that the throughput bins leave out as settling time."""
 BURST_MIN_TOKENS = 256
 BURST_TOKENS_PER_SECOND = 5000
 """A reply of BURST_MIN_TOKENS or more that arrives faster than this was held back and sent at once."""
@@ -224,6 +226,71 @@ def check_looping_replies(
     return _needing_finish_reasons(check, replies, levels)
 
 
+def _settling_ns(
+    requests: list[RequestRow], replies: list[RequestRow], start_ns: int
+) -> int:
+    """Nanoseconds from ``start_ns`` until every lane with a measured request has had its first measured reply end,
+    at most SETTLING_LIMIT_SECONDS. A lane's first measured reply is the one that started earliest.
+
+    A lane with measured requests and no measured reply makes it the limit.
+    """
+    limit_ns = SETTLING_LIMIT_SECONDS * NANOS_PER_SECOND
+    first_reply: dict[int | None, RequestRow] = {}
+    for row in sorted(replies, key=lambda row: (row.start_ns, row.end_ns)):
+        first_reply.setdefault(row.lane, row)
+    if any(row.measured and row.lane not in first_reply for row in requests):
+        return limit_ns
+    settled_ns = max((row.end_ns for row in first_reply.values()), default=start_ns)
+    return min(max(0, settled_ns - start_ns), limit_ns)
+
+
+def _counted_bins(start_ns: int, bin_count: int, settling_ns: int) -> list[tuple[int, int]]:  # fmt: skip
+    """The 5-minute bins from ``start_ns`` that the check counts, each as the span its rate is taken over.
+
+    A bin wholly inside the settling time is not counted. A bin partly inside it is taken over the rest of the bin
+    when that is at least half a bin, and is not counted otherwise.
+    """
+    bin_ns = THROUGHPUT_BIN_SECONDS * NANOS_PER_SECOND
+    settled_ns = start_ns + settling_ns
+    spans = [
+        (max(start_ns + i * bin_ns, settled_ns), start_ns + (i + 1) * bin_ns)
+        for i in range(bin_count)
+    ]
+    return [(from_ns, to_ns) for from_ns, to_ns in spans if 2 * (to_ns - from_ns) >= bin_ns]  # fmt: skip
+
+
+def _left_out(settling_ns: int, *, with_rest_of_bin: bool) -> str:
+    """What the check's detail says of the settling time; nothing when none was left out."""
+    if not settling_ns:
+        return ""
+    note = (
+        f" The first {settling_ns / NANOS_PER_SECOND:.3g} s of measuring were left out: the time until every "
+        f"user had its first measured reply, at most {SETTLING_LIMIT_SECONDS} s."
+    )
+    if with_rest_of_bin:
+        note += " The rest of that 5-minute bin was under half of it, and is not counted either."
+    return note
+
+
+def _output_rates(requests: list[RequestRow], spans: list[tuple[int, int]]) -> np.ndarray:  # fmt: skip
+    """Output tokens per nanosecond over each span, counting every reply in flight."""
+    replies = np.array(
+        [
+            (row.first_token_ns, row.end_ns, row.output_tokens)
+            for row in requests
+            if row.replied and row.first_token_ns is not None
+        ],
+        dtype=np.float64,
+    ).reshape(-1, 3)
+    times, rates = throughput_sweep_line(*replies.T)
+    return np.array(
+        [
+            compute_time_weighted_stats(times, rates, from_ns, to_ns).avg
+            for from_ns, to_ns in spans
+        ]
+    )
+
+
 def check_throughput_collapse(
     requests: list[RequestRow],
     replies: list[RequestRow],
@@ -234,6 +301,10 @@ def check_throughput_collapse(
 
     The bins count every reply in flight, measured or not. They cover the measuring window when the measuring time
     ended it; otherwise they run from the first measured request's start to the last one's.
+
+    The settling time at the start is left out: until every user has had its first measured reply, at most 15
+    minutes. A user that lost its cached history during the held start waits for the server to read it again, and
+    the low output of that time is not a collapse.
     """
     if window is not None and window.ended_by == "time":
         start_ns, end_ns = window.start_ns, window.end_ns
@@ -246,29 +317,19 @@ def check_throughput_collapse(
     bin_count = int((end_ns - start_ns + NANOS_PER_SECOND) // bin_ns)
     low_bins, detail = None, "Measuring lasted under two 5-minute bins."
     if bin_count >= 2:
-        spans = np.array(
-            [
-                (row.first_token_ns, row.end_ns, row.output_tokens)
-                for row in requests
-                if row.replied and row.first_token_ns is not None
-            ],
-            dtype=np.float64,
-        ).reshape(-1, 3)
-        times, rates = throughput_sweep_line(*spans.T)
-        bin_rates = np.array(
-            [
-                compute_time_weighted_stats(
-                    times, rates, start_ns + i * bin_ns, start_ns + (i + 1) * bin_ns
-                ).avg
-                for i in range(bin_count)
-            ]
-        )
-        median = float(np.median(bin_rates))
-        low_bins = int((bin_rates < 0.5 * median).sum())
-        detail = (
-            f"{low_bins} of {bin_count} bins under half the median of "
-            f"{median * NANOS_PER_SECOND:,.0f} output tokens/s."
-        )
+        settling_ns = _settling_ns(requests, replies, start_ns)
+        counted = _counted_bins(start_ns, bin_count, settling_ns)
+        rest_dropped = bool(counted) and counted[0][0] > start_ns + settling_ns
+        detail = "Under two 5-minute bins were left to count."
+        if len(counted) >= 2:
+            bin_rates = _output_rates(requests, counted)
+            median = float(np.median(bin_rates))
+            low_bins = int((bin_rates < 0.5 * median).sum())
+            detail = (
+                f"{low_bins} of {len(counted)} bins under half the median of "
+                f"{median * NANOS_PER_SECOND:,.0f} output tokens/s."
+            )
+        detail += _left_out(settling_ns, with_rest_of_bin=rest_dropped)
     return _graded("throughput_collapse", low_bins, levels, unit=" bins", detail=detail)  # fmt: skip
 
 

@@ -311,7 +311,7 @@ holds another number.
 | `replies_at_cap` | Share of measured replies that ran until their cap. Graded only with 3 or more capped replies. | > 0.3% (Kimi: > 0.05%) | > 1% (Kimi: > 0.25%) |
 | `output_in_capped_replies` | Share of output tokens in replies that ran until their cap. Graded only with 3 or more capped replies. | > 5% | > 10% |
 | `looping_replies` | Share of measured replies that ran until their cap and whose text zlib shrinks by more than 80%, which marks a loop. | any | > 0.5% |
-| `throughput_collapse` | 5-minute bins of output throughput, counting every request in flight, under half the median bin. | 1 or 2 bins | 3 or more bins |
+| `throughput_collapse` | 5-minute bins of output throughput, counting every request in flight, under half the median bin. The time until every user has had its first measured reply is left out, up to 15 minutes, and all 15 when some user has none: a server that dropped a user's cached history while the requests were held reads it again before it generates. A bin that this time ends in is counted over the rest of the bin when at least half of it is left, and not counted otherwise. | 1 or 2 bins | 3 or more bins |
 | `time_after_last_content` | Share of measured request time after the last chunk with content. | > 2% | > 10% |
 | `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the measured requests. | beyond ±1% | beyond ±3% |
 | `burst_delivery` | Share of measured replies of 256 tokens or more that arrived faster than 5,000 tokens/s, from the first token to the last content chunk. A server that holds replies back and sends each whole reads 100%. | > 10% | > 50% |

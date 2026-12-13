@@ -392,19 +392,173 @@ def test_check_failed_requests_few_failures_with_token_counts_on_every_reply_pas
     assert status_and_value(check) == (OK, approx(0.1))
 
 
-def test_check_throughput_collapse_counts_bins_under_half_the_median() -> None:
-    # Four 5-minute bins; the third carries a tenth of the others' tokens.
-    replies = [
-        reply(tokens, start_s=300 * i, end_s=300 * (i + 1))
-        for i, tokens in enumerate([3000, 3000, 300, 3000])
+def output_per_bin(tokens: list[float]) -> list[RequestRow]:
+    """Replies sent for load: one fills each 5-minute bin with the given output tokens."""
+    return [
+        reply(count, start_s=300 * i, end_s=300 * (i + 1), measured=False)
+        for i, count in enumerate(tokens)
     ]
-    window = MeasuringWindow(start_ns=0, end_ns=1200 * S, ended_by="time")
 
-    check = check_throughput_collapse(
-        replies, replies, window, DEFAULT_LEVELS["throughput_collapse"]
+
+def first_measured_reply(lane: int, *, end_s: float) -> RequestRow:
+    """A user's first measured reply, sent as measuring starts."""
+    return replace(reply(1, start_s=0, end_s=end_s), lane=lane)
+
+
+def collapse_check(rows: list[RequestRow], *, window_s: float) -> RunCheck:
+    """The check on a run whose measuring time ended its window."""
+    window = MeasuringWindow(start_ns=0, end_ns=round(window_s * S), ended_by="time")
+    measured_replies = [row for row in rows if row.measured and row.replied]
+    return check_throughput_collapse(
+        rows, measured_replies, window, DEFAULT_LEVELS["throughput_collapse"]
     )
 
+
+def test_check_throughput_collapse_counts_bins_under_half_the_median() -> None:
+    # Four 5-minute bins; the third carries a tenth of the others' tokens.
+    rows = [
+        *output_per_bin([3000, 3000, 300, 3000]),
+        first_measured_reply(0, end_s=1),
+    ]
+
+    check = collapse_check(rows, window_s=1200)
+
     assert status_and_value(check) == (WARN, 1)
+    assert "1 of 4 bins" in check.detail
+
+
+def test_check_throughput_collapse_slow_bins_before_every_user_has_a_measured_reply_are_not_counted() -> (
+    None
+):
+    # As on a real run: users lost their cached history in the held start, and the server read it again first.
+    rows = [
+        *output_per_bin([50, 90, 350, *[1000] * 9]),
+        first_measured_reply(0, end_s=530),
+        first_measured_reply(1, end_s=900),
+    ]
+
+    check = collapse_check(rows, window_s=3600)
+
+    assert status_and_value(check) == (OK, 0)
+    assert "0 of 9 bins" in check.detail
+    assert "The first 900 s of measuring were left out" in check.detail
+
+
+def test_check_throughput_collapse_slow_bins_after_every_user_has_a_measured_reply_still_fail() -> (
+    None
+):
+    rows = [
+        *output_per_bin([50, 90, 1000, 1000, 100, 100, 100, *[1000] * 5]),
+        first_measured_reply(0, end_s=530),
+        first_measured_reply(1, end_s=600),
+    ]
+
+    check = collapse_check(rows, window_s=3600)
+
+    assert status_and_value(check) == (FAIL, 3)
+    assert "3 of 10 bins" in check.detail
+
+
+def test_check_throughput_collapse_first_reply_that_ends_forty_minutes_in_leaves_out_only_fifteen() -> (
+    None
+):
+    # The three bins from minute 20 are slow.
+    rows = [
+        *output_per_bin([1000, 1000, 1000, 1000, 100, 100, 100, *[1000] * 5]),
+        first_measured_reply(0, end_s=5),
+        first_measured_reply(1, end_s=2400),
+    ]
+
+    check = collapse_check(rows, window_s=3600)
+
+    assert status_and_value(check) == (FAIL, 3)
+    assert "3 of 9 bins" in check.detail
+
+
+def test_check_throughput_collapse_user_with_no_measured_reply_leaves_out_fifteen_minutes() -> (
+    None
+):
+    rows = [
+        *output_per_bin([50, 90, 350, *[1000] * 9]),
+        first_measured_reply(0, end_s=5),
+        replace(reply(failed=True, start_s=0, end_s=3000), lane=1),
+    ]
+
+    check = collapse_check(rows, window_s=3600)
+
+    assert status_and_value(check) == (OK, 0)
+    assert "0 of 9 bins" in check.detail
+
+
+def test_check_throughput_collapse_first_bin_counts_when_first_replies_end_within_seconds() -> (
+    None
+):
+    rows = [
+        *output_per_bin([100, 1000, 1000, 1000]),
+        first_measured_reply(0, end_s=2),
+        first_measured_reply(1, end_s=4),
+    ]
+
+    check = collapse_check(rows, window_s=1200)
+
+    assert status_and_value(check) == (WARN, 1)
+    assert "1 of 4 bins" in check.detail
+    assert "The first 4 s of measuring were left out" in check.detail
+
+
+@pytest.mark.parametrize(
+    ("first_reply_ends_s", "status", "bins"),
+    [
+        param(450, WARN, 4, id="half-the-bin-left-is-counted"),
+        param(451, OK, 3, id="under-half-the-bin-left-is-not-counted"),
+    ],
+)  # fmt: skip
+def test_check_throughput_collapse_bin_partly_inside_the_settling_time_counts_with_half_of_it_left(
+    first_reply_ends_s: float, status: RunCheckStatus, bins: int
+) -> None:
+    # The second bin is slow from end to end.
+    rows = [
+        *output_per_bin([100, 100, 1000, 1000, 1000]),
+        first_measured_reply(0, end_s=first_reply_ends_s),
+    ]
+
+    check = collapse_check(rows, window_s=1500)
+
+    assert check.status == status
+    assert f"of {bins} bins" in check.detail
+    assert ("rest of that 5-minute bin" in check.detail) == (bins == 3)
+
+
+def test_check_throughput_collapse_bin_partly_inside_the_settling_time_is_taken_over_the_rest_of_it() -> (
+    None
+):
+    # Nothing arrives in the second bin until the first measured reply ends, halfway through it. Over the whole
+    # bin that is 400 tokens against the 1,000 of the others; over its second half it is their rate, less a fifth.
+    rows = [
+        reply(400, start_s=450, end_s=600, measured=False),
+        *output_per_bin([0, 0, 1000, 1000, 1000]),
+        first_measured_reply(0, end_s=450),
+    ]
+
+    check = collapse_check(rows, window_s=1500)
+
+    assert status_and_value(check) == (OK, 0)
+    assert "0 of 4 bins" in check.detail
+
+
+def test_check_throughput_collapse_under_two_bins_left_after_the_settling_time_is_not_applicable() -> (
+    None
+):
+    rows = [
+        *output_per_bin([100, 100, 100, 1000]),
+        first_measured_reply(0, end_s=800),
+    ]
+
+    check = collapse_check(rows, window_s=1200)
+
+    assert status_and_value(check) == (NOT_APPLICABLE, None)
+    assert "Under two 5-minute bins were left to count" in check.detail
+    assert "The first 800 s of measuring were left out" in check.detail
 
 
 def test_check_throughput_collapse_run_that_ended_by_slices_bins_between_measured_starts() -> (
@@ -421,6 +575,23 @@ def test_check_throughput_collapse_run_that_ended_by_slices_bins_between_measure
     assert "of 2 bins" in check.detail
 
 
+def test_check_throughput_collapse_run_that_ended_by_slices_leaves_out_the_settling_time_too() -> (
+    None
+):
+    # The user's first measured reply takes the first two of five bins, and carries few tokens.
+    replies = [reply(20, start_s=0, end_s=600)] + [
+        reply(1000, start_s=300 * i, end_s=300 * (i + 1)) for i in range(2, 6)
+    ]
+    window = MeasuringWindow(start_ns=0, end_ns=3600 * S, ended_by="slices")
+
+    check = check_throughput_collapse(
+        replies, replies, window, DEFAULT_LEVELS["throughput_collapse"]
+    )
+
+    assert status_and_value(check) == (OK, 0)
+    assert "0 of 3 bins" in check.detail
+
+
 @pytest.mark.parametrize(
     ("window_s", "bins"),
     [
@@ -433,12 +604,9 @@ def test_check_throughput_collapse_run_that_ended_by_slices_bins_between_measure
 def test_check_throughput_collapse_counts_the_last_bin_of_the_window(
     window_s: float, bins: int
 ) -> None:
-    replies = [reply(3000, start_s=300 * i, end_s=300 * (i + 1) - 1) for i in range(12)]
-    window = MeasuringWindow(start_ns=0, end_ns=round(window_s * S), ended_by="time")
+    rows = [*output_per_bin([3000] * 12), first_measured_reply(0, end_s=1)]
 
-    check = check_throughput_collapse(
-        replies, replies, window, DEFAULT_LEVELS["throughput_collapse"]
-    )
+    check = collapse_check(rows, window_s=window_s)
 
     assert f"of {bins} bins" in check.detail
 
@@ -897,7 +1065,7 @@ def test_reply_checks_server_that_reports_no_usage_gets_every_check_not_reported
 def test_request_checks_server_that_reports_no_usage_gets_the_throughput_bins_not_reported() -> (
     None
 ):
-    window = MeasuringWindow(start_ns=0, end_ns=1200 * S, ended_by="time")
+    window = MeasuringWindow(start_ns=0, end_ns=3600 * S, ended_by="time")
     loop_run = LoopRun(lanes=1, window=window)
 
     checks = {
@@ -989,14 +1157,12 @@ def test_check_rows_sound_whole_file_has_no_fault() -> None:
 def test_request_checks_low_throughput_bin_stands_when_no_measured_reply_has_a_token_count() -> (
     None
 ):
-    # The bins count requests sent for load too; the third of four carries a tenth of the others' tokens.
-    sent_for_load = [
-        reply(tokens, start_s=300 * i, end_s=300 * (i + 1), measured=False)
-        for i, tokens in enumerate([3000, 3000, 300, 3000])
-    ]
+    # The bins count requests sent for load too. With no measured reply the first three are left out; the third
+    # of the other four carries a tenth of the others' tokens.
+    sent_for_load = output_per_bin([3000, 3000, 3000, 3000, 3000, 300, 3000])
     loop_run = LoopRun(
         lanes=1,
-        window=MeasuringWindow(start_ns=0, end_ns=1200 * S, ended_by="time"),
+        window=MeasuringWindow(start_ns=0, end_ns=2100 * S, ended_by="time"),
     )
 
     checks = {
