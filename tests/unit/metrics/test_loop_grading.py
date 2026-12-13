@@ -710,6 +710,21 @@ def test_check_first_token_wait_whole_reply_that_takes_as_long_to_write_as_the_w
     assert "an engine build that streams such replies would not show it" in check.detail
 
 
+def test_check_first_token_wait_whole_reply_that_takes_half_the_wait_to_write_leaves_the_rest_unexplained() -> (
+    None
+):
+    # 330 s of writing behind a 605 s wait: streaming would still show a wait of over four minutes.
+    check = ten_minute_wait(reply_tokens=3300, reply_s=0.2, tokens_per_second=10)
+
+    assert "writing it takes about 330 s, so about 275 s of the wait was something else" in check.detail  # fmt: skip
+
+
+def test_check_first_token_wait_slow_runs_speed_is_shown_to_a_decimal() -> None:
+    check = ten_minute_wait(reply_tokens=300, reply_s=0.02, tokens_per_second=0.3)
+
+    assert "At this run's 0.3 tokens/s" in check.detail
+
+
 def test_check_first_token_wait_whole_reply_written_in_seconds_does_not_explain_a_long_wait() -> (
     None
 ):
