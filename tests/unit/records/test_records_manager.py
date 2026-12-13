@@ -58,6 +58,7 @@ from aiperf.records.records_manager import (
     ErrorTrackingState,
     RecordsManager,
     overflow_record_writer,
+    processed_line,
 )
 from aiperf.records.records_manager_processing import LoadedAnalyzer
 from aiperf.records.records_tracker import RecordsTracker
@@ -84,6 +85,20 @@ def test_overflow_record_writer_is_request_file_writer_only_for_loop_scenarios(
     )
 
     assert (selected is writer) is expects_writer
+
+
+def test_processed_line_names_requests_refused_for_length_apart_from_valid_ones() -> (
+    None
+):
+    line = processed_line(100, 25, 3, 103)
+
+    assert line == (
+        "Processed 75 valid requests, 25 refused as too long for the context, and 3 errors (103 total)."
+    )
+
+
+def test_processed_line_run_with_no_refusal_reads_as_before() -> None:
+    assert processed_line(100, 0, 3, 103) == "Processed 100 valid requests and 3 errors (103 total)."  # fmt: skip
 
 
 def test_overflow_record_writer_loop_scenario_without_request_file_is_none() -> None:
