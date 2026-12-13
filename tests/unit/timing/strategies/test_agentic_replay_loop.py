@@ -593,6 +593,9 @@ def test_loop_slice_times_cancelled_run_ends_the_window_at_the_cancel_with_no_st
     assert times.loop_run.slice_turns == [8, 7]
     # A cancel is not a stop rule: the run is invalid as cancelled, with no stop's reason beside it.
     assert times.run_stop is None
+    # The older rates take the window and the lanes still in their slices, not each lane's whole slice.
+    assert times.measured_window_ns == (window.start_ns, window.end_ns)
+    assert times.window_lanes == [0, 1]
 
 
 def test_loop_slice_times_run_cancelled_before_measuring_started_has_no_window() -> (
