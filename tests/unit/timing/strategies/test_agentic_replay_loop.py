@@ -487,6 +487,48 @@ def test_loop_slice_times_every_slice_finished_ends_the_window_by_slices() -> No
     assert window.start_ns == 1_000 < window.end_ns
 
 
+def test_finish_lane_if_done_every_slice_finished_keeps_sending_when_the_loop_measures_for_a_set_time() -> (
+    None
+):
+    rules = HELD_START.model_copy(update={"measure_for_seconds": 3600.0})
+    strategy = make_loop_strategy(lanes=2, rules=rules)
+    strategy.phase_started_at = strategy.measuring_started_at = time.monotonic()
+    strategy.measuring_started_wall_ns = 1_000
+    strategy.lanes_scheduled_past.update({0, 1})
+
+    strategy.finish_lane_if_done(0)
+    strategy.finish_lane_if_done(1)
+
+    assert strategy.measuring_ended is None
+    strategy.lifecycle.finish_loop.assert_not_called()
+    strategy.credit_issuer.signal_sending_complete.assert_not_called()
+
+    # The measuring time then ends the window, with no lane left in its slice.
+    strategy._stop_measuring()
+
+    assert strategy.loop_slice_times().loop_run.window.ended_by == "time"
+    assert strategy.lanes_measured_to_stop == []
+    strategy.credit_issuer.signal_sending_complete.assert_called_once()
+
+
+def test_finish_lane_if_done_every_slice_finished_ends_a_run_too_small_for_the_measuring_time() -> (
+    None
+):
+    rules = HELD_START.model_copy(
+        update={"measure_for_seconds": 3600.0, "measure_for_from_users": 16}
+    )
+    strategy = make_loop_strategy(lanes=2, rules=rules)
+    strategy.phase_started_at = strategy.measuring_started_at = time.monotonic()
+    strategy.measuring_started_wall_ns = 1_000
+    strategy.lanes_scheduled_past.update({0, 1})
+
+    strategy.finish_lane_if_done(0)
+    strategy.finish_lane_if_done(1)
+
+    assert strategy.loop_slice_times().loop_run.window.ended_by == "slices"
+    strategy.credit_issuer.signal_sending_complete.assert_called_once()
+
+
 @pytest.mark.asyncio
 async def test_loop_slice_times_stopped_run_ends_the_window_by_stop() -> None:
     strategy = make_loop_strategy(lanes=2)

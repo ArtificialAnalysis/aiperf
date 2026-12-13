@@ -926,13 +926,9 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.measuring_started_at = time.monotonic()
         self.measuring_started_wall_ns = self._stamp_ns()
         rules = self.conversation_source.loop_rules
-        users = len(self.conversation_source.trajectories)
         if rules.measure_for_seconds is None:
             measuring_until = "until every slice is done"
-        elif (
-            rules.measure_for_from_users is not None
-            and users < rules.measure_for_from_users
-        ):
+        elif not self._measures_for_a_set_time():
             measuring_until = f"until every slice is done (fewer than {rules.measure_for_from_users} users)"
         else:
             measuring_until = f"for {rules.measure_for_seconds:.0f} s"
@@ -944,6 +940,15 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             f"{measuring_until}"
         )
         return True
+
+    def _measures_for_a_set_time(self) -> bool:
+        """Whether the loop's rules set a measuring time for a run of this many users."""
+        rules = self.conversation_source.loop_rules
+        users = len(self.conversation_source.trajectories)
+        return rules.measure_for_seconds is not None and (
+            rules.measure_for_from_users is None
+            or users >= rules.measure_for_from_users
+        )
 
     def _stop_measuring(self) -> None:
         """End the phase once the loop's measuring time has passed: no new requests go out, and those in flight finish
@@ -1119,7 +1124,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
     def finish_lane_if_done(self, lane: int) -> None:
         """Retire a lane once its replay has reached past its slice and none of its measured requests are in flight.
 
-        Ends the phase when the last lane retires.
+        Ends the phase when the last lane retires, unless the loop measures for a set time: then every lane goes on
+        sending, unmeasured, until that time is up, so each run of that size is measured over the same time.
         """
         if (
             lane not in self._lanes_in_slice
@@ -1136,6 +1142,20 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                 f"Loop: {self.late_measured_turns} measured turns were sent after their lane passed its slice; "
                 f"{self.early_slice_turns} slice turns were sent before measuring started and not measured"
             )
+            if (
+                self._measures_for_a_set_time()
+                and self.measuring_started_at is not None
+            ):
+                left = (
+                    self.measuring_started_at
+                    + self.conversation_source.loop_rules.measure_for_seconds
+                    - time.monotonic()
+                )
+                self.info(
+                    f"Loop: every lane has passed its slice; sending goes on, unmeasured, for the {left:.0f} s left of "
+                    f"the measuring time"
+                )
+                return
             self._end_measuring("slices")
             self.lifecycle.finish_loop()
             self.credit_issuer.signal_sending_complete()

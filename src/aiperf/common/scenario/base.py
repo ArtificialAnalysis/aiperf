@@ -64,8 +64,8 @@ class LoopRules(AIPerfBaseModel):
     measure_for_seconds: float | None = Field(
         default=None,
         gt=0,
-        description="When set, measuring stops this long after it starts: no new requests go out, and the requests in "
-        "flight finish and count.",
+        description="When set, measuring lasts this long: then no new requests go out, and the requests in flight "
+        "finish and count. Lanes that pass their slices sooner go on sending, unmeasured, until then.",
     )
     measure_for_from_users: int | None = Field(
         default=None,
