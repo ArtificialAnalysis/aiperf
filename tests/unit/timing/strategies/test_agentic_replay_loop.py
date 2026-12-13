@@ -8,14 +8,22 @@ import msgspec
 import pytest
 from pytest import param
 
-from aiperf.common.enums import CreditPhase
-from aiperf.common.models import ConversationMetadata, DatasetMetadata, TurnMetadata
+from aiperf.common.enums import ConversationBranchMode, CreditPhase, PrerequisiteKind
+from aiperf.common.models import (
+    ConversationBranchInfo,
+    ConversationMetadata,
+    DatasetMetadata,
+    TurnMetadata,
+    TurnPrerequisite,
+)
 from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
 from aiperf.common.scenario.base import LoopRules
 from aiperf.credit.structs import Credit, TurnToSend
 from aiperf.dataset.dataset_samplers import SequentialSampler
 from aiperf.metrics.loop_scoring import window_throughput
 from aiperf.plugin.enums import DatasetSamplingStrategy
+from aiperf.timing.branch_orchestrator import BranchOrchestrator
+from aiperf.timing.conversation_source import SampledSession
 from aiperf.timing.strategies.agentic_replay import AgenticReplayStrategy
 from aiperf.timing.trajectory_source import TrajectorySource
 
@@ -68,10 +76,15 @@ def make_loop_source(
 
 
 def make_loop_strategy(
-    lanes: int = 2, sessions: int = 4, turns: int = 4, *, rules: LoopRules = HELD_START
+    lanes: int = 2,
+    sessions: int = 4,
+    turns: int = 4,
+    *,
+    rules: LoopRules = HELD_START,
+    source: TrajectorySource | None = None,
 ) -> AgenticReplayStrategy:
-    """A profiling strategy over that loop."""
-    source = make_loop_source(lanes, sessions, turns, rules=rules)
+    """A profiling strategy over that loop, or over ``source``."""
+    source = source or make_loop_source(lanes, sessions, turns, rules=rules)
     config = MagicMock(
         phase=CreditPhase.PROFILING,
         concurrency=lanes,
@@ -290,7 +303,7 @@ async def test_handle_credit_return_length_refusal_sends_the_next_turn_when_the_
 
     await strategy.handle_credit_return(refused, error=LENGTH_REFUSAL)
 
-    strategy._dispatch_next_turn.assert_awaited_once_with(refused, after_failure=True)
+    strategy._dispatch_next_turn.assert_awaited_once_with(refused)
     strategy._spawn_from_recycle_or_id.assert_not_awaited()
 
 
@@ -759,7 +772,7 @@ def test_idle_skip_made_while_sending_is_set_against_the_window() -> None:
     assert [seconds for _, seconds in strategy._idle_skips] == [60.0]
 
 
-def idle_strategy(pause_after_failure_seconds: float) -> AgenticReplayStrategy:
+def idle_strategy(pause_after_failure_seconds: float = 1.0) -> AgenticReplayStrategy:
     rules = HELD_START.model_copy(
         update={"pause_after_failure_seconds": pause_after_failure_seconds}
     )
@@ -772,33 +785,139 @@ def idle_strategy(pause_after_failure_seconds: float) -> AgenticReplayStrategy:
 
 def test_idle_skip_straight_after_a_failed_request_leaves_the_loops_pause() -> None:
     """With no pause left, a server that refuses every request is sent the rest of the loop at once."""
-    strategy = idle_strategy(pause_after_failure_seconds=1.0)
+    strategy = idle_strategy()
 
-    strategy.observe_credit_return(make_return(), failed=True)
+    strategy.note_failed_request(make_return(), cancelled=False)
     strategy.enforce_system_idle_cap(0)
 
-    strategy.scheduler.cap_pending_delay.assert_called_once_with(1.0)
+    (left,), _ = strategy.scheduler.cap_pending_delay.call_args
+    assert left == pytest.approx(1.0, abs=0.1)
 
 
-def test_idle_skip_after_a_reply_leaves_no_pause() -> None:
-    strategy = idle_strategy(pause_after_failure_seconds=1.0)
-    strategy.observe_credit_return(make_return(), failed=True)
+def test_idle_skip_leaves_the_pause_after_a_failure_though_another_request_then_succeeded() -> (
+    None
+):
+    """One user's reply must not take away the pause another user's failed request began."""
+    strategy = idle_strategy()
+    strategy.note_failed_request(make_return(), cancelled=False)
 
     strategy.observe_credit_return(make_return(), failed=False)
     strategy.enforce_system_idle_cap(0)
 
-    strategy.scheduler.cap_pending_delay.assert_called_once_with(0.0)
+    (left,), _ = strategy.scheduler.cap_pending_delay.call_args
+    assert left == pytest.approx(1.0, abs=0.1)
 
 
-def test_idle_skip_after_a_request_the_client_cut_off_is_as_after_the_one_before() -> (
-    None
-):
-    strategy = idle_strategy(pause_after_failure_seconds=1.0)
+def test_idle_skip_leaves_no_pause_once_the_pause_after_a_failure_is_over() -> None:
+    strategy = idle_strategy()
+    strategy.note_failed_request(make_return(), cancelled=False)
+    strategy._last_failure_at -= 2.0
 
-    strategy.observe_credit_return(make_return(), failed=True, cancelled=True)
     strategy.enforce_system_idle_cap(0)
 
     strategy.scheduler.cap_pending_delay.assert_called_once_with(0.0)
+
+
+def test_idle_skip_after_a_request_the_client_cut_off_leaves_no_pause() -> None:
+    strategy = idle_strategy()
+
+    strategy.note_failed_request(make_return(), cancelled=True)
+    strategy.enforce_system_idle_cap(0)
+
+    strategy.scheduler.cap_pending_delay.assert_called_once_with(0.0)
+
+
+def failing_lane_strategy() -> tuple[AgenticReplayStrategy, Credit]:
+    """A strategy and a request of lane 0, which has just failed."""
+    strategy = idle_strategy()
+    credit = msgspec.structs.replace(make_return(), lane=0)
+    strategy._correlation_to_lane[credit.x_correlation_id] = 0
+    strategy.note_failed_request(credit, cancelled=False)
+    return strategy, credit
+
+
+@pytest.mark.asyncio
+async def test_dispatch_next_turn_of_a_lane_whose_request_failed_waits_the_loops_pause() -> (
+    None
+):
+    strategy, credit = failing_lane_strategy()
+
+    await strategy._dispatch_next_turn(credit)
+
+    (delay_s, _), _ = strategy.scheduler.schedule_later.call_args
+    # The recorded pause is 0.1 s: the lane waits the loop's second.
+    assert delay_s == pytest.approx(1.0, abs=0.1)
+
+
+@pytest.mark.asyncio
+async def test_dispatch_next_turn_of_another_lane_keeps_its_recorded_pause() -> None:
+    strategy, _ = failing_lane_strategy()
+    other = msgspec.structs.replace(make_return(), x_correlation_id="lane-1-request")
+    strategy._correlation_to_lane[other.x_correlation_id] = 1
+
+    await strategy._dispatch_next_turn(other)
+
+    (delay_s, _), _ = strategy.scheduler.schedule_later.call_args
+    assert delay_s == pytest.approx(0.1)
+
+
+def test_note_failed_request_of_a_subagent_whose_tree_is_already_gone_still_starts_its_lanes_pause() -> (
+    None
+):
+    """A subagent's last turn can end the tree before its return is observed: the credit names the lane."""
+    strategy = idle_strategy()
+    orphan = msgspec.structs.replace(
+        make_return(), x_correlation_id="child-of-a-drained-tree", lane=1, agent_depth=1
+    )
+
+    strategy.note_failed_request(orphan, cancelled=False)
+
+    assert strategy._pause_left(1) == pytest.approx(1.0, abs=0.1)
+    assert strategy._pause_left(0) == 0.0
+
+
+def test_on_tree_drained_after_a_failed_last_turn_starts_the_next_session_after_the_pause() -> (
+    None
+):
+    """A lane whose session ended on a failed request must not start the next one at once."""
+    strategy, credit = failing_lane_strategy()
+    strategy._root_to_lane[credit.x_correlation_id] = 0
+
+    strategy._on_tree_drained(credit.x_correlation_id, CreditPhase.PROFILING)
+
+    (delay_s, _), _ = strategy.scheduler.schedule_later.call_args
+    assert delay_s == pytest.approx(1.0, abs=0.1)
+
+
+LENGTH_REFUSALS = ["This model's maximum context length is 262144 tokens"] * 40
+
+
+def test_observe_credit_return_length_refusals_from_a_server_that_answers_stop_nothing() -> (
+    None
+):
+    """One user in a long session past the server's context fails many requests in a row on a live server."""
+    strategy = idle_strategy()
+    strategy.observe_credit_return(make_return(), failed=False)
+
+    for refusal in LENGTH_REFUSALS:
+        strategy.observe_credit_return(make_return(), failed=True, error=refusal)
+
+    assert strategy.run_stop is None
+    assert strategy._dead_server_watch.in_a_row == 0
+
+
+@pytest.mark.asyncio
+async def test_observe_credit_return_length_refusals_from_a_server_that_never_answered_stop_the_run() -> (
+    None
+):
+    """A server whose context is under every prompt has refused everything: the stop names its last error."""
+    strategy = idle_strategy()
+
+    for refusal in LENGTH_REFUSALS:
+        strategy.observe_credit_return(make_return(), failed=True, error=refusal)
+
+    assert strategy.run_stop.reason == "dead_server"
+    assert "maximum context length" in strategy.run_stop.detail
 
 
 def test_loop_slice_times_run_limit_before_measuring_started_is_a_stop() -> None:
@@ -894,3 +1013,178 @@ def test_loop_slice_times_carries_the_idle_skips() -> None:
     strategy._idle_skips.append((5_000, 12.5))
 
     assert strategy.loop_slice_times().loop_run.idle_skips == [(5_000, 12.5)]
+
+
+def session_with_subagent(
+    name: str,
+    turns_ms: list[float],
+    subagent_ms: list[float],
+    *,
+    spawning_turn: int = 0,
+) -> list[ConversationMetadata]:
+    """A session and its one subagent. ``spawning_turn`` spawns the subagent and the turn after it waits for it.
+    The recording puts the session's requests at ``turns_ms`` and the subagent's at ``subagent_ms``."""
+    branch = f"{name}:{spawning_turn}"
+    waits_for_subagent = TurnPrerequisite(
+        kind=PrerequisiteKind.SPAWN_JOIN, branch_id=branch
+    )
+    return [
+        ConversationMetadata(
+            conversation_id=name,
+            turns=[
+                TurnMetadata(
+                    timestamp_ms=ms,
+                    delay_ms=100,
+                    branch_ids=[branch] if turn == spawning_turn else [],
+                    prerequisites=(
+                        [waits_for_subagent] if turn == spawning_turn + 1 else []
+                    ),
+                )
+                for turn, ms in enumerate(turns_ms)
+            ],
+            branches=[
+                ConversationBranchInfo(
+                    branch_id=branch,
+                    child_conversation_ids=[f"{name}::subagent"],
+                    mode=ConversationBranchMode.SPAWN,
+                )
+            ],
+        ),
+        ConversationMetadata(
+            conversation_id=f"{name}::subagent",
+            turns=[TurnMetadata(timestamp_ms=ms, delay_ms=100) for ms in subagent_ms],
+            is_root=False,
+        ),
+    ]
+
+
+async def send_first_requests(
+    conversations: list[ConversationMetadata], lanes: int
+) -> tuple[AgenticReplayStrategy, list[TurnToSend]]:
+    """Put the sessions on one loop and send every lane's first request.
+
+    Returns the strategy and the turns sent, in order, each stamped as the issuer stamps it. The list grows as the
+    strategy and its branch orchestrator send more.
+    """
+    dataset = DatasetMetadata(
+        sampling_strategy=DatasetSamplingStrategy.SEQUENTIAL,
+        conversations=conversations,
+    )
+    source = TrajectorySource(
+        dataset_metadata=dataset,
+        dataset_sampler=SequentialSampler(
+            [c.conversation_id for c in conversations if c.is_root]
+        ),
+        concurrency=lanes,
+        random_seed=0,
+        loop=HELD_START,
+    )
+    strategy = make_loop_strategy(lanes, source=source)
+    strategy.branch_orchestrator = BranchOrchestrator(source, strategy.credit_issuer)
+    sent: list[TurnToSend] = []
+
+    async def send(turn: TurnToSend) -> bool:
+        sent.append(strategy._annotate_loop_turn(turn))
+        return True
+
+    async def send_first_turn(session: SampledSession) -> bool:
+        return await send(session.build_first_turn())
+
+    strategy.credit_issuer.issue_credit.side_effect = send
+    strategy.credit_issuer.dispatch_first_turn.side_effect = send_first_turn
+    # A turn the strategy schedules for later goes out as soon as the event loop runs.
+    strategy.scheduler.schedule_later = lambda _, later: asyncio.ensure_future(later)
+    await strategy._execute_profiling()
+    await asyncio.sleep(0)
+    return strategy, sent
+
+
+async def reply_to_main_conversation(
+    strategy: AgenticReplayStrategy, sent: list[TurnToSend], lane: int
+) -> None:
+    """Give the lane's main conversation the reply to the first turn it sent, so that what the turn spawns starts."""
+    turn = next(turn for turn in sent if turn.lane == lane and turn.agent_depth == 0)
+    reply = Credit(
+        id=0,
+        phase=CreditPhase.PROFILING,
+        conversation_id=turn.conversation_id,
+        x_correlation_id=turn.x_correlation_id,
+        turn_index=turn.turn_index,
+        num_turns=turn.num_turns,
+        issued_at_ns=0,
+    )
+    await strategy.branch_orchestrator.intercept(reply)
+
+
+def sent_by(lane: int, sent: list[TurnToSend]) -> list[tuple[str, int]]:
+    """Each turn the lane sent, in order, as (conversation, turn index)."""
+    return [
+        (turn.conversation_id, turn.turn_index) for turn in sent if turn.lane == lane
+    ]
+
+
+@pytest.mark.parametrize(
+    ("lane", "session"),
+    [
+        param(0, "session-0", id="at-the-loops-start"),
+        # The second lane enters at 4.5 s, after the first session's last request, so it begins at the next one.
+        param(1, "session-1", id="between-sessions"),
+    ],
+)  # fmt: skip
+@pytest.mark.asyncio
+async def test_execute_profiling_subagent_recorded_before_the_turn_that_spawns_it_is_sent_once(
+    lane: int, session: str
+) -> None:
+    """Each published session records a one-turn "title" subagent a second or more before the first turn of its
+    main conversation, which is the turn that spawns it. A lane that begins at a session's start took the title as
+    already running: it sent the title as its first request, and again when the main conversation's first reply
+    spawned it."""
+    conversations = [
+        *session_with_subagent("session-0", [1000, 2000, 3000], subagent_ms=[0]),
+        *session_with_subagent("session-1", [7000, 8000, 9000], subagent_ms=[6000]),
+    ]
+    strategy, sent = await send_first_requests(conversations, lanes=2)
+
+    await reply_to_main_conversation(strategy, sent, lane)
+
+    assert sent_by(lane, sent) == [(session, 0), (f"{session}::subagent", 0)]
+
+
+@pytest.mark.asyncio
+async def test_execute_profiling_lane_entering_before_a_spawning_turn_does_not_resume_its_subagent() -> (
+    None
+):
+    """The second lane enters at 10 s, inside the session. The subagent's first two requests are recorded before
+    that, and the turn that spawns it is at 12 s. A subagent resumed at entry would be spawned again by that turn,
+    and send its later requests twice."""
+    conversations = session_with_subagent(
+        "session-0",
+        [0, 12_000, 20_000],
+        subagent_ms=[4000, 8000, 11_000],
+        spawning_turn=1,
+    )
+    strategy, sent = await send_first_requests(conversations, lanes=2)
+
+    await reply_to_main_conversation(strategy, sent, lane=1)
+
+    assert sent_by(1, sent) == [("session-0", 1), ("session-0::subagent", 0)]
+
+
+@pytest.mark.asyncio
+async def test_loop_slice_times_first_lanes_slice_turns_are_the_turns_it_sends() -> (
+    None
+):
+    """The first lane's slice holds two turns: the subagent's, recorded at the loop's start, and the main
+    conversation's first. The lane sends the main conversation's before measuring starts, and the subagent's once,
+    measured."""
+    conversations = session_with_subagent(
+        "session-0", [1000, 5000, 6000], subagent_ms=[0]
+    )
+    strategy, sent = await send_first_requests(conversations, lanes=2)
+
+    await reply_to_main_conversation(strategy, sent, lane=0)
+
+    loop_run = strategy.loop_slice_times().loop_run
+    measured = [turn for turn in sent if turn.slice_lane == 0]
+    assert loop_run.slice_turns[0] == 2
+    assert (loop_run.slice_turns_before_measuring[0], len(measured)) == (1, 1)

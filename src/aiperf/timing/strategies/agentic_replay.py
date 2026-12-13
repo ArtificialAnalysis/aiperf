@@ -285,7 +285,9 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self._system_idle_jump_count = 0
         self._system_idle_seconds_skipped = 0.0
         self._system_idle_started_at: float | None = None
-        self._last_request_failed = False
+        self._last_failure_at: float | None = None
+        self._lane_failed_at: dict[int, float] = {}
+        self._server_has_replied = False
         if self._system_idle_gap_cap_seconds is not None:
             self.scheduler.set_drain_observer(self.enforce_system_idle_cap)
         # Idle-gap cap (ms) for the t* boundary the load-time warp can't see (t*
@@ -429,7 +431,9 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                 )
             )
             return
-        self.scheduler.schedule_later(0.0, self._dispatch_recycled_on_lane(lane))
+        self.scheduler.schedule_later(
+            self._pause_left(lane), self._dispatch_recycled_on_lane(lane)
+        )
 
     async def setup_phase(self) -> None:
         """Phase-specific async setup.
@@ -504,7 +508,11 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             return
 
         idle_elapsed = max(0.0, now - self._system_idle_started_at)
-        remaining_idle_budget = max(0.0, self._idle_cap_seconds() - idle_elapsed)
+        remaining_idle_budget = max(
+            0.0,
+            self._system_idle_gap_cap_seconds - idle_elapsed,
+            self._pause_left(None),
+        )
 
         shifted = self.scheduler.cap_pending_delay(remaining_idle_budget)
         if shifted <= 0:
@@ -520,16 +528,20 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self._idle_skips.append((wall_ns, shifted))
         self.info(f"Idle skip: {shifted:.3f} s at wall {wall_ns} ns")
 
-    def _idle_cap_seconds(self) -> float:
-        """The idle time a skip leaves: the phase's cap, or the loop's own straight after a failed request, if longer.
+    def _pause_left(self, lane: int | None) -> float:
+        """Seconds left of the loop's pause after a failed request: that lane's last, or with no lane, anyone's.
 
-        With no pause left after a failure, a server that fails every request at once is never seen with a request
-        in flight, and the rest of the loop goes out as fast as it can be refused.
+        A lane waits it out before its next request, and a skip of idle time leaves it. With no pause, a server that
+        fails every request at once is never seen with a request in flight, and the rest of the loop goes out as
+        fast as it can be refused.
         """
-        cap = self._system_idle_gap_cap_seconds
-        if not (self._is_loop and self._last_request_failed):
-            return cap
-        return max(cap, self.conversation_source.loop_rules.pause_after_failure_seconds)
+        failed_at = (
+            self._last_failure_at if lane is None else self._lane_failed_at.get(lane)
+        )
+        if failed_at is None:
+            return 0.0
+        pause = self.conversation_source.loop_rules.pause_after_failure_seconds
+        return max(0.0, failed_at + pause - time.monotonic())
 
     def _capped_warmup_lead_ms(self, lead_ms: float) -> float:
         """Clamp a WARMUP lead (t* - the warmed turn) to the idle-gap cap.
@@ -1173,9 +1185,20 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.lifecycle.finish_loop()
             self.credit_issuer.signal_sending_complete()
 
+    def note_failed_request(self, credit: Credit, *, cancelled: bool) -> None:
+        """Note when a lane's request failed, for the pause before its next one.
+
+        Called before anything is sent on the back of the return: a subagent's last turn can end its session's
+        tree, and so start the lane's next session, before the return is observed.
+        """
+        if not self._is_loop or cancelled or credit.no_request:
+            return
+        self._last_failure_at = time.monotonic()
+        if credit.lane is not None:
+            self._lane_failed_at[credit.lane] = self._last_failure_at
+
     def _note_server_outcome(self, failed: bool, error: str | None) -> None:
-        """Note whether the server's last answer was a failure, and stop the run once failures show it is dead."""
-        self._last_request_failed = failed
+        """Stop the run once failed requests show the server is dead."""
         # Once measuring has ended, what is still in flight only finishes: a stop then would add nothing but a
         # misleading reason.
         if (
@@ -1184,6 +1207,12 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             or self.measuring_ended is not None
         ):
             return
+        # A server that has answered and then refuses a prompt as too long is alive. The refusal is a failed
+        # request for the run's checks, and says nothing here.
+        refused_for_length = failed and is_context_overflow_response(body=error)
+        if refused_for_length and self._server_has_replied:
+            return
+        self._server_has_replied = self._server_has_replied or not failed
         seen = self._dead_server_watch.observe(failed, time.monotonic())
         if seen is not None:
             # The count cannot tell a dead server from one that refuses every request: the error can.
@@ -1788,7 +1817,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
 
         if credit.agent_depth > 0:
             if not credit.is_final_turn and not terminal_overflow:
-                await self._dispatch_next_turn(credit, after_failure=error is not None)
+                await self._dispatch_next_turn(credit)
                 return
             if terminal_overflow and self.branch_orchestrator is not None:
                 await self.branch_orchestrator.on_child_stopped(credit.x_correlation_id)
@@ -1806,7 +1835,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             return
 
         if not credit.is_final_turn and not terminal_overflow:
-            await self._dispatch_next_turn(credit, after_failure=error is not None)
+            await self._dispatch_next_turn(credit)
             return
 
         if terminal_overflow:
@@ -1846,9 +1875,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         ):
             await self._start_accelerated_warmup()
 
-    async def _dispatch_next_turn(
-        self, credit: Credit, *, after_failure: bool = False
-    ) -> None:
+    async def _dispatch_next_turn(self, credit: Credit) -> None:
         """Issue the next turn of an in-progress session, honoring delay_ms.
 
         DAG child continuations (``agent_depth > 0``) go through the single
@@ -1870,12 +1897,13 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             else self.credit_issuer.issue_credit(turn)
         )
         delay_ms = next_meta.delay_ms or 0
-        if after_failure and self._is_loop:
-            # A user whose request failed does not send its next one at once: see LoopRules.
-            rules = self.conversation_source.loop_rules
-            delay_ms = max(
-                delay_ms, rules.pause_after_failure_seconds * MILLIS_PER_SECOND
+        if self._lane_failed_at:
+            # A lane whose request failed does not send its next one at once: see LoopRules.
+            lane = self._lane_of(
+                turn.effective_root_correlation_id, turn.x_correlation_id
             )
+            if lane is not None:
+                delay_ms = max(delay_ms, self._pause_left(lane) * MILLIS_PER_SECOND)
         if delay_ms > 0:
             self.scheduler.schedule_later(delay_ms / MILLIS_PER_SECOND, coro)
         else:

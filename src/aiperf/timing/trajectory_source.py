@@ -989,6 +989,13 @@ class TrajectorySource(ConversationSource):
         branch_runtimes = self._branch_runtimes(root_meta)
 
         for runtime in branch_runtimes:
+            # The root has yet to send the turn that spawns this branch, even if its children are recorded earlier.
+            if (
+                runtime.spawning_turn_index is not None
+                and root_next_idx is not None
+                and root_next_idx <= runtime.spawning_turn_index
+            ):
+                continue
             start_ts = runtime.start_timestamp_ms
             if start_ts is not None and t_star_ms < start_ts:
                 spawn_ts = (
@@ -1000,10 +1007,6 @@ class TrajectorySource(ConversationSource):
                     runtime.spawning_turn_index is None
                     or spawn_ts is None
                     or t_star_ms < spawn_ts
-                    or (
-                        root_next_idx is not None
-                        and root_next_idx <= runtime.spawning_turn_index
-                    )
                 )
                 if spawn_turn_not_completed:
                     continue

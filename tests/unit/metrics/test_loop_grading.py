@@ -444,6 +444,26 @@ def test_check_throughput_collapse_slow_bins_before_every_user_has_a_measured_re
     assert "The first 900 s of measuring were left out" in check.detail
 
 
+def test_check_throughput_collapse_export_whose_rows_name_no_user_has_nothing_left_out() -> (
+    None
+):
+    # An older export: its users cannot be told apart, so the check counts every bin, as it did before.
+    rows = [
+        replace(row, lane=None)
+        for row in [
+            *output_per_bin([50, 90, 350, *[1000] * 9]),
+            first_measured_reply(0, end_s=5),
+            first_measured_reply(1, end_s=900),
+        ]
+    ]
+
+    check = collapse_check(rows, window_s=3600)
+
+    assert status_and_value(check) == (FAIL, 3)
+    assert "3 of 12 bins" in check.detail
+    assert "left out" not in check.detail
+
+
 def test_check_throughput_collapse_slow_bins_after_every_user_has_a_measured_reply_still_fail() -> (
     None
 ):
@@ -695,6 +715,15 @@ def test_check_first_token_wait_reply_streamed_after_the_longest_wait_is_not_cal
     assert "carried 6,547 output tokens and took 131.0 s from its first token to its end." in check.detail  # fmt: skip
     assert "arrived whole" not in check.detail
     assert status_and_value(check) == (FAIL, approx(604.9))
+
+
+def test_check_first_token_wait_fast_streamed_reply_after_a_real_stall_is_not_called_whole() -> (
+    None
+):
+    # 300 tokens in 0.67 s is 450 tokens/s: a fast server streaming, not a reply held back.
+    check = ten_minute_wait(reply_tokens=300, reply_s=0.67)
+
+    assert "arrived whole" not in check.detail
 
 
 def test_check_first_token_wait_short_reply_is_not_called_whole() -> None:

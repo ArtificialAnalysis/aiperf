@@ -144,11 +144,13 @@ published datasets does either. Your server must accept a cap of up to 131,072, 
 come to about 900,000 tokens: a server whose own output limit is lower cuts the longest replies short, which the cap
 checks count.
 
-Set the server's context length yourself, to the model's full length: `--max-model-len` on vLLM, `--context-length`
-on SGLang. A server left to choose may choose less. SGLang, started with no `--context-length` on a box of eight
-B200s, set 369,913 tokens, which is under the longest prompts of the 16-user rung. A request the server refuses as
-too long is a failed request. Its session goes on, so every later turn that is also too long is sent, refused and
-counted as failed too, and a run with more than 1% of its requests failed is invalid.
+Check in the server's log the longest prompt it will take, before you run. Two numbers set it. One is the context
+length, which must be the model's full length: `--max-model-len` on vLLM, `--context-length` on SGLang. The other is
+the room in the server's cache, which must hold one whole prompt. SGLang on a box of eight B200s logged
+`context_len=1048576` and `max_total_num_tokens=369920`, and refused every prompt over 369,913 tokens, which is under
+the longest prompts of the 16-user rung: it needed more room for its cache, not a longer context. A request the
+server refuses as too long is a failed request. Its session goes on, so every later turn that is also too long is
+sent, refused and counted as failed too, and a run with more than 1% of its requests failed is invalid.
 
 Your server must reason as the recording did, or replies come out much shorter: if it needs another switch to think,
 pass it with `--extra-inputs`. For DeepSeek V4.1 Flash on SGLang that is
@@ -181,16 +183,16 @@ Below 16 users there is no 60-minute stop: every user replays its whole slice, s
 some user has still not had a successful first reply 30 minutes into the run, the run stops: its results are written as
 an invalid submission, and aiperf exits with code 1. `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` raises that limit.
 
-A run also stops, in the same way, when failed requests show the server is dead: more than 20 requests fail in a row
-over at least 10 seconds, or more than 2 × `N` if that is larger; or more than half of the requests that ended in any
-2 minutes failed, with at least 20 ending, or 2 × `N` if that is larger. Requests that overflow the context count as
-failed, and so do requests that reach `--request-timeout-seconds`. Requests that aiperf cancels when it stops a run
-are not counted.
+A run also stops, in the same way, when failed requests show the server is dead: more than 20 requests fail in a row,
+or more than 2 × `N` if that is larger; or more than half of the requests that ended in any 2 minutes failed, with at
+least 20 ending, or 2 × `N` if that is larger. Either must have held for 10 seconds. Requests that reach
+`--request-timeout-seconds` count as failed. Requests that aiperf cancels when it stops a run are not counted, and
+neither is a request refused as too long for the context once the server has answered any request: that server is
+alive, and the refusal counts against the 1% limit instead.
 
 A server that is gone for a second or two does not stop a run: the requests it failed count against the 1% limit like
-any others. Straight after a failed request, aiperf waits at least 1 second of the recorded pause before the next
-request even when nothing is in flight, so a server that refuses every connection is not sent the rest of the loop at
-once.
+any others. After a failed request, that user's next request waits at least 1 second, and no skip of idle time
+shortens that second, so a server that refuses every connection is not sent the rest of the loop at once.
 
 Both rules are judged when a request fails, so a reply never stops a run: a server that rejects part of the first burst
 and then answers carries on. The rules stop applying once measuring has ended. A server that refuses every request,
@@ -337,7 +339,7 @@ holds another number.
 | `burst_delivery` | Share of measured replies of 256 tokens or more that arrived faster than 5,000 tokens/s, from the first token to the last content chunk. A server that holds replies back and sends each whole reads 100%. | > 10% | > 50% |
 | `reasoning_share` | Reasoning tokens as a share of output tokens, by the server's count, over the measured replies. A model that reasons, served with reasoning off or not told apart from its answer, reads near 0. | – | < 10% |
 | `failed_requests` | Share of requests that failed, overflowed the context, or succeeded with no token count, measured or not. A request that aiperf cancels when it stops a run writes no row, so it is not in the share. | > 0.5%, or any success with no token count | > 1% |
-| `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops; a reply that fails after its first token has waited only until that token. The detail gives the output tokens of the reply after the longest wait, and its time from first token to end. A reply of 50 tokens or more that took under a second arrived whole: the server had generated it before sending anything, and an engine build that streams such replies would not show the wait. It is graded the same. | > 5 minutes | > 10 minutes |
+| `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops; a reply that fails after its first token has waited only until that token. The detail gives the output tokens of the reply after the longest wait, and its time from first token to end. A reply of 256 tokens or more that came faster than 5,000 tokens/s, as in `burst_delivery`, arrived whole: the server had generated it before sending anything, and an engine build that streams such replies would not show the wait. It is graded the same. | > 5 minutes | > 10 minutes |
 | `completion` | Users with a slice turn left to measure who completed no measured request. A user's first request goes out before measuring starts, as does one sent again because the first failed, so a user whose slice holds no other turn is owed nothing. | – | any |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | not reported | – |
 
