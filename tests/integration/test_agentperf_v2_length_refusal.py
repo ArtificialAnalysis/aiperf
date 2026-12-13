@@ -37,7 +37,8 @@ REPLY = (
 async def chat(request: web.Request) -> web.StreamResponse:
     body = await request.json()
     asked = [m["content"] for m in body["messages"] if m["role"] == "user"][-1]
-    if asked in request.app["too_long"]:
+    # A session's first prompt has the run's cache marker before the recorded text.
+    if asked.endswith(request.app["too_long"]):
         return web.json_response(REFUSAL, status=400)
     response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
     await response.prepare(request)
@@ -54,7 +55,7 @@ async def server_with_a_short_context(
 ) -> AsyncIterator[str]:
     """A chat server that refuses the prompts in ``too_long`` as vLLM refuses a prompt past its context."""
     app = web.Application()
-    app["too_long"] = frozenset(too_long)
+    app["too_long"] = tuple(too_long)
     app.router.add_post("/v1/chat/completions", chat)
     runner = web.AppRunner(app)
     await runner.setup()
@@ -161,3 +162,49 @@ async def test_one_long_session_past_the_context_does_not_stop_the_run_as_a_dead
         if "error" in row and not row["metadata"]["outside_slice"]
     }
     assert refused == set(range(2, 28))
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_first_request_refused_for_length_does_not_hold_the_start(
+    cli: AIPerfCLI, tmp_path: Path
+) -> None:
+    dataset = tmp_path / "loop.dag.jsonl"
+    write_loop_dataset(dataset, sessions=4, turns=5)
+    # The first user's session starts past the server's context: its first request and the three after it.
+    too_long = tuple(f"turn 0.{turn}" for turn in range(4))
+
+    async with server_with_a_short_context(too_long) as url:
+        result = await cli.run(
+            f"""
+            aiperf profile
+                --scenario agentperf-v2
+                --input-file {dataset}
+                --custom-dataset-type dag_jsonl
+                --model test-model
+                --url {url}
+                --endpoint-type chat
+                --streaming
+                --use-server-token-count
+                --concurrency 2
+                --benchmark-duration 60
+                --ui none
+            """,
+            timeout=120.0,
+            assert_success=False,
+        )
+
+    requests_file = next(result.artifacts_dir.glob("**/profile_export.jsonl"))
+    rows = [orjson.loads(line) for line in requests_file.read_bytes().splitlines()]
+    measured_refusals = {
+        row["metadata"]["turn_index"]
+        for row in rows
+        if "error" in row
+        and row["metadata"]["conversation_id"] == "session-0"
+        and not row["metadata"]["outside_slice"]
+    }
+    # The refused first request is the user's first reply. The refused turns after it are measured, in its slice:
+    # sent in the first's place, one by one, they would all have gone out before measuring started.
+    assert measured_refusals == {1, 2, 3}
+    assert result.json.loop_run.slice_turns_before_measuring == [1, 1]
+    assert result.json.run_stop is None

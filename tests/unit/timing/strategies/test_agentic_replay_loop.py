@@ -214,7 +214,7 @@ def test_first_request_failed_for_no_lane_waits_for_nothing() -> None:
     # A request the strategy cannot place has no next request: nothing is waited for, and no turn is picked.
     strategy = make_loop_strategy()
 
-    strategy._first_request_failed(None)
+    strategy._first_request_failed(None, None)
 
     assert not strategy.lanes_retrying_first_request
     strategy.credit_issuer.replay_gate.release_where.assert_not_called()
@@ -257,6 +257,58 @@ def test_observe_credit_return_measured_request_cut_off_as_the_run_is_cancelled_
 
     assert strategy.measuring_ended is None
     assert strategy._lanes_in_slice == {0}
+
+
+def first_request_strategy(
+    *, sessions_go_on: bool
+) -> tuple[AgenticReplayStrategy, Credit]:
+    """A strategy in its held start with one first request out, and that request."""
+    rules = HELD_START.model_copy(
+        update={"length_refusal_ends_session": not sessions_go_on}
+    )
+    strategy = make_loop_strategy(rules=rules)
+    strategy.dispatching_first_requests = False
+    strategy.phase_started_at = time.monotonic()
+    strategy.first_requests_out.add(("first-request", 0))
+    first = msgspec.structs.replace(
+        make_return(turn_index=0), x_correlation_id="first-request"
+    )
+    strategy._correlation_to_lane["first-request"] = 0
+    return strategy, first
+
+
+def test_observe_credit_return_first_request_refused_for_length_is_the_lanes_first_reply() -> (
+    None
+):
+    """Its next turn would be refused too: sent in its place, a long session holds every other lane's start."""
+    strategy, first = first_request_strategy(sessions_go_on=True)
+
+    strategy.observe_credit_return(first, failed=True, error=LENGTH_REFUSAL)
+
+    assert not strategy.lanes_retrying_first_request
+    strategy.credit_issuer.replay_gate.release_where.assert_not_called()
+    # It was the last first request out, so the held turns go out and measuring starts.
+    strategy.credit_issuer.replay_gate.release.assert_called_once()
+    assert strategy.measuring_started_at is not None
+
+
+def test_observe_credit_return_first_request_refused_for_length_is_retried_where_the_session_ends() -> (
+    None
+):
+    strategy, first = first_request_strategy(sessions_go_on=False)
+
+    strategy.observe_credit_return(first, failed=True, error=LENGTH_REFUSAL)
+
+    assert strategy.lanes_retrying_first_request == {0}
+
+
+def test_observe_credit_return_first_request_that_failed_otherwise_is_retried() -> None:
+    strategy, first = first_request_strategy(sessions_go_on=True)
+
+    strategy.observe_credit_return(first, failed=True, error="500: out of memory")
+
+    assert strategy.lanes_retrying_first_request == {0}
+    assert strategy.measuring_started_at is None
 
 
 def test_observe_credit_return_first_request_cut_off_by_the_client_is_not_called_failed() -> (

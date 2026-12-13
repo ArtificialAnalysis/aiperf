@@ -844,10 +844,25 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.first_requests_out.add((turn.x_correlation_id, turn.turn_index))
         return True
 
-    def _first_request_failed(self, lane: int | None) -> None:
+    def _first_request_failed(self, lane: int | None, error: str | None) -> None:
         """Let the lane's requests through the hold until its next root request is sent, and send its turns that
         were queued before the failure. Its next root request may wait on one of them, and would otherwise wait
-        until the limit on first replies."""
+        until the limit on first replies.
+
+        A first request the server refused as too long, in a loop that sends the session's later turns all the
+        same, is the lane's first reply: the server answered it. Sending its next turn in its place would send
+        one refused turn after another, a lane that begins in a long session past the server's context holding
+        every other lane until it is through, and none of those turns would be measured.
+        """
+        rules = self.conversation_source.loop_rules
+        if not rules.length_refusal_ends_session and is_context_overflow_response(
+            body=error
+        ):
+            self.info(
+                f"Loop: the first request of lane {lane} was refused as too long for the server's context; that is "
+                f"its first reply, and its later turns are measured"
+            )
+            return
         if lane is None:
             # A request that belongs to no lane has no next request to wait for: waiting would hold the start.
             self.warning("Loop: a first request that failed belongs to no lane")
@@ -1261,7 +1276,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                 self._first_request_failed(
                     self._lane_of(
                         credit.effective_root_correlation_id, credit.x_correlation_id
-                    )
+                    ),
+                    error,
                 )
             self._release_if_first_requests_back()
         # A request that comes back cancelled finishes no slice, after a stop or as the run is cancelled.
