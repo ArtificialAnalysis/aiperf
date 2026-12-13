@@ -191,6 +191,16 @@ async def test_observe_credit_return_failed_first_request_sends_that_lanes_queue
     assert sent == ["lane-0-child", "lane-1-child"]
 
 
+def test_first_request_failed_for_no_lane_waits_for_nothing() -> None:
+    # A request the strategy cannot place has no next request: nothing is waited for, and no turn is picked.
+    strategy = make_loop_strategy()
+
+    strategy._first_request_failed(None)
+
+    assert not strategy.lanes_retrying_first_request
+    strategy.credit_issuer.replay_gate.release_where.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_observe_credit_return_first_request_cancelled_by_stop_is_not_retried() -> (
     None

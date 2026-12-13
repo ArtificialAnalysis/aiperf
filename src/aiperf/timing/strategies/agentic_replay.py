@@ -826,6 +826,10 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         """Let the lane's requests through the hold until its next root request is sent, and send its turns that
         were queued before the failure. Its next root request may wait on one of them, and would otherwise wait
         until the limit on first replies."""
+        if lane is None:
+            # A request that belongs to no lane has no next request to wait for: waiting would hold the start.
+            self.warning("Loop: a first request that failed belongs to no lane")
+            return
         self.lanes_retrying_first_request.add(lane)
         self.warning(
             f"Loop: the first request of lane {lane} failed; its next request goes out as its first"
