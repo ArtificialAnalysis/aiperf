@@ -16,7 +16,8 @@ https://huggingface.co/datasets/ArtificialAnalysis/agentperf-v2. Set `HF_TOKEN` 
 aiperf runs on Python 3.11, 3.12 or 3.13; `uv sync` picks one of them.
 
 Before a long run, check your server against [Running a point](#running-a-point): the cap and the prompt size it
-must accept, and the token counts it must report.
+must accept, the token counts it must report, and any switch it needs to reason as the recording did. The quick
+start below is for Kimi; DeepSeek on SGLang needs the `--extra-inputs` given there.
 
 This runs one point, 16 users against a server of Kimi K3.1 Pro. Set `url` to your server's address, and `served` to
 the name your server gives the model:
@@ -54,7 +55,7 @@ The run writes its files to `results/$model-c$users/`:
 | --- | --- |
 | `profile_export_aiperf.json` | The results and the verdict. |
 | `profile_export.jsonl` | One row per request. |
-| `logs/aiperf.log` | The log. The `Loop:` lines quoted on this page are here, not on the screen. |
+| `logs/aiperf.log` | The log. The `Loop:` lines quoted on this page are here. They are on the screen too only when aiperf shows no dashboard, as in a batch job or with its output sent to a file. |
 | `inputs.json` | Every request body: about 580 MB for DeepSeek. |
 
 While it runs, aiperf also keeps a copy of the dataset in the system's temporary folder, of about the same size.
@@ -107,8 +108,18 @@ The other settings:
   than 2 hours. Without the flag, the limit is 12 hours.
 - On Linux, aiperf drops a connection when the server has not acknowledged data it sent within 30 seconds.
   `AIPERF_HTTP_TCP_USER_TIMEOUT=900000` raises that to 15 minutes, as prompts reach about a million tokens.
-- At high concurrency, cap aiperf's session cache so finished sessions cannot use up the client's memory: set
-  `AIPERF_WORKER_SESSION_CACHE_MAX_ENTRIES` to about 8 × users ÷ workers. The default was fine at 16 users.
+- From 128 users, cap aiperf's session cache so finished sessions cannot use up the client's memory: set
+  `AIPERF_WORKER_SESSION_CACHE_MAX_ENTRIES` to about 8 × users ÷ workers. aiperf starts one worker for each user, up
+  to 32, or fewer on a machine with few cores, so from 32 users that is users ÷ 4. The default was fine up to 64
+  users. With the cap set, aiperf may warn that sessions "may lose their history". The published datasets carry each
+  turn's whole prompt, so nothing is lost: two operators compared every prompt sent with the recording.
+- Run aiperf on the server's machine or next to it. The wait for a first token counts in pooled speed, so a slow link
+  lowers the result.
+- The client needed about 15 GB of memory at 16 users and 27 to 29 GB from 32 users up, and one to three processor
+  cores. On disk, a run writes `inputs.json` (585 MB for DeepSeek), the per-request file, and a copy of the dataset
+  in the temporary folder while it runs.
+- aiperf marks each run's prompts with the run's own id, so a run does not find an earlier run's prompts in the
+  server's cache. You need not restart the server or clear its cache between runs.
 
 aiperf sends the model's sampling settings on every request: the `temperature` and `top_p` its sessions were recorded
 with, and neutral values for `top_k`, `min_p` and the three penalties, so that no server default applies. They are in
@@ -134,8 +145,9 @@ other: `--system-prompt`, `--request-cancellation-rate`, the flags that start a 
 
 The run must write its per-request file, `profile_export.jsonl`, because its figures are worked out from that file. So
 `--export-level summary` is refused in the same way. It must also pass `--use-server-token-count`: reply length and the
-cap checks compare each reply with a token count that the recording's server made. The file holds about 8 KB for
-each request: 41 MB for an hour at 16 users on one real run, and 195 MB at 256 users.
+cap checks compare each reply with a token count that the recording's server made. The file holds a number for each
+chunk of each reply, so its size depends on the server: about 8 KB a request where a reply comes in few chunks, and
+about 18 KB where it comes token by token. On real runs that was 45 MB for an hour at 16 users, and 195 MB at 256.
 
 Each request carries the recording's reasoning settings and the cap written as `max_tokens` on its turn in the
 dataset. On the wire the cap is `max_completion_tokens`, the current OpenAI name, and the request has no `max_tokens`
@@ -143,12 +155,16 @@ field. SGLang, vLLM and Dynamo apply it. For a server that reads only `max_token
 The model's settings file gives the most any turn may ask for, `max_output_tokens`: a turn that asks for more is sent
 with that, and a run held to a model's settings refuses a dataset with a turn that names no cap. No turn of the
 published datasets does either. Your server must accept a cap of up to 131,072, and a prompt and cap that together
-come to about 900,000 tokens: a server whose own output limit is lower cuts the longest replies short, which the cap
-checks count.
+come to about 900,000 tokens on the longest rungs: for DeepSeek, 555,099 up to 128 users, 610,473 at 256, and 899,439
+at 512 and 1,024. A server whose own output limit is lower cuts the longest replies short, which the cap checks
+count.
 
 Check in the server's log the longest prompt it will take, before you run. Two numbers set it. One is the context
 length, which must be the model's full length: `--max-model-len` on vLLM, `--context-length` on SGLang. The other is
-the room in the server's cache, which must hold one whole prompt. SGLang on a box of eight B200s logged
+the room in the server's cache, which must hold one whole prompt; with several ranks behind a router, each rank has
+its own cache, and the prompt must fit in one. Both limits apply to the prompt and its cap together. The longest
+prompts of the 16-user rungs are 522,331 tokens for DeepSeek, 575,331 for Kimi and 721,247 for Ergo; DeepSeek's
+reach 866,671 at 512 users. SGLang on a box of eight B200s logged
 `context_len=1048576` and `max_total_num_tokens=369920`, and refused every prompt over 369,913 tokens, which is under
 the longest prompts of the 16-user rung: it needed more room for its cache, not a longer context. A request the
 server refuses as too long is a failed request. Its session goes on, so every later turn that is also too long is
@@ -157,7 +173,19 @@ sent, refused and counted as failed too, and a run with more than 1% of its requ
 Set the server's HTTP keep-alive above the pauses between a user's turns. aiperf reuses a connection that has been
 idle for up to 300 seconds, and the recorded pauses are often longer than a few seconds. A server that closes idle
 connections sooner will now and then close one just as aiperf sends on it, and that request fails. SGLang's default
-is 5 seconds; on a real run at that default, 2 of 7,101 requests failed this way.
+is 5 seconds; on a real run at that default, 2 of 7,101 requests failed this way. On SGLang the environment variable
+`SGLANG_TIMEOUT_KEEP_ALIVE=900` raises it.
+
+Let the server admit somewhat more requests than you have users: `--max-running-requests` on SGLang,
+`--max-num-seqs` on vLLM. A user's subagents run beside its main conversation, so a user can have more than one
+request in flight. The most seen at once on real runs was 17 at 16 users, 72 at 64, 272 at 256 and 571 at 512. A
+server that admits fewer passes every check and reads slower, since time in its queue counts in pooled speed.
+
+With a router or proxy in front of the server, give aiperf the router's address as `--url`. aiperf also reads the
+server's metrics from that address. A router that serves none, as SGLang's does not, leaves the run without them:
+the log says `Server metrics disabled`, and `acceptance_length` reads not reported. Pass
+`--server-metrics <the server's own address>` to read them from the server. A router also has its own time limit for
+a request, 1,800 seconds by default on vllm-router: raise it above `--request-timeout-seconds`.
 
 Your server must reason as the recording did, or replies come out much shorter: if it needs another switch to think,
 pass it with `--extra-inputs`. For DeepSeek V4.1 Flash on SGLang that is
@@ -184,7 +212,9 @@ Measuring starts when every user has had a successful first reply, and the reque
 whose first request fails sends its next request in its place, and measuring waits for that one. A first request the
 server refuses as too long for its context is not sent again in that way: the refusal counts as that user's first
 reply, and its later turns are measured. From 16 users,
-measuring stops 60 minutes later. No new requests go out after that, and the requests in flight finish and count. If
+measuring stops 60 minutes later. No new requests go out after that, and the requests in flight finish and count,
+unless one reaches `--request-timeout-seconds` first: with the quick start's 3,600, a request sent as measuring
+begins and still running at its end fails as a timeout. If
 a slice is longer than the measuring time, only its first part is measured. If every user finishes its slice sooner,
 they all go on replaying until the 60 minutes are up: the figures on slice requests do not change after that, and the
 all-traffic figures and the throughput cover the whole 60 minutes.
@@ -214,8 +244,12 @@ Your server's and router's own time limits decide whether a slow start shows as 
 state them with each submission: for example a router's request timeout, or the timeouts between prefill and decode
 workers on a server that splits them.
 
-From 16 users, a run lasts up to about 90 minutes: the first requests, 60 minutes of measuring, then the last replies.
-Below 16 users, a run lasts as long as its slices take, which can be hours.
+From 16 users, a run lasts 65 to 90 minutes on a server that keeps up: the first requests, 60 minutes of measuring,
+then the last replies. The start takes as long as the server needs to read every user's history, which is seconds at
+1 user and minutes from 16: on one GB300 tray, 8 minutes at 16 users and 24 at 64. A start near 30 minutes, or
+first-token waits of many minutes, says the server has too many users. A 10-minute trial run may end before
+measuring starts. Below 16 users, a run lasts as long as its slices take: on real servers, 1 to 4 hours at 1 user,
+about 2 hours at 4, and 80 minutes at 8.
 
 Fewer users replay a shorter loop. `sets.dag.jsonl` starts with the shortest rung's sessions, and each longer rung adds
 sessions to the one before. The longest rung holds every session, and for some models a second copy of each, whose first
@@ -226,7 +260,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
 
 - The two axes are `pooled_speed`, the speed each user gets, and `window_throughput.tokens_per_second`, the server's
   rate. Both are described below. The older rates in the same file, such as `total_token_throughput`, are over another
-  set of requests and another time base, and read a few percent lower: do not plot them against these.
+  set of requests and another time base. They read the same at 1 and 16 users and lower as users grow, by 14% at 512
+  on one set of real runs: do not plot them against these.
 - Latency and token figures count measured requests only.
 - Rates, such as output tokens per second, divide by the average wall time over which a user was measured, because slices
   overlap without lining up exactly. For a user that finished its slice, that is the time from its first measured request
@@ -278,7 +313,7 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   started and ended (`start_ns`, `end_ns`, as Unix time in nanoseconds) and what ended it (`ended_by`: `time`,
   `slices`, `stop`, `cancel` or `run_limit`); and `idle_skips`, each stretch of idle time the run skipped, as a time
   and the seconds skipped. The slices sum to one less than the rung's `rung_requests`: the turn on the seam where the
-  loop's end meets its start is in no slice.
+  loop's end meets its start is in no slice, so no user measures it, and it may not be sent at all.
   - A run you interrupted has its `loop_run` as far as it got: the `window` ends at the interrupt, with `ended_by`
     `cancel`. It has `measuring_start_s`. `window_throughput` and the all-traffic figures and checks are over that
     window, and the `throughput_collapse` check takes its bins from it. A run interrupted before measuring started
@@ -311,6 +346,11 @@ every user finished its slice: below 16 users that ends the run, and from 16 use
 Below 16 users, only the second should appear. If neither appears, the run was stopped before measuring was whole. `Loop: the run reached its own limit` means `--benchmark-duration` came first:
 the results are written, as an invalid submission, and do not cover the whole measuring time. The other two stops
 are described above.
+
+A healthy run may log warnings that do not touch its result. These three appeared on valid runs whose counts equalled
+the server's: `no prompt-cache read tokens were seen`, on a server that did report its cached tokens;
+`Detected N counter reset(s)`, on a server that had not restarted; and `Event loop for worker_... is taking too long
+to run`, at 256 users.
 
 ## Run checks
 
@@ -347,7 +387,7 @@ Its results file is still written, with the stop in `run_stop`, `request_rows` 0
 | `replies_at_cap` | Share of measured replies that ran until their cap. Graded only with 3 or more capped replies. | > 0.3% (Kimi: > 0.05%) | > 1% (Kimi: > 0.25%) |
 | `output_in_capped_replies` | Share of output tokens in replies that ran until their cap. Graded only with 3 or more capped replies. | > 5% | > 10% |
 | `looping_replies` | Share of measured replies that ran until their cap and whose text zlib shrinks by more than 80%, which marks a loop. | any | > 0.5% |
-| `throughput_collapse` | 5-minute bins of output throughput, counting every request in flight, under half the median bin. The time until every user has had its first measured reply is left out, up to 15 minutes, and all 15 when some user has none: a server that dropped a user's cached history while the requests were held reads it again before it generates. A bin that this time ends in is counted over the rest of the bin when at least half of it is left, and not counted otherwise. | 1 or 2 bins | 3 or more bins |
+| `throughput_collapse` | 5-minute bins of output throughput, counting every request in flight, under half the median bin. The time until every user has had its first measured reply is left out, up to 15 minutes, and all 15 when some user has none: a server that dropped a user's cached history while the requests were held reads it again before it generates. A bin that this time ends in is counted over the rest of the bin when at least half of it is left, and not counted otherwise. The check compares a run with itself, so it shows a fall during the run, not a server that is slow from start to end. | 1 or 2 bins | 3 or more bins |
 | `time_after_last_content` | Share of measured request time after the last chunk with content. | > 2% | > 10% |
 | `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the measured requests. | beyond ±1% | beyond ±3% |
 | `burst_delivery` | Share of measured replies of 256 tokens or more that arrived faster than 5,000 tokens/s, from the first token to the last content chunk. A server that holds replies back and sends each whole reads 100%. | > 10% | > 50% |
