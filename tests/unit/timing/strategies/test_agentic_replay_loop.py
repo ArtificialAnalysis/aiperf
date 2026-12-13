@@ -716,7 +716,7 @@ def test_idle_skip_straight_after_a_failed_request_leaves_the_loops_pause() -> N
     """With no pause left, a server that refuses every request is sent the rest of the loop at once."""
     strategy = idle_strategy()
 
-    strategy.observe_credit_return(make_return(), failed=True)
+    strategy.note_failed_request(make_return(), cancelled=False)
     strategy.enforce_system_idle_cap(0)
 
     (left,), _ = strategy.scheduler.cap_pending_delay.call_args
@@ -728,7 +728,7 @@ def test_idle_skip_leaves_the_pause_after_a_failure_though_another_request_then_
 ):
     """One user's reply must not take away the pause another user's failed request began."""
     strategy = idle_strategy()
-    strategy.observe_credit_return(make_return(), failed=True)
+    strategy.note_failed_request(make_return(), cancelled=False)
 
     strategy.observe_credit_return(make_return(), failed=False)
     strategy.enforce_system_idle_cap(0)
@@ -739,7 +739,7 @@ def test_idle_skip_leaves_the_pause_after_a_failure_though_another_request_then_
 
 def test_idle_skip_leaves_no_pause_once_the_pause_after_a_failure_is_over() -> None:
     strategy = idle_strategy()
-    strategy.observe_credit_return(make_return(), failed=True)
+    strategy.note_failed_request(make_return(), cancelled=False)
     strategy._last_failure_at -= 2.0
 
     strategy.enforce_system_idle_cap(0)
@@ -750,7 +750,7 @@ def test_idle_skip_leaves_no_pause_once_the_pause_after_a_failure_is_over() -> N
 def test_idle_skip_after_a_request_the_client_cut_off_leaves_no_pause() -> None:
     strategy = idle_strategy()
 
-    strategy.observe_credit_return(make_return(), failed=True, cancelled=True)
+    strategy.note_failed_request(make_return(), cancelled=True)
     strategy.enforce_system_idle_cap(0)
 
     strategy.scheduler.cap_pending_delay.assert_called_once_with(0.0)
@@ -759,9 +759,9 @@ def test_idle_skip_after_a_request_the_client_cut_off_leaves_no_pause() -> None:
 def failing_lane_strategy() -> tuple[AgenticReplayStrategy, Credit]:
     """A strategy and a request of lane 0, which has just failed."""
     strategy = idle_strategy()
-    credit = make_return()
+    credit = msgspec.structs.replace(make_return(), lane=0)
     strategy._correlation_to_lane[credit.x_correlation_id] = 0
-    strategy.observe_credit_return(credit, failed=True)
+    strategy.note_failed_request(credit, cancelled=False)
     return strategy, credit
 
 
@@ -788,6 +788,21 @@ async def test_dispatch_next_turn_of_another_lane_keeps_its_recorded_pause() -> 
 
     (delay_s, _), _ = strategy.scheduler.schedule_later.call_args
     assert delay_s == pytest.approx(0.1)
+
+
+def test_note_failed_request_of_a_subagent_whose_tree_is_already_gone_still_starts_its_lanes_pause() -> (
+    None
+):
+    """A subagent's last turn can end the tree before its return is observed: the credit names the lane."""
+    strategy = idle_strategy()
+    orphan = msgspec.structs.replace(
+        make_return(), x_correlation_id="child-of-a-drained-tree", lane=1, agent_depth=1
+    )
+
+    strategy.note_failed_request(orphan, cancelled=False)
+
+    assert strategy._pause_left(1) == pytest.approx(1.0, abs=0.1)
+    assert strategy._pause_left(0) == 0.0
 
 
 def test_on_tree_drained_after_a_failed_last_turn_starts_the_next_session_after_the_pause() -> (

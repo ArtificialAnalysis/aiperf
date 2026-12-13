@@ -564,6 +564,44 @@ async def test_root_context_overflow_calls_registry_on_root_terminal(
 
 
 @pytest.mark.asyncio
+async def test_failed_last_turn_of_a_subagent_is_noted_before_its_tree_is_ended(
+    mock_concurrency,
+    mock_progress,
+    mock_lifecycle,
+    mock_stop_checker,
+    mock_strategy,
+):
+    """Ending the tree can start the lane's next session, which must find the failure already noted."""
+    handler = CreditCallbackHandler(mock_concurrency)
+    handler.register_phase(
+        phase=CreditPhase.PROFILING,
+        progress=mock_progress,
+        lifecycle=mock_lifecycle,
+        stop_checker=mock_stop_checker,
+        strategy=mock_strategy,
+    )
+    order: list[str] = []
+    mock_strategy.note_failed_request = MagicMock(
+        side_effect=lambda *_, **__: order.append("noted")
+    )
+    orchestrator = MagicMock()
+    orchestrator.intercept = AsyncMock(return_value=False)
+    orchestrator.set_drain_observer = MagicMock()
+    orchestrator.on_child_errored = AsyncMock(
+        side_effect=lambda *_: order.append("tree ended")
+    )
+    handler.set_branch_orchestrator(orchestrator)
+    credit = make_credit(turn_index=0, num_turns=1, agent_depth=1)
+
+    await handler.on_credit_return(
+        "worker-1", make_credit_return(credit, error="connection refused")
+    )
+
+    assert order == ["noted", "tree ended"]
+    mock_strategy.note_failed_request.assert_called_once_with(credit, cancelled=False)
+
+
+@pytest.mark.asyncio
 async def test_root_context_overflow_is_not_terminal_when_the_session_goes_on(
     mock_concurrency,
     mock_progress,
