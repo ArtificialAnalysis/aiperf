@@ -175,7 +175,8 @@ Set the server's HTTP keep-alive above the pauses between a user's turns. aiperf
 idle for up to 300 seconds, and the recorded pauses are often longer than a few seconds. A server that closes idle
 connections sooner will now and then close one just as aiperf sends on it, and that request fails. SGLang's default
 is 5 seconds; on a real run at that default, 2 of 7,101 requests failed this way. On SGLang the environment variable
-`SGLANG_TIMEOUT_KEEP_ALIVE=900` raises it.
+`SGLANG_TIMEOUT_KEEP_ALIVE=900` raises it on SGLang, and `VLLM_HTTP_TIMEOUT_KEEP_ALIVE=900` on vLLM, whose default
+is 5 seconds too.
 
 Let the server admit somewhat more requests than you have users: `--max-running-requests` on SGLang,
 `--max-num-seqs` on vLLM. A user's subagents run beside its main conversation, so a user can have more than one
