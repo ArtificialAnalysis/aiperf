@@ -134,6 +134,7 @@ def test_check_replies_at_cap_counts_replies_that_reached_max_tokens() -> None:
 
     assert status_and_value(check) == (WARN, approx(0.6))
     assert "the recording reached it on 3 of those turns" in check.detail
+    assert "the server cut them" not in check.detail
 
 
 def test_check_replies_at_cap_reply_the_server_says_it_cut_off_is_capped() -> None:
@@ -145,6 +146,34 @@ def test_check_replies_at_cap_reply_the_server_says_it_cut_off_is_capped() -> No
     check = check_replies_at_cap(replies, DEFAULT_LEVELS["replies_at_cap"])
 
     assert status_and_value(check) == (FAIL, approx(3.0))
+    assert (
+        "3 stopped below the cap their request asked for, 3 of them at exactly 10 tokens: the server cut them"
+        in check.detail
+    )
+
+
+def test_check_replies_at_cap_replies_cut_at_different_lengths_name_no_one_length() -> (
+    None
+):
+    # The end of the server's context cuts each reply where its own prompt leaves off.
+    cut = [reply(tokens, max_tokens=64, finish_reason="length") for tokens in (10, 20, 30)]  # fmt: skip
+    replies = cut + [reply(10, max_tokens=64) for _ in range(97)]
+
+    check = check_replies_at_cap(replies, DEFAULT_LEVELS["replies_at_cap"])
+
+    assert "3 stopped below the cap their request asked for: the server cut them" in check.detail  # fmt: skip
+
+
+def test_check_replies_at_cap_reply_cut_with_no_cap_sent_is_not_called_below_its_cap() -> (
+    None
+):
+    replies = [reply(10, finish_reason="length") for _ in range(3)] + [
+        reply(10) for _ in range(97)
+    ]
+
+    check = check_replies_at_cap(replies, DEFAULT_LEVELS["replies_at_cap"])
+
+    assert "the server cut them" not in check.detail
 
 
 def test_check_replies_at_cap_fewer_capped_replies_than_the_minimum_is_not_graded() -> (

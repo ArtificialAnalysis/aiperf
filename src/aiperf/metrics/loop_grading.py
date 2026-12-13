@@ -8,6 +8,7 @@ same checks with the same code. Each check's levels come from the model's settin
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -152,10 +153,31 @@ def check_replies_at_cap(
     )
     detail = (
         f"{len(capped):,.0f} of {len(replies):,.0f} {noun} ran until their cap; the recording reached it "
-        f"on {recording_capped:,.0f} of those turns."
+        f"on {recording_capped:,.0f} of those turns.{_cut_by_the_server(capped)}"
     )
     check = _share("replies_at_cap", len(capped), len(replies), levels, detail=detail, counted=len(capped))  # fmt: skip
     return _needing_finish_reasons(check, replies, levels)
+
+
+def _cut_by_the_server(capped: list[RequestRow]) -> str:
+    """What to say of capped replies that stopped below the cap their request asked for.
+
+    The server ended them for length before the request's own cap: it has an output limit of its own, or the
+    prompt and the reply together reached the end of its context. One limit shows as many replies of one length.
+    """
+    below = [
+        row.output_tokens
+        for row in capped
+        if row.max_tokens is not None and row.output_tokens < row.max_tokens
+    ]
+    if not below:
+        return ""
+    tokens, count = Counter(below).most_common(1)[0]
+    same = f", {count:,.0f} of them at exactly {tokens:,.0f} tokens" if count > 1 else ""  # fmt: skip
+    return (
+        f" {len(below):,.0f} stopped below the cap their request asked for{same}: the server cut them, with an "
+        "output limit of its own or at the end of its context."
+    )
 
 
 def check_output_in_capped_replies(
