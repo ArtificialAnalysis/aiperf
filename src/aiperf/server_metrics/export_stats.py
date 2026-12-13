@@ -358,8 +358,9 @@ def _compute_counter_stats(
     raw_delta = float(filtered_values[-1]) - reference_value
     duration_ns = filtered_timestamps[-1] - reference_timestamp
 
-    # Detect counter resets (common during server restarts)
-    # Prometheus counters should be monotonically increasing, but resets cause negative deltas
+    # Detect counter resets: a Prometheus counter should only rise, so a negative delta is a server restart,
+    # or two scrapes whose answers came back in another order than the server read its counters. Scrapes go out
+    # every interval without waiting for the last, and a sample is placed by its first byte.
     # Check for multiple resets by examining all deltas
     deltas = np.diff(filtered_values)
     reset_count = np.sum(deltas < 0)
@@ -371,9 +372,12 @@ def _compute_counter_stats(
             + (f" {metric_name}" if metric_name else "")
             + (f" with labels {labels}" if labels else "")
         )
+        largest = int(np.argmin(deltas))
         message = (
-            f"Detected {reset_count} counter reset(s) in {metric_label}. "
-            f"This typically indicates server restart(s) during profiling. "
+            f"Detected {reset_count} counter reset(s) in {metric_label}: at the largest, the counter fell by "
+            f"{-float(deltas[largest]):,.0f} from {float(filtered_values[largest]):,.0f}. "
+            f"A fall to near zero means the server restarted during profiling; a small one means it was slow to "
+            f"answer and overlapping scrapes came back out of order. "
             f"Statistics may be inaccurate. Raw delta: {raw_delta:.2f}"
         )
         if _warned_resets.first_time(metric_label):

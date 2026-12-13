@@ -774,6 +774,38 @@ class TestCounterResetDetection:
         assert "http_requests_total" in warnings[0]
         assert "generation_tokens_total" in warnings[1]
 
+    @pytest.mark.parametrize(
+        "values, fall",
+        [
+            pytest.param([1000.0, 5.0, 40.0], "fell by 995 from 1,000", id="a-restart-falls-to-near-zero"),
+            pytest.param([1000.0, 990.0, 1010.0], "fell by 10 from 1,000", id="scrapes-out-of-order-fall-a-little"),
+            pytest.param([1000.0, 990.0, 1010.0, 400.0], "fell by 610 from 1,010", id="the-largest-of-two-falls"),
+        ],
+    )  # fmt: skip
+    def test_counter_reset_warning_gives_the_size_of_the_fall_and_calls_neither_a_restart(
+        self, monkeypatch: pytest.MonkeyPatch, values: list[float], fall: str
+    ) -> None:
+        # A slow server answers overlapping scrapes out of order: its counters fall a little and it never restarted.
+        from aiperf.server_metrics import export_stats
+
+        monkeypatch.setattr(
+            export_stats, "_warned_resets", export_stats._WarnedResets()
+        )
+        warnings: list[str] = []
+        monkeypatch.setattr(export_stats._logger, "warning", warnings.append)
+        ts = ServerMetricsTimeSeries()
+        add_counter_samples(ts, "prompt_tokens", values)
+
+        _compute_counter_stats(
+            get_counter(ts, "prompt_tokens"),
+            time_filter=make_time_filter(start_ns=0, end_ns=10 * NANOS_PER_SECOND),
+            metric_name="vllm:prompt_tokens",
+        )
+
+        assert len(warnings) == 1
+        assert fall in warnings[0]
+        assert "This typically indicates server restart" not in warnings[0]
+
     def test_counter_reset_clamps_to_zero(self) -> None:
         """Test counter reset results in clamped zero delta."""
         ts = ServerMetricsTimeSeries()
