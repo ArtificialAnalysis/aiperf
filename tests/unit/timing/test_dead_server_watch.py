@@ -52,6 +52,52 @@ def test_observe_failures_in_a_row_trips_only_past_limit(
     assert seen[limit] is not None
 
 
+OVER_TEN_SECONDS = IN_A_ROW_ONLY.model_copy(update={"min_failing_seconds": 10})
+
+
+def test_observe_failures_in_a_row_that_all_come_at_once_do_not_trip() -> None:
+    """A server that refuses every request for a moment fails many in a row without being dead."""
+    watch = DeadServerWatch(OVER_TEN_SECONDS, users=1)
+
+    seen = observe_all(watch, [True] * 100, at_s=50.0)
+
+    assert seen == [None] * 100
+
+
+def test_observe_failures_in_a_row_trip_once_they_have_lasted_the_time() -> None:
+    watch = DeadServerWatch(OVER_TEN_SECONDS, users=1)
+    observe_all(watch, [True] * 100, at_s=50.0)
+
+    still_short = watch.observe(True, 59.9)
+    lasted = watch.observe(True, 60.0)
+
+    assert still_short is None
+    assert lasted == "102 requests in a row failed over 10.0 s, more than 20"
+
+
+def test_observe_failures_in_a_row_are_timed_from_the_first_after_a_success() -> None:
+    watch = DeadServerWatch(OVER_TEN_SECONDS, users=1)
+    observe_all(watch, [True] * 30, at_s=0.0)
+    watch.observe(False, 20.0)
+
+    seen = observe_all(watch, [True] * 30, at_s=25.0)
+
+    assert seen == [None] * 30
+
+
+def test_observe_span_whose_failures_all_come_at_once_does_not_trip() -> None:
+    watch = DeadServerWatch(
+        SPAN_ONLY.model_copy(update={"min_failing_seconds": 10}), users=1
+    )
+    observe_all(watch, [False] * 5, at_s=0.0)
+
+    at_once = observe_all(watch, [True] * 40, at_s=50.0)
+    ten_seconds_on = watch.observe(True, 60.0)
+
+    assert at_once == [None] * 40
+    assert ten_seconds_on is not None
+
+
 def test_observe_success_between_failures_restarts_the_count() -> None:
     watch = DeadServerWatch(IN_A_ROW_ONLY, users=4)
 

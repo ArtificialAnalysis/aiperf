@@ -167,16 +167,24 @@ lane.
 
 Measuring starts when every user has had a successful first reply, and the requests held until then go out. A user
 whose first request fails sends its next request in its place, and measuring waits for that one. From 16 users,
-measuring stops 60 minutes later, or sooner if every user has finished its slice. No new requests go out after that, and
-the requests in flight finish and count. If a slice is longer than the measuring time, only its first part is measured.
+measuring stops 60 minutes later. No new requests go out after that, and the requests in flight finish and count. If
+a slice is longer than the measuring time, only its first part is measured. If every user finishes its slice sooner,
+they all go on replaying until the 60 minutes are up: the figures on slice requests do not change after that, and the
+all-traffic figures and the throughput cover the whole 60 minutes.
 Below 16 users there is no 60-minute stop: every user replays its whole slice, so the run measures the whole rung. If
 some user has still not had a successful first reply 30 minutes into the run, the run stops: its results are written as
 an invalid submission, and aiperf exits with code 1. `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` raises that limit.
 
-A run also stops, in the same way, when failed requests show the server is dead: more than 20 requests fail in a row,
-or more than 2 × `N` if that is larger; or more than half of the requests that ended in any 2 minutes failed, with at
-least 20 ending, or 2 × `N` if that is larger. Requests that overflow the context count as failed, and so do requests
-that reach `--request-timeout-seconds`. Requests that aiperf cancels when it stops a run are not counted.
+A run also stops, in the same way, when failed requests show the server is dead: more than 20 requests fail in a row
+over at least 10 seconds, or more than 2 × `N` if that is larger; or more than half of the requests that ended in any
+2 minutes failed, with at least 20 ending, or 2 × `N` if that is larger. Requests that overflow the context count as
+failed, and so do requests that reach `--request-timeout-seconds`. Requests that aiperf cancels when it stops a run
+are not counted.
+
+A server that is gone for a second or two does not stop a run: the requests it failed count against the 1% limit like
+any others. Straight after a failed request, aiperf waits at least 1 second of the recorded pause before the next
+request even when nothing is in flight, so a server that refuses every connection is not sent the rest of the loop at
+once.
 
 Both rules are judged when a request fails, so a reply never stops a run: a server that rejects part of the first burst
 and then answers carries on. The rules stop applying once measuring has ended. A server that refuses every request,
@@ -277,8 +285,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
 
 The log, `logs/aiperf.log` in the artifact directory, shows how a run ended. `Loop: measured for 3600 s` means measuring stopped at 60 minutes; the warning
 `Loop: stopped with ... slices unfinished` that follows it is expected. `Loop: lane ... passed its slice, 0 left` means
-every user finished its slice first. Below 16 users, only the second should appear. If neither appears, the run was
-stopped before measuring was whole. `Loop: the run reached its own limit` means `--benchmark-duration` came first:
+every user finished its slice: below 16 users that ends the run, and from 16 users the run goes on to its 60 minutes.
+Below 16 users, only the second should appear. If neither appears, the run was stopped before measuring was whole. `Loop: the run reached its own limit` means `--benchmark-duration` came first:
 the results are written, as an invalid submission, and do not cover the whole measuring time. The other two stops
 are described above.
 

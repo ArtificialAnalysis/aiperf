@@ -17,6 +17,7 @@ class DeadServerWatch:
             rules.span_min_requests, rules.span_min_requests_per_user * users
         )
         self.in_a_row = 0
+        self.in_a_row_since = 0.0
         # (end time in seconds, failed) for each request that ended inside the span
         self.span: deque[tuple[float, bool]] = deque()
         self.span_failures = 0
@@ -24,6 +25,8 @@ class DeadServerWatch:
     def observe(self, failed: bool, at_s: float) -> str | None:
         """Count one ended request. Returns what was seen once the server counts as dead, else None."""
         rules = self.rules
+        if failed and not self.in_a_row:
+            self.in_a_row_since = at_s
         self.in_a_row = self.in_a_row + 1 if failed else 0
         self.span.append((at_s, failed))
         self.span_failures += failed
@@ -34,12 +37,21 @@ class DeadServerWatch:
         # of failures, as at the start of a run, is the server answering.
         if not failed:
             return None
-        if self.in_a_row > self.in_a_row_limit:
-            return f"{self.in_a_row} requests in a row failed, more than {self.in_a_row_limit}"
+        failing_for_s = at_s - self.in_a_row_since
+        if (
+            self.in_a_row > self.in_a_row_limit
+            and failing_for_s >= rules.min_failing_seconds
+        ):
+            return (
+                f"{self.in_a_row} requests in a row failed over {failing_for_s:.1f} s, more than "
+                f"{self.in_a_row_limit}"
+            )
         ended = len(self.span)
+        first_failure_s = next(ended_s for ended_s, failed in self.span if failed)
         if (
             ended >= self.span_min_requests
             and self.span_failures > rules.span_failed_share * ended
+            and at_s - first_failure_s >= rules.min_failing_seconds
         ):
             return (
                 f"{self.span_failures} of the {ended} requests that ended in the last "
