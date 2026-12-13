@@ -65,6 +65,10 @@
     "reasoning_share": {
       "invalid_below": 10
     },
+    "tool_call_share": {
+      "flag_below": 90,
+      "invalid_below": 50
+    },
     "completion": {
       "invalid_above": 0
     }

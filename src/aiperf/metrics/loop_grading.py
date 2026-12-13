@@ -59,6 +59,8 @@ DEFAULT_LEVELS: dict[str, CheckLevels] = {
     "burst_delivery": CheckLevels(flag_above=10, invalid_above=50),
     # Only a model known to reason has a floor: its settings file states it.
     "reasoning_share": CheckLevels(),
+    # Only a dataset known to call tools has a floor: its model's settings file states it.
+    "tool_call_share": CheckLevels(),
     "completion": CheckLevels(invalid_above=0),
 }  # fmt: skip
 """The levels of each check graded from the records, for a model whose settings file states none."""
@@ -443,6 +445,26 @@ def check_reasoning_share(replies: list[RequestRow], levels: CheckLevels) -> Run
     return _share("reasoning_share", reasoning, output, levels, detail=detail)
 
 
+def check_tool_call_share(replies: list[RequestRow], levels: CheckLevels) -> RunCheck:
+    """Replies that ended in a tool call, by the server's finish reason, as a share of all replies.
+
+    A server with no parser for the model's tool calls returns them as text: every reply ends as an ordinary
+    answer, and every other check passes. A reply with no finish reason counts as no tool call, so a finish reason
+    on a few replies does not pass the floor. With none on any reply the check is not reported for a dataset that
+    has a floor, and does not apply to one with none.
+    """
+    reported = [row for row in replies if row.finish_reason is not None]
+    calls = sum(row.finish_reason == "tool_calls" for row in reported)
+    detail = (
+        f"{calls:,.0f} of {len(replies):,.0f} replies ended in a tool call; the server gave a finish reason on "
+        f"{len(reported):,.0f}."
+    )
+    if not reported:
+        missing = NOT_REPORTED if replies and levels.grades else NOT_APPLICABLE
+        return _graded("tool_call_share", None, levels, unit="%", detail=detail, missing=missing)  # fmt: skip
+    return _share("tool_call_share", calls, len(replies), levels, detail=detail)
+
+
 def _completion(owed: list[int], completed: set[int | None], levels: CheckLevels, what: str) -> RunCheck:  # fmt: skip
     """Grade how many of the lanes owed a completed request have none."""
     if not owed:
@@ -581,6 +603,7 @@ def reply_checks(
         check_prompt_vs_recorded(replies, levels["prompt_vs_recorded"]),
         check_burst_delivery(replies, levels["burst_delivery"], noun),
         check_reasoning_share(replies, levels["reasoning_share"]),
+        check_tool_call_share(replies, levels["tool_call_share"]),
     ]
     if replies or not successes:
         return checks

@@ -29,6 +29,7 @@ from aiperf.metrics.loop_grading import (
     check_rows_sound,
     check_throughput_collapse,
     check_time_after_last_content,
+    check_tool_call_share,
     levels_for,
     records_missing_check,
     reply_checks,
@@ -942,6 +943,7 @@ def test_score_export_reads_the_requests_file(tmp_path: Path) -> None:
         "prompt_vs_recorded",
         "burst_delivery",
         "reasoning_share",
+        "tool_call_share",
         "failed_requests",
         "first_token_wait",
         "completion",
@@ -1209,6 +1211,66 @@ def no_usage_reply() -> RequestRow:
     )
 
 
+TOOL_CALL_FLOOR = CheckLevels(flag_below=90, invalid_below=50)
+
+
+def replies_ending_in(tool_calls: int, stop: int) -> list[RequestRow]:
+    return [reply(finish_reason="tool_calls") for _ in range(tool_calls)] + [
+        reply(finish_reason="stop") for _ in range(stop)
+    ]
+
+
+def test_check_tool_call_share_healthy_server_ends_most_replies_in_a_tool_call() -> (
+    None
+):
+    check = check_tool_call_share(replies_ending_in(97, 3), TOOL_CALL_FLOOR)
+
+    assert status_and_value(check) == (OK, approx(97))
+
+
+def test_check_tool_call_share_server_with_no_tool_parser_fails() -> None:
+    """Such a server returns the calls as text: every reply ends as an ordinary answer."""
+    check = check_tool_call_share(replies_ending_in(0, 100), TOOL_CALL_FLOOR)
+
+    assert status_and_value(check) == (FAIL, 0)
+    assert "0 of 100 replies ended in a tool call" in check.detail
+
+
+def test_check_tool_call_share_server_that_loses_some_calls_is_flagged() -> None:
+    check = check_tool_call_share(replies_ending_in(80, 20), TOOL_CALL_FLOOR)
+
+    assert status_and_value(check) == (WARN, approx(80))
+
+
+def test_check_tool_call_share_reply_with_no_finish_reason_counts_as_no_tool_call() -> (
+    None
+):
+    """A finish reason on a few replies must not pass the floor for all of them."""
+    replies = replies_ending_in(10, 0) + [reply(finish_reason=None) for _ in range(90)]
+
+    check = check_tool_call_share(replies, TOOL_CALL_FLOOR)
+
+    assert status_and_value(check) == (FAIL, approx(10))
+
+
+def test_check_tool_call_share_no_finish_reason_at_all_is_not_reported_where_there_is_a_floor() -> (
+    None
+):
+    replies = [reply(finish_reason=None) for _ in range(5)]
+
+    with_floor = check_tool_call_share(replies, TOOL_CALL_FLOOR)
+    without = check_tool_call_share(replies, CheckLevels())
+
+    assert (with_floor.status, without.status) == (NOT_REPORTED, NOT_APPLICABLE)
+
+
+def test_check_tool_call_share_dataset_with_no_floor_is_not_graded() -> None:
+    """A dataset of your own may call no tools: only a settings file that states a floor grades this."""
+    check = check_tool_call_share(replies_ending_in(0, 100), CheckLevels())
+
+    assert check.status == OK
+
+
 def test_reply_checks_server_that_reports_no_usage_gets_every_check_not_reported() -> (
     None
 ):
@@ -1219,11 +1281,11 @@ def test_reply_checks_server_that_reports_no_usage_gets_every_check_not_reported
             [no_usage_reply()], DEFAULT_LEVELS, "measured replies"
         )
     }
-    # The one check with no level for this model could not have flagged the run anyway.
-    reasoning = checks.pop("reasoning_share")
+    # The two checks with no level for this model could not have flagged the run anyway.
+    unlevelled = [checks.pop("reasoning_share"), checks.pop("tool_call_share")]
 
     assert {check.status for check in checks.values()} == {NOT_REPORTED}
-    assert reasoning.status == NOT_APPLICABLE
+    assert {check.status for check in unlevelled} == {NOT_APPLICABLE}
     assert "reported no token usage on the 1 measured replies" in checks["replies_at_cap"].detail  # fmt: skip
 
 

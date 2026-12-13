@@ -392,14 +392,15 @@ Its results file is still written, with the stop in `run_stop`, `request_rows` 0
 | `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the measured requests. | beyond ±1% | beyond ±3% |
 | `burst_delivery` | Share of measured replies of 256 tokens or more that arrived faster than 5,000 tokens/s, from the first token to the last content chunk. A server that holds replies back and sends each whole reads 100%. | > 10% | > 50% |
 | `reasoning_share` | Reasoning tokens as a share of output tokens, by the server's count, over the measured replies. A model that reasons, served with reasoning off or not told apart from its answer, reads near 0. | – | < 10% |
+| `tool_call_share` | Measured replies that ended in a tool call, by the server's `finish_reason`, as a share of all measured replies. About 97 in 100 do in the published recordings. A server with no parser for the model's tool calls returns them as text and reads 0. | < 90% | < 50% |
 | `failed_requests` | Share of requests that failed, overflowed the context, or succeeded with no token count, measured or not. A request that aiperf cancels when it stops a run writes no row, so it is not in the share. | > 0.5%, or any success with no token count | > 1% |
 | `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops, counting only the time that user had a request waiting: the recorded pauses between its requests are left out, so a request the server refuses at once is not a long wait. A request refused as too long for the context counts as a user's first reply. A reply that fails after its first token has waited only until that token. The detail gives the output tokens of the reply after the longest wait, and its time from first token to end. A reply of 256 tokens or more that came faster than 5,000 tokens/s, as in `burst_delivery`, arrived whole: the server had generated it before sending anything. The detail then gives the time it takes to write that reply at the run's own speed. Where that accounts for the wait, an engine build that streams such replies would not show it; where the wait is much longer, the rest of it was something else. It is graded the same. | > 5 minutes | > 10 minutes |
 | `completion` | Users with a slice turn left to measure who completed no measured request. A user's first request goes out before measuring starts, as does one sent again because the first failed, so a user whose slice holds no other turn is owed nothing. | – | any |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | not reported | – |
 
 `run_checks_all_traffic` in the same file holds the turn-by-turn checks (`output_vs_recorded`, `replies_at_cap`,
-`output_in_capped_replies`, `looping_replies`, `time_after_last_content`, `prompt_vs_recorded`, `burst_delivery` and
-`reasoning_share`) graded a second time, on every reply in flight inside the measuring window: the requests pooled speed
+`output_in_capped_replies`, `looping_replies`, `time_after_last_content`, `prompt_vs_recorded`, `burst_delivery`,
+`reasoning_share` and `tool_call_share`) graded a second time, on every reply in flight inside the measuring window: the requests pooled speed
 counts as all traffic. That adds the requests users send past their slices. `completion` is graded there as: every user
 completes a request inside the measuring window. These are shown in the table's `All traffic` column, with the value
 where the status differs, and are not part of the verdict.
@@ -409,7 +410,7 @@ with its request. The first catches a server that applies a lower cap of its own
 
 Each check's levels come from the model's settings file, under `checks`. The table gives the levels in the three
 files. A model with no settings file is graded with the table's levels, without Kimi's and without a level for
-`reasoning_share`. A check that a settings file states replaces the client's levels for that check whole, so a file
+`reasoning_share` or `tool_call_share`. A check that a settings file states replaces the client's levels for that check whole, so a file
 states every level of a check it names. A settings file is checked when a run starts: it must set exactly the seven
 sampling fields, and name only checks that exist.
 
