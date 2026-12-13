@@ -121,6 +121,20 @@ def every_request_failed_unreported(results: ProfileResults) -> bool:
     return all_failed and stopped_by in (None, "run_limit")
 
 
+def _still_closing(service_id: str) -> str:
+    """What to say of a peer that has not answered PROFILE_COMPLETE in the time a command may take.
+
+    A peer answers once it has closed its part of the run. After a long run, or on a server with many metric
+    series, that takes longer than a command may: it is slow, not lost, and the run waits for its results.
+    """
+    return (
+        f"PROFILE_COMPLETE relay to '{service_id}': no answer in "
+        f"{Environment.SERVICE.COMMAND_RESPONSE_TIMEOUT:g} s. The service is still closing its part of the run, "
+        "which takes longer after a long run or with many metric series. The run waits for its results: do not "
+        "stop the client."
+    )
+
+
 class SystemController(
     PodStateTrackerMixin,
     SignalHandlerMixin,
@@ -1209,6 +1223,9 @@ class SystemController(
         ``command_error_details``) rather than on message text, which is not
         stable across pyzmq and libzmq versions.
         """
+        if cmd == CommandType.PROFILE_COMPLETE and error.type == "TimeoutError":
+            self.warning(_still_closing(service_id))
+            return
         info = self.service_manager.service_id_map.get(service_id)
         is_optional = (
             info is not None
