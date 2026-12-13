@@ -162,22 +162,36 @@ def check_replies_at_cap(
 def _cut_by_the_server(capped: list[RequestRow]) -> str:
     """What to say of capped replies that stopped below the cap their request asked for.
 
-    The server ended them for length before the request's own cap: it has an output limit of its own, or the
-    prompt and the reply together reached the end of its context. One limit shows as many replies of one length.
+    The server ended them for length before the request's own cap. An output limit of its own shows as many
+    replies of one length. The end of its context shows as many replies whose prompt and reply together come to
+    one number of tokens, each reply of another length.
     """
     below = [
-        row.output_tokens
+        row
         for row in capped
         if row.max_tokens is not None and row.output_tokens < row.max_tokens
     ]
     if not below:
         return ""
-    tokens, count = Counter(below).most_common(1)[0]
-    same = f", {count:,.0f} of them at exactly {tokens:,.0f} tokens" if count > 1 else ""  # fmt: skip
-    return (
-        f" {len(below):,.0f} stopped below the cap their request asked for{same}: the server cut them, with an "
-        "output limit of its own or at the end of its context."
+    said = f" {len(below):,.0f} stopped below the cap their request asked for"
+    tokens, count = Counter(row.output_tokens for row in below).most_common(1)[0]
+    if count > 1:
+        return (
+            f"{said}, {count:,.0f} of them at exactly {tokens:,.0f} tokens: the server cut them, with an output "
+            "limit of its own."
+        )
+    totals = Counter(
+        row.prompt_tokens + row.output_tokens
+        for row in below
+        if row.prompt_tokens is not None
     )
+    total, count = totals.most_common(1)[0] if totals else (0, 0)
+    if count > 1:
+        return (
+            f"{said}, {count:,.0f} of them where prompt and reply together came to exactly {total:,.0f} tokens: "
+            "the server cut them at the end of its context."
+        )
+    return f"{said}: the server cut them, with an output limit of its own or at the end of its context."
 
 
 def check_output_in_capped_replies(
