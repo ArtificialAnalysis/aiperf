@@ -144,6 +144,12 @@ published datasets does either. Your server must accept a cap of up to 131,072, 
 come to about 900,000 tokens: a server whose own output limit is lower cuts the longest replies short, which the cap
 checks count.
 
+Set the server's context length yourself, to the model's full length: `--max-model-len` on vLLM, `--context-length`
+on SGLang. A server left to choose may choose less. SGLang, started with no `--context-length` on a box of eight
+B200s, set 369,913 tokens, which is under the longest prompts of the 16-user rung. A request the server refuses as
+too long is a failed request. Its session goes on, so every later turn that is also too long is sent, refused and
+counted as failed too, and a run with more than 1% of its requests failed is invalid.
+
 Your server must reason as the recording did, or replies come out much shorter: if it needs another switch to think,
 pass it with `--extra-inputs`. For DeepSeek V4.1 Flash on SGLang that is
 `--extra-inputs '{"chat_template_kwargs": {"thinking": true, "reasoning_effort": "max"}}'`. Where a
@@ -275,7 +281,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   sent with and the server's `finish_reason`, and `recorded_tokens`, the recorded prompt and reply token counts of
   its turn.
 - A request that overflowed the server's context is in `profile_export.jsonl` with `context_overflow_skip: true` and
-  its error. It counts in the `failed_requests` check and the overflow rate. Its waiting counts in pooled speed, as
+  its error. It counts in the `failed_requests` check and the overflow rate, which is taken over every request the run
+  sent. Its waiting counts in pooled speed, as
   any failed request's does, and it is in no latency or token figure.
 - `profile_export_aiperf.json` names exactly what ran. `metadata.dataset` gives the file, the commit of the dataset repo it
   came from (`hf_revision`) and the file's `file_sha256`; a run from a file of your own has no `metadata.dataset`. `metadata.aiperf_git_commit` gives aiperf's commit when it runs
