@@ -711,6 +711,38 @@ def test_check_first_token_wait_grades_the_longest_wait_after_each_lanes_first(
     )
 
 
+def test_check_first_token_wait_says_when_the_longest_wait_is_many_requests_with_no_first_token() -> (
+    None
+):
+    # As on a real run: 184 refusals in a row of one user, 0.3 s each, read as "the longest wait, 56 s".
+    waits = FirstTokenWaits(
+        longest_after_first_s=56.2,
+        longest_after_first_requests_without_first_token=184,
+    )
+
+    check = check_first_token_wait(waits, DEFAULT_LEVELS["first_token_wait"])
+
+    assert (
+        "That wait is not one request's: 184 requests of one user in a row got no first token"
+        in check.detail
+    )
+
+
+def test_check_first_token_wait_one_request_with_no_first_token_is_said_to_wait_to_the_next_one() -> (
+    None
+):
+    waits = FirstTokenWaits(
+        longest_after_first_s=720.0,
+        longest_after_first_requests_without_first_token=1,
+        over_flag=1,
+        over_invalid=1,
+    )
+
+    check = check_first_token_wait(waits, DEFAULT_LEVELS["first_token_wait"])
+
+    assert "The request that waited got no first token" in check.detail
+
+
 def ten_minute_wait(
     reply_tokens: float | None,
     reply_s: float | None,

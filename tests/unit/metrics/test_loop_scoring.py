@@ -372,6 +372,7 @@ def test_first_token_waits_request_that_failed_at_once_does_not_wait_through_the
     # 0.4 s for the refusal, and 2 s for the next request's first token.
     assert waits.longest_after_first_s == approx(2.4)
     assert (waits.over_flag, waits.over_invalid) == (0, 0)
+    assert waits.longest_after_first_requests_without_first_token == 1
 
 
 def test_first_token_waits_request_dropped_after_a_long_wait_still_counts_with_the_next_ones_wait() -> (
@@ -399,6 +400,19 @@ def test_first_token_waits_run_of_refused_requests_counts_the_time_they_took() -
 
     # 700 refusals of 0.4 s, a second apart, then 2 s: the first of them waited through all of it.
     assert waits.longest_after_first_s == approx(700 * 0.4 + 2)
+    # The wait is not one request's, and the figures say how many it runs over.
+    assert waits.longest_after_first_requests_without_first_token == 700
+
+
+def test_first_token_waits_longest_wait_of_a_request_that_got_its_first_token_is_one_requests() -> (
+    None
+):
+    rows = [row(0, 10, lane=0), row(20, 400, first_token_s=350, lane=0)]
+
+    waits = first_token_waits(rows, window=None)
+
+    assert waits.longest_after_first_s == approx(330)
+    assert waits.longest_after_first_requests_without_first_token is None
 
 
 def test_first_token_waits_reply_already_streaming_on_the_lane_is_not_a_wait() -> None:
