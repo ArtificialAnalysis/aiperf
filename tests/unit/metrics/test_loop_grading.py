@@ -716,7 +716,7 @@ def test_check_first_token_wait_whole_reply_that_takes_half_the_wait_to_write_le
     # 330 s of writing behind a 605 s wait: streaming would still show a wait of over four minutes.
     check = ten_minute_wait(reply_tokens=3300, reply_s=0.2, tokens_per_second=10)
 
-    assert "writing it takes about 330 s, so about 275 s of the wait was something else" in check.detail  # fmt: skip
+    assert "writing it takes about 330 s, which leaves about 275 s of the wait that writing does not explain" in check.detail  # fmt: skip
 
 
 def test_check_first_token_wait_slow_runs_speed_is_shown_to_a_decimal() -> None:
@@ -731,7 +731,7 @@ def test_check_first_token_wait_whole_reply_written_in_seconds_does_not_explain_
     # As on another: the server stood still for minutes, then sent a reply whole that takes 11 s to write.
     check = ten_minute_wait(reply_tokens=4924, reply_s=0.2, tokens_per_second=440)
 
-    assert "writing it takes about 11 s, so about 594 s of the wait was something else" in check.detail  # fmt: skip
+    assert "writing it takes about 11 s, which leaves about 594 s of the wait that writing does not explain" in check.detail  # fmt: skip
     assert "would not show" not in check.detail
 
 
