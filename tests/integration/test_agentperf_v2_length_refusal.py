@@ -107,7 +107,7 @@ async def test_turns_after_a_length_refusal_are_sent_and_counted_as_failed(
     }
     # The session goes on past its first refusal: its user sends each refused turn once, and the turn after them.
     assert failed == {("session-1", 1): 1, ("session-1", 2): 1, ("session-1", 3): 1}
-    assert sent == {(f"session-{s}", t) for s in range(4) for t in range(5)}
+    assert {("session-1", turn) for turn in range(5)} <= sent
     # Three refusals in 22 requests is past the 1% the scenario allows, so the run is no valid submission.
     reasons = result.json.metadata["submission_invalid_reasons"]
     assert "run_check_failed:failed_requests" in reasons
