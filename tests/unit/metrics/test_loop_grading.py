@@ -148,8 +148,8 @@ def test_check_replies_at_cap_reply_the_server_says_it_cut_off_is_capped() -> No
 
     assert status_and_value(check) == (FAIL, approx(3.0))
     assert (
-        "3 stopped below the cap their request asked for, 3 of them at exactly 10 tokens: the server cut them"
-        in check.detail
+        "3 stopped below the cap their request asked for, 3 of them at exactly 10 tokens: the server cut them, "
+        "with an output limit of its own." in check.detail
     )
 
 
@@ -163,6 +163,25 @@ def test_check_replies_at_cap_replies_cut_at_different_lengths_name_no_one_lengt
     check = check_replies_at_cap(replies, DEFAULT_LEVELS["replies_at_cap"])
 
     assert "3 stopped below the cap their request asked for: the server cut them" in check.detail  # fmt: skip
+
+
+def test_check_replies_at_cap_replies_cut_at_the_end_of_the_context_name_the_total() -> (
+    None
+):
+    # As on a real run: each cut reply is of another length, and prompt and reply come to 262,144 every time.
+    cut = [
+        reply(tokens, max_tokens=32768, finish_reason="length", prompt_tokens=262144 - tokens)
+        for tokens in (999, 1812, 953)
+    ]  # fmt: skip
+    replies = cut + [reply(10, max_tokens=32768, prompt_tokens=1000) for _ in range(97)]
+
+    check = check_replies_at_cap(replies, DEFAULT_LEVELS["replies_at_cap"])
+
+    assert (
+        "3 stopped below the cap their request asked for, 3 of them where prompt and reply together came to "
+        "exactly 262,144 tokens: the server cut them at the end of its context."
+        in check.detail
+    )
 
 
 def test_check_replies_at_cap_reply_cut_with_no_cap_sent_is_not_called_below_its_cap() -> (
