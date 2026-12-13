@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+import socket
+from collections import Counter
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import orjson
+import pytest
+from aiohttp import web
+
+from tests.harness.utils import AIPerfCLI
+from tests.integration.test_agentperf_v2_run_stop import write_loop_dataset
+
+# The server holds every prompt but these three, which follow one another in one session.
+TOO_LONG = ("turn 1.1", "turn 1.2", "turn 1.3")
+REFUSAL = {
+    "error": {
+        "message": "This model's maximum context length is 262144 tokens. However, your request has 300000 input "
+        "tokens. Please reduce the length of the input messages.",
+        "type": "BadRequestError",
+        "param": None,
+        "code": 400,
+    }
+}
+REPLY = (
+    {"choices": [{"index": 0, "delta": {"role": "assistant", "content": "ok"}}]},
+    {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+    {
+        "choices": [],
+        "usage": {"prompt_tokens": 8, "completion_tokens": 1, "total_tokens": 9},
+    },
+)
+
+
+async def chat(request: web.Request) -> web.StreamResponse:
+    body = await request.json()
+    asked = [m["content"] for m in body["messages"] if m["role"] == "user"][-1]
+    if asked in TOO_LONG:
+        return web.json_response(REFUSAL, status=400)
+    response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+    await response.prepare(request)
+    for chunk in REPLY:
+        event = {"id": "reply", "object": "chat.completion.chunk", **chunk}
+        await response.write(b"data: " + orjson.dumps(event) + b"\n\n")
+    await response.write(b"data: [DONE]\n\n")
+    return response
+
+
+@asynccontextmanager
+async def server_with_a_short_context() -> AsyncIterator[str]:
+    """A chat server that refuses the prompts in TOO_LONG as vLLM refuses a prompt past its context."""
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", chat)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    await web.TCPSite(runner, "127.0.0.1", port).start()
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_turns_after_a_length_refusal_are_sent_and_counted_as_failed(
+    cli: AIPerfCLI, tmp_path: Path
+) -> None:
+    dataset = tmp_path / "loop.dag.jsonl"
+    write_loop_dataset(dataset, sessions=4, turns=5)
+
+    async with server_with_a_short_context() as url:
+        result = await cli.run(
+            f"""
+            aiperf profile
+                --scenario agentperf-v2
+                --input-file {dataset}
+                --custom-dataset-type dag_jsonl
+                --model test-model
+                --url {url}
+                --endpoint-type chat
+                --streaming
+                --use-server-token-count
+                --concurrency 2
+                --benchmark-duration 60
+                --ui none
+            """,
+            timeout=120.0,
+            assert_success=False,
+        )
+
+    requests_file = next(result.artifacts_dir.glob("**/profile_export.jsonl"))
+    rows = [orjson.loads(line) for line in requests_file.read_bytes().splitlines()]
+    failed = Counter(
+        (row["metadata"]["conversation_id"], row["metadata"]["turn_index"])
+        for row in rows
+        if "error" in row
+    )
+    sent = {
+        (row["metadata"]["conversation_id"], row["metadata"]["turn_index"])
+        for row in rows
+    }
+    # The session goes on past its first refusal: each refused turn is sent once, and so is the turn after them.
+    assert failed == {("session-1", 1): 1, ("session-1", 2): 1, ("session-1", 3): 1}
+    assert sent == {(f"session-{s}", t) for s in range(4) for t in range(5)}
+    # Three refusals in 22 requests is past the 1% the scenario allows, so the run is no valid submission.
+    reasons = result.json.metadata["submission_invalid_reasons"]
+    assert "run_check_failed:failed_requests" in reasons
+    check = next(c for c in result.json.run_checks if c.name == "failed_requests")
+    assert "3 on context overflow" in check.detail

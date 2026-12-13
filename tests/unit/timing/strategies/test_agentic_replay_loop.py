@@ -4,6 +4,7 @@ import asyncio
 import time
 from unittest.mock import AsyncMock, MagicMock
 
+import msgspec
 import pytest
 from pytest import param
 
@@ -34,6 +35,8 @@ def make_loop_source(
     turns: int = 4,
     loop_requests: int | None = None,
     rung_hours: float | None = None,
+    *,
+    rules: LoopRules = HELD_START,
 ) -> TrajectorySource:
     """Sessions laid end to end on one loop, one second per turn."""
     dataset = DatasetMetadata(
@@ -56,16 +59,16 @@ def make_loop_source(
         ),
         concurrency=lanes,
         random_seed=0,
-        loop=HELD_START.model_copy(update={"rung_hours": rung_hours}),
+        loop=rules.model_copy(update={"rung_hours": rung_hours}),
         loop_requests=loop_requests,
     )
 
 
 def make_loop_strategy(
-    lanes: int = 2, sessions: int = 4, turns: int = 4
+    lanes: int = 2, sessions: int = 4, turns: int = 4, *, rules: LoopRules = HELD_START
 ) -> AgenticReplayStrategy:
     """A profiling strategy over that loop."""
-    source = make_loop_source(lanes, sessions, turns)
+    source = make_loop_source(lanes, sessions, turns, rules=rules)
     config = MagicMock(
         phase=CreditPhase.PROFILING,
         concurrency=lanes,
@@ -247,6 +250,59 @@ async def test_observe_credit_return_measured_request_cancelled_by_stop_finishes
     strategy.observe_credit_return(cancelled, failed=True)
 
     assert 0 in strategy._lanes_in_slice
+
+
+LENGTH_REFUSAL = "This model's maximum context length is 262144 tokens"
+
+
+@pytest.mark.parametrize("ends_session", [True, False])
+def test_annotate_loop_turn_stamps_what_the_rules_say_a_length_refusal_does(
+    ends_session: bool,
+) -> None:
+    rules = HELD_START.model_copy(update={"length_refusal_ends_session": ends_session})
+    strategy = make_loop_strategy(lanes=2, rules=rules)
+    strategy.dispatching_first_requests = False
+    strategy._correlation_to_lane["lane-0-request"] = 0
+    turn = TurnToSend(
+        conversation_id="session-0",
+        x_correlation_id="lane-0-request",
+        turn_index=1,
+        num_turns=4,
+    )
+
+    stamped = strategy._annotate_loop_turn(turn)
+
+    assert stamped.length_refusal_ends_session is ends_session
+    assert (stamped.lane, stamped.slice_lane, stamped.outside_slice) == (0, 0, False)
+
+
+@pytest.mark.asyncio
+async def test_handle_credit_return_length_refusal_sends_the_next_turn_when_the_session_goes_on() -> (
+    None
+):
+    strategy = make_loop_strategy()
+    strategy._dispatch_next_turn = AsyncMock()
+    strategy._spawn_from_recycle_or_id = AsyncMock()
+    refused = msgspec.structs.replace(make_return(), length_refusal_ends_session=False)
+
+    await strategy.handle_credit_return(refused, error=LENGTH_REFUSAL)
+
+    strategy._dispatch_next_turn.assert_awaited_once_with(refused)
+    strategy._spawn_from_recycle_or_id.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_handle_credit_return_length_refusal_ends_the_session_when_the_rules_say_so() -> (
+    None
+):
+    strategy = make_loop_strategy()
+    strategy._dispatch_next_turn = AsyncMock()
+    strategy._spawn_from_recycle_or_id = AsyncMock()
+
+    await strategy.handle_credit_return(make_return(), error=LENGTH_REFUSAL)
+
+    strategy._dispatch_next_turn.assert_not_awaited()
+    strategy._spawn_from_recycle_or_id.assert_awaited_once()
 
 
 def make_return(turn_index: int = 1) -> Credit:

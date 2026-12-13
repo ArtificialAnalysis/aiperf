@@ -827,6 +827,16 @@ class TestTerminalDisposition:
         )
         worker._release_and_evict_for_terminal.assert_called_once()
 
+    def test_context_overflow_does_not_evict_when_the_session_goes_on(self) -> None:
+        worker = MagicMock()
+        worker._release_and_evict_for_terminal = Mock()
+        credit = MagicMock(is_final_turn=False, length_refusal_ends_session=False)
+        ctx = MagicMock(cancelled=False, error=_OVERFLOW_BODY)
+
+        Worker._handle_terminal_disposition.__get__(worker)(credit, ctx, "conv-X")
+
+        worker._release_and_evict_for_terminal.assert_not_called()
+
     def test_nonfinal_plain_error_does_not_evict(self) -> None:
         worker = self._dispatch_terminal(
             is_final=False, cancelled=False, error="connection reset by peer"

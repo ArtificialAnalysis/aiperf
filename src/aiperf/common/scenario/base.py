@@ -84,6 +84,12 @@ class LoopRules(AIPerfBaseModel):
         default=None,
         description="When set, the run stops, as an invalid submission, once failed requests show the server is dead.",
     )
+    length_refusal_ends_session: bool = Field(
+        default=True,
+        description="When true, a session ends at the first request the server refuses as too long for its context, "
+        "and its later turns are never sent. When false, that request is a failed request like any other: the "
+        "session goes on, and every later turn is sent and counted.",
+    )
     set_hours: tuple[PositiveFloat, ...] = Field(
         description="Loop lengths, in hours, of the nested sets low concurrencies use."
     )

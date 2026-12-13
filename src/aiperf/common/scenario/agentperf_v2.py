@@ -46,6 +46,8 @@ AGENTPERF_V2 = ScenarioSpec(
             span_min_requests_per_user=2,
             span_failed_share=0.5,
         ),
+        # A server that cannot hold the long prompts fails them; it does not skip them.
+        length_refusal_ends_session=False,
         set_hours=(16, 32, 64),
         longest_pass_seconds=4500,
     ),

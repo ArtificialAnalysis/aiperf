@@ -486,6 +486,7 @@ class CreditIssuer:
             outside_slice=turn.outside_slice,
             slice_lane=turn.slice_lane,
             lane=turn.lane,
+            length_refusal_ends_session=turn.length_refusal_ends_session,
         )
 
         await self._credit_router.send_credit(credit=credit)

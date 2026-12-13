@@ -252,7 +252,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             if conversation_source.loop_rules.measure_after_first_replies:
                 self.dispatching_first_requests = True
                 credit_issuer.replay_gate.hold(self._sent_at_start)
-            credit_issuer.set_turn_annotator(self._mark_outside_slice)
+            credit_issuer.set_turn_annotator(self._annotate_loop_turn)
         self._cache_bust_target: CacheBustTarget = (
             run.cfg.get_cache_bust_target() if run is not None else CacheBustTarget.NONE
         )
@@ -864,6 +864,13 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self._measuring()
         for send in held:
             self.scheduler.execute_async(send())
+
+    def _annotate_loop_turn(self, turn: TurnToSend) -> TurnToSend:
+        """Stamp a turn with its lane and slice, and with what a refusal for length does to its session."""
+        turn = self._mark_outside_slice(turn)
+        if self.conversation_source.loop_rules.length_refusal_ends_session:
+            return turn
+        return _struct_replace(turn, length_refusal_ends_session=False)
 
     def _mark_outside_slice(self, turn: TurnToSend) -> TurnToSend:
         """Stamp a turn with the lane that sends it, and flag one outside that lane's slice, so metrics leave it
@@ -1716,6 +1723,11 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         kv-cache-tester behavior of marking the user "truncated" on the first
         context-length error and removing them from the active pool.
 
+        A loop whose rules say a length refusal does not end the session takes
+        no short-circuit: the refused turn is a failed request like any other,
+        and every later turn is sent, so a server that cannot hold the long
+        prompts fails them and does not skip them.
+
         DAG-child final turns short-circuit: child terminal completion is
         owned by ``BranchOrchestrator`` (the callback handler invokes
         ``on_child_leaf_reached`` / ``on_child_errored`` before the strategy).
@@ -1729,7 +1741,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             return
 
         terminal_overflow = (
-            not credit.is_final_turn
+            credit.length_refusal_ends_session
+            and not credit.is_final_turn
             and error is not None
             and is_context_overflow_response(body=error)
         )
