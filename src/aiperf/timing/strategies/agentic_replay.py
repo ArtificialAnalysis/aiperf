@@ -1061,6 +1061,19 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.warning(detail)
         return RunStop(reason="run_limit", detail=detail)
 
+    def _end_measuring_at_the_cancel(self) -> None:
+        """End measuring because the run was cancelled, unless something ended it sooner.
+
+        As when the measuring time ends it, the rates on each lane's time are then taken over the window, with the
+        lanes still in their slices. Left to each lane's whole slice, they would count pauses the run never reached.
+        """
+        self._end_measuring("cancel")
+        end_ns, ended_by = self.measuring_ended
+        if ended_by != "cancel" or self.measuring_started_wall_ns is None:
+            return
+        self.measured_window_ns = (self.measuring_started_wall_ns, end_ns)
+        self.lanes_measured_to_stop = sorted(self._lanes_in_slice)
+
     def loop_slice_times(self, *, cancelled: bool = False) -> LoopSliceTimes | None:
         """Each lane's slice edges and the idle skips, for the throughput time base, and the run's measuring window.
 
@@ -1071,7 +1084,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             return None
         source = self.conversation_source
         if cancelled:
-            self._end_measuring("cancel")
+            self._end_measuring_at_the_cancel()
         # Only once sending is over. Read any earlier, measuring has not ended, and noting an end here would keep
         # the run from measuring on and mark it as cut short when it later finishes.
         if self.lifecycle.is_sending_complete:
