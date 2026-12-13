@@ -98,6 +98,34 @@ def test_observe_span_whose_failures_all_come_at_once_does_not_trip() -> None:
     assert ten_seconds_on is not None
 
 
+def test_observe_span_burst_long_after_one_stray_failure_does_not_trip() -> None:
+    """The time is counted from when the share went over its limit, not from the span's oldest failure."""
+    watch = DeadServerWatch(
+        SPAN_ONLY.model_copy(update={"min_failing_seconds": 10}), users=1
+    )
+    watch.observe(True, 0.0)
+    observe_all(watch, [False] * 15, at_s=30.0)
+
+    burst = observe_all(watch, [True] * 17, at_s=60.0)
+
+    assert burst == [None] * 17
+
+
+def test_observe_span_share_that_fell_back_under_its_limit_starts_its_time_again() -> (
+    None
+):
+    watch = DeadServerWatch(
+        SPAN_ONLY.model_copy(update={"min_failing_seconds": 10}), users=1
+    )
+    observe_all(watch, [False] * 5, at_s=0.0)
+    observe_all(watch, [True] * 20, at_s=50.0)
+    observe_all(watch, [False] * 30, at_s=55.0)
+
+    back_over = observe_all(watch, [True] * 20, at_s=70.0)
+
+    assert back_over == [None] * 20
+
+
 def test_observe_success_between_failures_restarts_the_count() -> None:
     watch = DeadServerWatch(IN_A_ROW_ONLY, users=4)
 

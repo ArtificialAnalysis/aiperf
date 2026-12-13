@@ -37,7 +37,7 @@ REPLY = (
 async def chat(request: web.Request) -> web.StreamResponse:
     body = await request.json()
     asked = [m["content"] for m in body["messages"] if m["role"] == "user"][-1]
-    if asked in TOO_LONG:
+    if asked in request.app["too_long"]:
         return web.json_response(REFUSAL, status=400)
     response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
     await response.prepare(request)
@@ -49,9 +49,12 @@ async def chat(request: web.Request) -> web.StreamResponse:
 
 
 @asynccontextmanager
-async def server_with_a_short_context() -> AsyncIterator[str]:
-    """A chat server that refuses the prompts in TOO_LONG as vLLM refuses a prompt past its context."""
+async def server_with_a_short_context(
+    too_long: tuple[str, ...] = TOO_LONG,
+) -> AsyncIterator[str]:
+    """A chat server that refuses the prompts in ``too_long`` as vLLM refuses a prompt past its context."""
     app = web.Application()
+    app["too_long"] = frozenset(too_long)
     app.router.add_post("/v1/chat/completions", chat)
     runner = web.AppRunner(app)
     await runner.setup()
@@ -113,3 +116,48 @@ async def test_turns_after_a_length_refusal_are_sent_and_counted_as_failed(
     assert "run_check_failed:failed_requests" in reasons
     check = next(c for c in result.json.run_checks if c.name == "failed_requests")
     assert "on context overflow" in check.detail
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_one_long_session_past_the_context_does_not_stop_the_run_as_a_dead_server(
+    cli: AIPerfCLI, tmp_path: Path
+) -> None:
+    dataset = tmp_path / "loop.dag.jsonl"
+    write_loop_dataset(dataset, sessions=4, turns=30)
+    # 26 turns in a row of one session: more than the 20 failures in a row that stop a run, over more than 10 s.
+    too_long = tuple(f"turn 1.{turn}" for turn in range(2, 28))
+
+    async with server_with_a_short_context(too_long) as url:
+        result = await cli.run(
+            f"""
+            aiperf profile
+                --scenario agentperf-v2
+                --input-file {dataset}
+                --custom-dataset-type dag_jsonl
+                --model test-model
+                --url {url}
+                --endpoint-type chat
+                --streaming
+                --use-server-token-count
+                --concurrency 2
+                --benchmark-duration 170
+                --ui none
+            """,
+            timeout=240.0,
+            assert_success=False,
+        )
+
+    # The server answered every other request, so it is alive: the run goes to its end and the checks judge it.
+    assert result.json.run_stop is None
+    assert result.json.loop_run.window.ended_by == "slices"
+    reasons = result.json.metadata["submission_invalid_reasons"]
+    assert "run_check_failed:failed_requests" in reasons
+    requests_file = next(result.artifacts_dir.glob("**/profile_export.jsonl"))
+    rows = [orjson.loads(line) for line in requests_file.read_bytes().splitlines()]
+    refused = {
+        row["metadata"]["turn_index"]
+        for row in rows
+        if "error" in row and not row["metadata"]["outside_slice"]
+    }
+    assert refused == set(range(2, 28))
