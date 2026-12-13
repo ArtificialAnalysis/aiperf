@@ -1296,11 +1296,15 @@ def test_reply_checks_server_that_reports_no_usage_gets_every_check_not_reported
             [no_usage_reply()], DEFAULT_LEVELS, "measured replies"
         )
     }
-    # The two checks with no level for this model could not have flagged the run anyway.
-    unlevelled = [checks.pop("reasoning_share"), checks.pop("tool_call_share")]
+    # The one usage check with no level for this model could not have flagged the run anyway.
+    reasoning = checks.pop("reasoning_share")
+    # The tool-call check reads finish reasons, which this server gave: it does not need the token counts.
+    tool_calls = checks.pop("tool_call_share")
 
     assert {check.status for check in checks.values()} == {NOT_REPORTED}
-    assert {check.status for check in unlevelled} == {NOT_APPLICABLE}
+    assert reasoning.status == NOT_APPLICABLE
+    assert "token usage" not in tool_calls.detail
+    assert "0 of 1 replies ended in a tool call" in tool_calls.detail
     assert "reported no token usage on the 1 measured replies" in checks["replies_at_cap"].detail  # fmt: skip
 
 

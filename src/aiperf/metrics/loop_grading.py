@@ -593,7 +593,8 @@ def reply_checks(
     """The checks that grade a set of successful requests turn by turn.
 
     They count the replies that carry an output token count. When requests succeeded and none carries one, the
-    server reported no token usage, and every one of these checks is not reported.
+    server reported no token usage, and every one of these checks is not reported. The tool-call check is the
+    exception: it reads each reply's finish reason, which a server gives with or without a token count.
     """
     replies = [row for row in successes if row.replied]
     checks = [
@@ -605,11 +606,14 @@ def reply_checks(
         check_prompt_vs_recorded(replies, levels["prompt_vs_recorded"]),
         check_burst_delivery(replies, levels["burst_delivery"], noun),
         check_reasoning_share(replies, levels["reasoning_share"]),
-        check_tool_call_share(replies, levels["tool_call_share"]),
     ]
+    tool_calls = check_tool_call_share(successes, levels["tool_call_share"])
     if replies or not successes:
-        return checks
-    return [_without_usage(check, levels, len(successes), noun) for check in checks]
+        return [*checks, tool_calls]
+    without_usage = [
+        _without_usage(check, levels, len(successes), noun) for check in checks
+    ]
+    return [*without_usage, tool_calls]
 
 
 def _without_usage(
