@@ -174,7 +174,7 @@ sent, refused and counted as failed too, and a run with more than 1% of its requ
 Set the server's HTTP keep-alive above the pauses between a user's turns. aiperf reuses a connection that has been
 idle for up to 300 seconds, and the recorded pauses are often longer than a few seconds. A server that closes idle
 connections sooner will now and then close one just as aiperf sends on it, and that request fails. SGLang's default
-is 5 seconds; on a real run at that default, 2 of 7,101 requests failed this way. On SGLang the environment variable
+is 5 seconds; on a real run at that default, 2 of 7,101 requests failed this way. The environment variable
 `SGLANG_TIMEOUT_KEEP_ALIVE=900` raises it on SGLang, and `VLLM_HTTP_TIMEOUT_KEEP_ALIVE=900` on vLLM, whose default
 is 5 seconds too.
 
