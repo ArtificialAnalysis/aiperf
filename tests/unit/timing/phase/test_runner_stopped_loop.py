@@ -3,7 +3,7 @@
 """How long the phase runner waits for requests in flight once a loop has stopped or finished."""
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 
@@ -156,15 +156,19 @@ async def test_cancelled_requests_that_report_back_end_the_wait_though_subagent_
     subagent whose paused turn was dropped when sending stopped, so the 'all returned' event is never set for
     them. Before, the wait ran its full 10 s and logged that credits may be stuck."""
     runner = runner_at_its_limit_with_requests_out(sent=756, back=755)
-    # Not all back at the first look; then the cancelled request reports back, and the event stays unset.
-    runner._progress.check_all_returned_or_cancelled = MagicMock(
-        side_effect=[False, False, True, True, True]
-    )
+    runner._progress.check_all_returned_or_cancelled = MagicMock(return_value=False)
     runner.error = MagicMock()
 
-    with patch.object(
-        runner, "_wait_for_event_with_timeout", new=AsyncMock(return_value=True)
+    # One request out when the wait begins; then it reports back, and the event stays unset.
+    with (
+        patch.object(
+            runner, "_wait_for_event_with_timeout", new=AsyncMock(return_value=True)
+        ),
+        patch.object(
+            type(runner._progress), "in_flight", new_callable=PropertyMock
+        ) as in_flight,
     ):
+        in_flight.side_effect = [1, 0]
         await asyncio.wait_for(runner._wait_for_returning_complete(MagicMock()), 5)
 
     runner._credit_router.cancel_all_credits.assert_awaited_once()
@@ -180,11 +184,49 @@ async def test_cancelled_request_that_never_reports_back_still_ends_the_wait_wit
     runner._progress.check_all_returned_or_cancelled = MagicMock(return_value=False)
     runner.error = MagicMock()
 
-    with patch.object(
-        runner, "_wait_for_event_with_timeout", new=AsyncMock(return_value=True)
+    with (
+        patch.object(
+            runner, "_wait_for_event_with_timeout", new=AsyncMock(return_value=True)
+        ),
+        patch.object(
+            type(runner._progress), "in_flight", new_callable=PropertyMock
+        ) as in_flight,
     ):
+        in_flight.return_value = 1
         await asyncio.wait_for(runner._wait_for_returning_complete(MagicMock()), 60)
 
     runner.error.assert_called_once()
     assert "cancelled credits to return" in runner.error.call_args.args[0]
     assert runner._progress.all_credits_returned_event.is_set()
+
+
+async def test_wait_after_a_cancel_counts_a_subagents_request_sent_after_sending_stopped(
+    time_traveler_no_patch_sleep,
+) -> None:
+    # On a run ended by a session count, a subagent's request can go out after the count of sent requests is
+    # frozen. Completed plus cancelled then reaches that frozen count while such a request is still out.
+    runner = runner_at_its_limit_with_requests_out(sent=10, back=9)
+    runner._progress.check_all_returned_or_cancelled = MagicMock(
+        side_effect=[False, True, True, True]
+    )
+    runner.error = MagicMock()
+    looks: list[int] = []
+
+    def still_out() -> int:
+        looks.append(1)
+        return 3 if len(looks) < 4 else 0
+
+    with (
+        patch.object(
+            runner, "_wait_for_event_with_timeout", new=AsyncMock(return_value=True)
+        ),
+        patch.object(
+            type(runner._progress), "in_flight", new_callable=PropertyMock
+        ) as in_flight,
+    ):
+        in_flight.side_effect = still_out
+        await asyncio.wait_for(runner._wait_for_returning_complete(MagicMock()), 5)
+
+    # The wait went on until the requests still out had reported back.
+    assert len(looks) == 4
+    runner.error.assert_not_called()

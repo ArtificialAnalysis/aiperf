@@ -1141,9 +1141,8 @@ class PhaseRunner(TaskManagerMixin):
         cancelled request had reported back at once.
         """
         returned = self._progress.all_credits_returned_event
-        while not (
-            returned.is_set() or self._progress.check_all_returned_or_cancelled()
-        ):
+        # The live count, not the one frozen when sending stopped: a subagent's request can be sent after that.
+        while not (returned.is_set() or self._progress.in_flight <= 0):
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(returned.wait(), timeout=0.05)
         returned.set()
@@ -1219,11 +1218,8 @@ class PhaseRunner(TaskManagerMixin):
                 )
                 await self._credit_router.cancel_all_credits()
                 stats = self._progress.create_stats(self._lifecycle)
-                need = (
-                    stats.final_requests_sent
-                    - stats.requests_completed
-                    - stats.requests_cancelled
-                )
+                # Every request still out, those sent after the count of sent requests was frozen among them.
+                need = stats.in_flight_requests
                 self.info(
                     f"Waiting for all cancelled credits to be returned for "
                     f"phase {self._config.phase}. Need {need} more credits."
