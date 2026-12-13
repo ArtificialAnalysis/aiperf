@@ -346,9 +346,29 @@ class TestProfileCompleteRelay:
             controller, Command(cid="c-1", cmd=CommandType.PROFILE_COMPLETE)
         )
 
-        assert any(
-            "too slow" in str(call) for call in controller.warning.call_args_list
+        # As on real runs of an hour and more: the metrics summary takes over the 30 s a command may, the run
+        # waits for it, and nothing is lost. The warning must say that, not read as a failure.
+        (warning,) = [str(call) for call in controller.warning.call_args_list]
+        assert "sm-1" in warning
+        assert "still closing its part of the run" in warning
+        assert "The run waits for its results" in warning
+
+    @pytest.mark.asyncio
+    async def test_relay_keeps_the_plain_warning_for_a_peer_that_failed_to_send(
+        self,
+    ) -> None:
+        controller = _controller({"sm-1": ServiceType.SERVER_METRICS_MANAGER})
+        controller._send_control_command_to_all = AsyncMock(
+            return_value=[ErrorDetails(type="ZMQError", message="no route", code=1)]
         )
+
+        await SystemController._handle_profile_complete_relay(
+            controller, Command(cid="c-1", cmd=CommandType.PROFILE_COMPLETE)
+        )
+
+        (warning,) = [str(call) for call in controller.warning.call_args_list]
+        assert "no route" in warning
+        assert "still closing" not in warning
 
 
 def _records_manager() -> MagicMock:
