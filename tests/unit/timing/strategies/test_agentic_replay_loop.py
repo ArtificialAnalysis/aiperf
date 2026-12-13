@@ -303,7 +303,7 @@ async def test_handle_credit_return_length_refusal_sends_the_next_turn_when_the_
 
     await strategy.handle_credit_return(refused, error=LENGTH_REFUSAL)
 
-    strategy._dispatch_next_turn.assert_awaited_once_with(refused, after_failure=True)
+    strategy._dispatch_next_turn.assert_awaited_once_with(refused)
     strategy._spawn_from_recycle_or_id.assert_not_awaited()
 
 
@@ -701,7 +701,7 @@ def test_idle_skip_made_while_sending_is_set_against_the_window() -> None:
     assert [seconds for _, seconds in strategy._idle_skips] == [60.0]
 
 
-def idle_strategy(pause_after_failure_seconds: float) -> AgenticReplayStrategy:
+def idle_strategy(pause_after_failure_seconds: float = 1.0) -> AgenticReplayStrategy:
     rules = HELD_START.model_copy(
         update={"pause_after_failure_seconds": pause_after_failure_seconds}
     )
@@ -714,33 +714,124 @@ def idle_strategy(pause_after_failure_seconds: float) -> AgenticReplayStrategy:
 
 def test_idle_skip_straight_after_a_failed_request_leaves_the_loops_pause() -> None:
     """With no pause left, a server that refuses every request is sent the rest of the loop at once."""
-    strategy = idle_strategy(pause_after_failure_seconds=1.0)
+    strategy = idle_strategy()
 
     strategy.observe_credit_return(make_return(), failed=True)
     strategy.enforce_system_idle_cap(0)
 
-    strategy.scheduler.cap_pending_delay.assert_called_once_with(1.0)
+    (left,), _ = strategy.scheduler.cap_pending_delay.call_args
+    assert left == pytest.approx(1.0, abs=0.1)
 
 
-def test_idle_skip_after_a_reply_leaves_no_pause() -> None:
-    strategy = idle_strategy(pause_after_failure_seconds=1.0)
+def test_idle_skip_leaves_the_pause_after_a_failure_though_another_request_then_succeeded() -> (
+    None
+):
+    """One user's reply must not take away the pause another user's failed request began."""
+    strategy = idle_strategy()
     strategy.observe_credit_return(make_return(), failed=True)
 
     strategy.observe_credit_return(make_return(), failed=False)
     strategy.enforce_system_idle_cap(0)
 
+    (left,), _ = strategy.scheduler.cap_pending_delay.call_args
+    assert left == pytest.approx(1.0, abs=0.1)
+
+
+def test_idle_skip_leaves_no_pause_once_the_pause_after_a_failure_is_over() -> None:
+    strategy = idle_strategy()
+    strategy.observe_credit_return(make_return(), failed=True)
+    strategy._last_failure_at -= 2.0
+
+    strategy.enforce_system_idle_cap(0)
+
     strategy.scheduler.cap_pending_delay.assert_called_once_with(0.0)
 
 
-def test_idle_skip_after_a_request_the_client_cut_off_is_as_after_the_one_before() -> (
-    None
-):
-    strategy = idle_strategy(pause_after_failure_seconds=1.0)
+def test_idle_skip_after_a_request_the_client_cut_off_leaves_no_pause() -> None:
+    strategy = idle_strategy()
 
     strategy.observe_credit_return(make_return(), failed=True, cancelled=True)
     strategy.enforce_system_idle_cap(0)
 
     strategy.scheduler.cap_pending_delay.assert_called_once_with(0.0)
+
+
+def failing_lane_strategy() -> tuple[AgenticReplayStrategy, Credit]:
+    """A strategy and a request of lane 0, which has just failed."""
+    strategy = idle_strategy()
+    credit = make_return()
+    strategy._correlation_to_lane[credit.x_correlation_id] = 0
+    strategy.observe_credit_return(credit, failed=True)
+    return strategy, credit
+
+
+@pytest.mark.asyncio
+async def test_dispatch_next_turn_of_a_lane_whose_request_failed_waits_the_loops_pause() -> (
+    None
+):
+    strategy, credit = failing_lane_strategy()
+
+    await strategy._dispatch_next_turn(credit)
+
+    (delay_s, _), _ = strategy.scheduler.schedule_later.call_args
+    # The recorded pause is 0.1 s: the lane waits the loop's second.
+    assert delay_s == pytest.approx(1.0, abs=0.1)
+
+
+@pytest.mark.asyncio
+async def test_dispatch_next_turn_of_another_lane_keeps_its_recorded_pause() -> None:
+    strategy, _ = failing_lane_strategy()
+    other = msgspec.structs.replace(make_return(), x_correlation_id="lane-1-request")
+    strategy._correlation_to_lane[other.x_correlation_id] = 1
+
+    await strategy._dispatch_next_turn(other)
+
+    (delay_s, _), _ = strategy.scheduler.schedule_later.call_args
+    assert delay_s == pytest.approx(0.1)
+
+
+def test_on_tree_drained_after_a_failed_last_turn_starts_the_next_session_after_the_pause() -> (
+    None
+):
+    """A lane whose session ended on a failed request must not start the next one at once."""
+    strategy, credit = failing_lane_strategy()
+    strategy._root_to_lane[credit.x_correlation_id] = 0
+
+    strategy._on_tree_drained(credit.x_correlation_id, CreditPhase.PROFILING)
+
+    (delay_s, _), _ = strategy.scheduler.schedule_later.call_args
+    assert delay_s == pytest.approx(1.0, abs=0.1)
+
+
+LENGTH_REFUSALS = ["This model's maximum context length is 262144 tokens"] * 40
+
+
+def test_observe_credit_return_length_refusals_from_a_server_that_answers_stop_nothing() -> (
+    None
+):
+    """One user in a long session past the server's context fails many requests in a row on a live server."""
+    strategy = idle_strategy()
+    strategy.observe_credit_return(make_return(), failed=False)
+
+    for refusal in LENGTH_REFUSALS:
+        strategy.observe_credit_return(make_return(), failed=True, error=refusal)
+
+    assert strategy.run_stop is None
+    assert strategy._dead_server_watch.in_a_row == 0
+
+
+@pytest.mark.asyncio
+async def test_observe_credit_return_length_refusals_from_a_server_that_never_answered_stop_the_run() -> (
+    None
+):
+    """A server whose context is under every prompt has refused everything: the stop names its last error."""
+    strategy = idle_strategy()
+
+    for refusal in LENGTH_REFUSALS:
+        strategy.observe_credit_return(make_return(), failed=True, error=refusal)
+
+    assert strategy.run_stop.reason == "dead_server"
+    assert "maximum context length" in strategy.run_stop.detail
 
 
 def test_loop_slice_times_run_limit_before_measuring_started_is_a_stop() -> None:
