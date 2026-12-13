@@ -130,6 +130,68 @@ async def test_stop_run_second_stop_keeps_first_reason() -> None:
 
 
 @pytest.mark.asyncio
+async def test_observe_credit_return_failed_first_request_sends_that_lanes_queued_turns() -> (
+    None
+):
+    """A subagent's turn queued while its lane's first request was still out. When that request fails, the lane's
+    next root request may wait on the subagent, so the queued turn has to go out. Before, it stayed queued, and
+    the start waited for the limit on first replies."""
+    from aiperf.timing.replay_dependencies import ReplayIssueGate
+
+    strategy = make_loop_strategy(lanes=2)
+    gate = ReplayIssueGate(None)
+    strategy.credit_issuer.replay_gate = gate
+    strategy.scheduler.execute_async = lambda send: asyncio.ensure_future(send)
+    strategy._root_to_lane = {"lane-0-root": 0, "lane-1-root": 1}
+    strategy._correlation_to_lane = {}
+    strategy.dispatching_first_requests = False
+    strategy.first_requests_out.update({("lane-0-root", 0), ("lane-1-root", 0)})
+    gate.hold(strategy._sent_at_start)
+    sent: list[str] = []
+
+    def turn_of(root: str, name: str) -> TurnToSend:
+        return TurnToSend(
+            conversation_id=name,
+            x_correlation_id=name,
+            turn_index=1,
+            num_turns=4,
+            agent_depth=1,
+            parent_correlation_id=root,
+            root_correlation_id=root,
+        )
+
+    def issue(name: str):
+        async def send() -> bool:
+            sent.append(name)
+            return True
+
+        return send
+
+    await gate.submit(turn_of("lane-0-root", "lane-0-child"), issue("lane-0-child"))
+    await gate.submit(turn_of("lane-1-root", "lane-1-child"), issue("lane-1-child"))
+    assert sent == []
+    failed_first = Credit(
+        id=0,
+        phase=CreditPhase.PROFILING,
+        conversation_id="session-0",
+        x_correlation_id="lane-0-root",
+        turn_index=0,
+        num_turns=4,
+        issued_at_ns=0,
+    )
+
+    strategy.observe_credit_return(failed_first, failed=True)
+    await asyncio.sleep(0)
+
+    assert sent == ["lane-0-child"]
+    assert strategy.lanes_retrying_first_request == {0}
+    # The other lane's turn is still queued, and goes out when the hold ends.
+    for send in gate.release():
+        await send()
+    assert sent == ["lane-0-child", "lane-1-child"]
+
+
+@pytest.mark.asyncio
 async def test_observe_credit_return_first_request_cancelled_by_stop_is_not_retried() -> (
     None
 ):

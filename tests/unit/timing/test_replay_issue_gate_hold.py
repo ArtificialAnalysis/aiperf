@@ -134,3 +134,49 @@ async def test_gate_held_again_after_a_cancel_holds_and_releases_as_new() -> Non
         await send()
 
     assert sends.sent == ["root"]
+
+
+@pytest.mark.asyncio
+async def test_release_where_sends_the_picked_turns_and_goes_on_holding_the_rest() -> (
+    None
+):
+    sends = Sends()
+    gate = ReplayIssueGate(None)
+    let_through: set[str] = set()
+    gate.hold(lambda held: held.x_correlation_id in let_through)
+    await gate.submit(turn("lane-5-child", 1), sends.issue("lane-5-child"))
+    await gate.submit(turn("lane-6-child", 1), sends.issue("lane-6-child"))
+    await gate.submit(turn("lane-5-other", 1), sends.issue("lane-5-other"))
+
+    # Lane 5's first request has failed: its turns are let through from now on, and those queued are sent.
+    let_through.update({"lane-5-child", "lane-5-other"})
+    for send in gate.release_where(lambda held: held.x_correlation_id.startswith("lane-5")):  # fmt: skip
+        await send()
+
+    assert sends.sent == ["lane-5-child", "lane-5-other"]
+    # The hold goes on: a new turn of another lane is queued, and the release sends both of that lane's.
+    await gate.submit(turn("lane-6-later", 1), sends.issue("lane-6-later"))
+    assert sends.sent == ["lane-5-child", "lane-5-other"]
+    for send in gate.release():
+        await send()
+    assert sends.sent == ["lane-5-child", "lane-5-other", "lane-6-child", "lane-6-later"]  # fmt: skip
+
+
+@pytest.mark.asyncio
+async def test_release_where_puts_a_picked_turn_to_the_holds_test_again() -> None:
+    # A picked turn that the hold would still refuse is queued again, not sent.
+    sends = Sends()
+    gate = holding_gate(sends)
+    await gate.submit(turn("child", 1), sends.issue("child"))
+
+    for send in gate.release_where(lambda held: True):
+        await send()
+
+    assert sends.sent == []
+    for send in gate.release():
+        await send()
+    assert sends.sent == ["child"]
+
+
+def test_release_where_on_a_gate_that_holds_nothing_returns_nothing() -> None:
+    assert ReplayIssueGate(None).release_where(lambda held: True) == []

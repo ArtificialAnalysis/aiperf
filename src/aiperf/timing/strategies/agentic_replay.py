@@ -822,6 +822,22 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.first_requests_out.add((turn.x_correlation_id, turn.turn_index))
         return True
 
+    def _first_request_failed(self, lane: int | None) -> None:
+        """Let the lane's requests through the hold until its next root request is sent, and send its turns that
+        were queued before the failure. Its next root request may wait on one of them, and would otherwise wait
+        until the limit on first replies."""
+        self.lanes_retrying_first_request.add(lane)
+        self.warning(
+            f"Loop: the first request of lane {lane} failed; its next request goes out as its first"
+        )
+        for send in self.credit_issuer.replay_gate.release_where(
+            lambda held: (
+                self._lane_of(held.effective_root_correlation_id, held.x_correlation_id)
+                == lane
+            )
+        ):
+            self.scheduler.execute_async(send())
+
     def _release_if_first_requests_back(self) -> None:
         """Once every lane has had a successful first reply, start measuring and send the turns held until then."""
         if (
@@ -1145,12 +1161,10 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         if first_request in self.first_requests_out and self.run_stop is None:
             self.first_requests_out.discard(first_request)
             if failed:
-                lane = self._lane_of(
-                    credit.effective_root_correlation_id, credit.x_correlation_id
-                )
-                self.lanes_retrying_first_request.add(lane)
-                self.warning(
-                    f"Loop: the first request of lane {lane} failed; its next request goes out as its first"
+                self._first_request_failed(
+                    self._lane_of(
+                        credit.effective_root_correlation_id, credit.x_correlation_id
+                    )
                 )
             self._release_if_first_requests_back()
         # After a stop, a request that comes back cancelled finishes no slice.

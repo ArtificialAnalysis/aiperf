@@ -393,6 +393,24 @@ class ReplayIssueGate:
             for turn, issue, cleanup in held
         ]
 
+    def release_where(
+        self, wanted: Callable[[TurnToSend], bool]
+    ) -> list[Callable[[], Awaitable[bool]]]:
+        """Return the sends of the queued turns that ``wanted`` picks, in the order they were submitted. The rest
+        stay queued and the hold goes on. Each send is put to the hold's test again, as a new turn would be."""
+        if not self._held:
+            return []
+        picked, kept = [], []
+        for entry in self._held:
+            (picked if wanted(entry[0]) else kept).append(entry)
+        self._held = kept
+        return [
+            lambda turn=turn, issue=issue, cleanup=cleanup: self.submit(
+                turn, issue, child_refusal_cleanup=cleanup
+            )
+            for turn, issue, cleanup in picked
+        ]
+
     async def submit(
         self,
         turn: TurnToSend,
