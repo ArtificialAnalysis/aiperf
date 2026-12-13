@@ -275,10 +275,13 @@ def first_token_waits(
     """Each request's wait for a first token, by the lane that sent it.
 
     A lane's requests up to its first reply are left out of the limit: they carry its whole history, and go out
-    with every other lane's. That is its first request, and any sent again because the one before failed.
+    with every other lane's. That is its first request, and any sent again because the one before failed. A first
+    request the server refused as too long counts as the lane's first reply here too.
 
     A request that ended with no first token is still a wait. It lasts until the lane's next first token after
     the request ended, or until sending stopped: replies that other lanes still had in flight do not lengthen it.
+    Only the time the lane had a request waiting for a first token counts. The recorded pause between a lane's
+    requests is not the server's: counted, a request that failed at once before a long pause read as a long wait.
 
     None when a row names no lane, as in an export from before every row did: its lanes' first requests cannot
     be told apart. With ``every_row_names_its_lane``, the client that wrote the file names the lane on every row,
@@ -301,10 +304,11 @@ def first_token_waits(
         first_tokens_ns = sorted(
             row.first_token_ns for row in lane_rows if row.first_token_ns is not None
         )
+        waiting = _WaitingTime(lane_rows)
         had_first_reply = False
         for row in lane_rows:
             if row.first_token_ns is not None:
-                waited_until_ns = row.first_token_ns
+                wait_ns = max(0, row.first_token_ns - row.start_ns)
             else:
                 # Not one that a request sent alongside it got while this one was still waiting.
                 later = bisect.bisect_left(first_tokens_ns, row.end_ns)
@@ -313,13 +317,17 @@ def first_token_waits(
                     if later < len(first_tokens_ns)
                     else max(row.end_ns, sending_stopped_ns)
                 )
-            wait_ns = max(0, waited_until_ns - row.start_ns)
+                wait_ns = waiting.between(row.start_ns, waited_until_ns)
             if had_first_reply:
                 later_waits.append((wait_ns, row))
             else:
                 first_waits_ns.append(wait_ns)
-            had_first_reply = had_first_reply or (
-                row.first_token_ns is not None and not row.failed
+            # A request refused as too long for the server's context is an answer: the lane's first, if none came
+            # before, as it is where measuring starts.
+            had_first_reply = (
+                had_first_reply
+                or (row.first_token_ns is not None and not row.failed)
+                or row.context_overflow
             )
     later_waits_ns = [wait_ns for wait_ns, _ in later_waits]
     every_wait_ns = first_waits_ns + later_waits_ns
@@ -337,6 +345,38 @@ def first_token_waits(
         over_flag=_waits_over(later_waits_ns, levels.flag_above),
         over_invalid=_waits_over(later_waits_ns, levels.invalid_above),
     )
+
+
+class _WaitingTime:
+    """The time a lane had at least one request waiting for a first token, for any span of the run."""
+
+    def __init__(self, lane_rows: list[RequestRow]) -> None:
+        """``lane_rows`` are one lane's requests, in order of start. A request waits from its start to its first
+        token, or to its end when it got none."""
+        self._starts: list[int] = []
+        self._ends: list[int] = []
+        self._before: list[int] = []
+        waited_ns = 0
+        for row in lane_rows:
+            end_ns = row.end_ns if row.first_token_ns is None else row.first_token_ns
+            if self._ends and row.start_ns <= self._ends[-1]:
+                waited_ns += max(0, end_ns - self._ends[-1])
+                self._ends[-1] = max(self._ends[-1], end_ns)
+                continue
+            self._starts.append(row.start_ns)
+            self._ends.append(max(end_ns, row.start_ns))
+            self._before.append(waited_ns)
+            waited_ns += self._ends[-1] - row.start_ns
+
+    def _until(self, at_ns: int) -> int:
+        span = bisect.bisect_right(self._starts, at_ns) - 1
+        if span < 0:
+            return 0
+        return self._before[span] + min(at_ns, self._ends[span]) - self._starts[span]
+
+    def between(self, from_ns: int, to_ns: int) -> int:
+        """Nanoseconds of waiting from ``from_ns`` to ``to_ns``."""
+        return max(0, self._until(to_ns) - self._until(from_ns))
 
 
 def _reply_after_longest_wait(waits: list[tuple[int, RequestRow]]) -> RequestRow | None:  # fmt: skip

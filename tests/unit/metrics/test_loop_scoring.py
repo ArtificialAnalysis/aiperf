@@ -272,7 +272,8 @@ def test_first_token_waits_first_request_sent_again_after_failing_is_left_out_to
     waits = first_token_waits(rows, window=None)
 
     assert waits.longest_after_first_s == approx(5)
-    assert waits.longest_s == approx(605)
+    # The second between the failed request and the one sent in its place is the lane's pause, not a wait.
+    assert waits.longest_s == approx(604)
 
 
 def test_first_token_waits_reply_that_failed_after_its_first_token_waited_until_that_token() -> (
@@ -356,10 +357,83 @@ def test_first_token_waits_give_the_tokens_and_time_of_the_reply_after_the_longe
     assert waits.longest_after_first_reply_s == approx(0.2)
 
 
+def test_first_token_waits_request_that_failed_at_once_does_not_wait_through_the_pause_after_it() -> (
+    None
+):
+    """One refused request before a 15-minute recorded pause is not a 15-minute wait."""
+    rows = [
+        row(0, 10, lane=0),
+        row(10, 10.4, failed=True, lane=0),
+        row(910.4, 930, first_token_s=912.4, lane=0),
+    ]
+
+    waits = first_token_waits(rows, window=None)
+
+    # 0.4 s for the refusal, and 2 s for the next request's first token.
+    assert waits.longest_after_first_s == approx(2.4)
+    assert (waits.over_flag, waits.over_invalid) == (0, 0)
+
+
+def test_first_token_waits_request_dropped_after_a_long_wait_still_counts_with_the_next_ones_wait() -> (
+    None
+):
+    """A server cannot shorten a wait by failing the request: the lane is still without a first token."""
+    rows = [
+        row(0, 10, lane=0),
+        row(10, 550, failed=True, lane=0),
+        row(610, 800, first_token_s=790, lane=0),
+    ]
+
+    waits = first_token_waits(rows, window=None)
+
+    # 540 s on the dropped request and 180 s on the next; the minute between them is the lane's pause.
+    assert waits.longest_after_first_s == approx(720)
+    assert waits.over_invalid == 1
+
+
+def test_first_token_waits_run_of_refused_requests_counts_the_time_they_took() -> None:
+    refused = [row(20 + i, 20.4 + i, failed=True, lane=0) for i in range(700)]
+    rows = [row(0, 10, lane=0), *refused, row(720, 740, first_token_s=722, lane=0)]
+
+    waits = first_token_waits(rows, window=None)
+
+    # 700 refusals of 0.4 s, a second apart, then 2 s: the first of them waited through all of it.
+    assert waits.longest_after_first_s == approx(700 * 0.4 + 2)
+
+
+def test_first_token_waits_reply_already_streaming_on_the_lane_is_not_a_wait() -> None:
+    rows = [
+        row(0, 10, lane=0),
+        # A subagent of the lane: its first token came at 6 s, and it streams through the pause.
+        row(5, 500, first_token_s=6, lane=0),
+        row(10, 10.4, failed=True, lane=0),
+        row(600, 620, first_token_s=602, lane=0),
+    ]
+
+    waits = first_token_waits(rows, window=None)
+
+    assert waits.longest_after_first_s == approx(2.4)
+
+
+def test_first_token_waits_lane_whose_first_request_was_refused_for_length_is_in_the_limit() -> (
+    None
+):
+    """Such a refusal is the lane's first reply where measuring starts, so it is here too."""
+    refused_first = dataclasses.replace(
+        row(0, 0.4, failed=True, lane=0), context_overflow=True
+    )
+    rows = [refused_first, row(1, 400, first_token_s=350, lane=0)]
+
+    waits = first_token_waits(rows, window=None)
+
+    assert waits.longest_after_first_s == approx(349)
+    assert waits.over_flag == 1
+
+
 @pytest.mark.parametrize(
     "waited_longest",
     [
-        param(row(10, 70, failed=True, lane=0), id="request-with-no-first-token"),
+        param(row(10, 400, failed=True, lane=0), id="request-with-no-first-token"),
         param(
             dataclasses.replace(row(10, 400, first_token_s=380, lane=0), replied=False),
             id="reply-with-no-token-count",
@@ -398,7 +472,7 @@ def test_first_token_waits_first_token_of_a_request_sent_alongside_does_not_end_
     assert waits.longest_after_first_s == approx(1209)
 
 
-def test_first_token_waits_failure_just_before_sending_stops_waits_until_it_stops() -> (
+def test_first_token_waits_failure_just_before_sending_stops_waits_its_own_time() -> (
     None
 ):
     rows = [
@@ -411,7 +485,8 @@ def test_first_token_waits_failure_just_before_sending_stops_waits_until_it_stop
 
     waits = first_token_waits(rows, window(0, 3600))
 
-    assert waits.longest_after_first_s == approx(5)
+    # Its lane has nothing waiting after it, whatever another lane still has in flight.
+    assert waits.longest_after_first_s == approx(1)
 
 
 def test_first_token_waits_request_still_waiting_when_sending_stops_counts_to_its_own_end() -> (

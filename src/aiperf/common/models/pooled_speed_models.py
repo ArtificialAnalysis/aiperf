@@ -90,7 +90,8 @@ class WindowThroughput(AIPerfBaseModel):
 class FirstTokenWaits(AIPerfBaseModel):
     """How long requests waited for a first token, over every request of the run, measured or not.
 
-    A request that ended with no first token waits until its lane next gets one, or until sending stopped.
+    A request that ended with no first token waits until its lane next gets one, or until sending stopped, less
+    the recorded pauses in which the lane had no request waiting.
     """
 
     longest_s: NonNegativeFloat | None = Field(
