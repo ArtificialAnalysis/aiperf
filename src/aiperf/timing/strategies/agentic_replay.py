@@ -1237,7 +1237,12 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self._note_server_outcome(failed, error)
         first_request = (credit.x_correlation_id, credit.turn_index)
         # After a stop, cancelled first requests come back; none is retried.
-        if first_request in self.first_requests_out and self.run_stop is None:
+        # A first request the client cut off did not fail, and is not sent again: the run is over.
+        if (
+            first_request in self.first_requests_out
+            and self.run_stop is None
+            and not cancelled
+        ):
             self.first_requests_out.discard(first_request)
             if failed:
                 self._first_request_failed(

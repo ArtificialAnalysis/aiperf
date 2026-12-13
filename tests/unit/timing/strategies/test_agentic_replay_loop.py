@@ -243,6 +243,24 @@ async def test_observe_credit_return_first_request_cancelled_by_stop_is_not_retr
     assert not strategy.lanes_retrying_first_request
 
 
+def test_observe_credit_return_first_request_cut_off_by_the_client_is_not_called_failed() -> (
+    None
+):
+    """A run cut during the held start cancels the first requests still out: none failed, none is sent again."""
+    strategy = make_loop_strategy()
+    strategy.first_requests_out.add(("first-request", 0))
+    strategy.warning = MagicMock()
+    cut_off = msgspec.structs.replace(
+        make_return(turn_index=0), x_correlation_id="first-request"
+    )
+
+    strategy.observe_credit_return(cut_off, failed=True, cancelled=True)
+
+    strategy.warning.assert_not_called()
+    assert not strategy.lanes_retrying_first_request
+    strategy.credit_issuer.replay_gate.release_where.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_observe_credit_return_measured_request_cancelled_by_stop_finishes_no_slice() -> (
     None
