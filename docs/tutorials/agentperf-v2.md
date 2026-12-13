@@ -116,9 +116,10 @@ The other settings:
   turn's whole prompt, so nothing is lost: two operators compared every prompt sent with the recording.
 - Run aiperf on the server's machine or next to it. The wait for a first token counts in pooled speed, so a slow link
   lowers the result.
-- The client needed about 15 GB of memory at 16 users and 27 to 29 GB from 32 users up, and one to three processor
-  cores. On disk, a run writes `inputs.json` (585 MB for DeepSeek), the per-request file, and a copy of the dataset
-  in the temporary folder while it runs.
+- With DeepSeek's dataset the client needed about 15 GB of memory at 16 users and 27 to 37 GB from 32 users up
+  (the sum over its processes); with Kimi's, whose prompts are over twice as large as text, 31 GB at 16 users and
+  58 GB at 64. It needed one to three processor cores. On disk, a run writes `inputs.json` (585 MB for DeepSeek,
+  1,335 MB for Kimi), the per-request file, and a copy of the dataset in the temporary folder while it runs.
 - aiperf marks each run's prompts with the run's own id, so a run does not find an earlier run's prompts in the
   server's cache. You need not restart the server or clear its cache between runs.
 
