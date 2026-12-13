@@ -127,6 +127,10 @@ _SERVER_METRICS_SCRAPE_PHASE: ContextVar[_ServerMetricsPhaseIdentity | None] = (
 )
 
 
+# The wait before the next live summary, in multiples of the time the last one took: 5% of the time at most.
+_LIVE_SUMMARY_GAP_PER_COST = 20
+
+
 class ServerMetricsManager(BaselineCollectorMixin, BaseComponentService):
     """Coordinates multiple ServerMetricsDataCollector instances for server metrics collection.
 
@@ -184,6 +188,7 @@ class ServerMetricsManager(BaselineCollectorMixin, BaseComponentService):
         # reported profiling window.
         self._phase_started_after_profiling = False
         self._last_realtime_publish_ns = 0
+        self._realtime_min_gap_ns = 0
         self._profile_complete_lock = asyncio.Lock()
         self._scrape_timeout = Environment.SERVER_METRICS.SCRAPE_TIMEOUT
         self._load_server_metrics_processors()
@@ -911,14 +916,23 @@ class ServerMetricsManager(BaselineCollectorMixin, BaseComponentService):
         publish_interval_ns = int(
             Environment.SERVER_METRICS.REALTIME_PUBLISH_INTERVAL_SECONDS * 1_000_000_000
         )
-        if now_ns - self._last_realtime_publish_ns < publish_interval_ns:
+        if now_ns - self._last_realtime_publish_ns < max(
+            publish_interval_ns, self._realtime_min_gap_ns
+        ):
             return
+        began_ns = time.perf_counter_ns()
         endpoint_summaries = self._accumulator.compute_endpoint_summaries(
             self._profiling_start_ns or 0, now_ns
         )
         snapshot = self._accumulator.realtime_snapshot(
             start_ns=self._profiling_start_ns
         )
+        # A summary covers every sample since profiling began, so each costs more than the last: on a real server
+        # this process went from 9% to 23% of a core in an hour, and would fill one in a run of several hours.
+        # Spacing them by their own cost keeps them to a fixed share of the time, however long the run.
+        self._realtime_min_gap_ns = (
+            time.perf_counter_ns() - began_ns
+        ) * _LIVE_SUMMARY_GAP_PER_COST
         if not endpoint_summaries and not snapshot:
             return
         try:
