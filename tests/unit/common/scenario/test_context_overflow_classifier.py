@@ -34,6 +34,16 @@ from aiperf.common.scenario import is_context_overflow_response
             'Please request fewer output tokens.", "type": "BadRequestError", "code": 400}}',
             True,
         ),
+        # SGLang, for the same, as a real server sent it.
+        (
+            '{"object": "error", "message": "max_completion_tokens is too large: 32768.This model supports at most '
+            '8192 completion tokens", "type": "BadRequestError", "code": 400}',
+            True,
+        ),
+        (
+            "max_tokens is too large: 32768. This model supports at most 8192 completion tokens",
+            True,
+        ),
         # JSON with a string-shaped error field.
         ('{"error": "context length too big"}', True),
         # No match -- unrelated server error.
