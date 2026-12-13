@@ -92,7 +92,7 @@ def exit_errors(controller: SystemController) -> list[str]:
     return [error.error_details.message for error in controller._exit_errors]
 
 
-async def test_interrupted_run_with_nothing_measured_is_written_and_still_exits_with_an_error(
+async def test_interrupted_run_with_nothing_measured_is_written_and_exits_as_any_interrupted_run(
     system_controller: SystemController,
 ) -> None:
     system_controller._profile_results = results(cancelled=True)
@@ -101,10 +101,8 @@ async def test_interrupted_run_with_nothing_measured_is_written_and_still_exits_
     exporter_manager = await export(system_controller)
 
     exporter_manager.export_data.assert_awaited_once()
-    # It exited with an error when it wrote nothing, and the error now says what happened.
-    assert exit_errors(system_controller) == [
-        "The run was interrupted before any request was measured."
-    ]
+    # Whether an error was added used to turn on whether any metric happened to have a result.
+    assert exit_errors(system_controller) == []
 
 
 async def test_interrupted_run_in_which_every_request_failed_is_written(

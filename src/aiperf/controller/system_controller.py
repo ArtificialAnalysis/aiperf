@@ -2439,17 +2439,6 @@ class SystemController(
             # A stopped or interrupted run is written even when every request failed: its verdict says why.
             if not results.run_stop and self._interrupted_at is None:
                 return
-        elif not results.records and not results.run_stop:
-            # An interrupt with nothing measured still exits with an error, as when it wrote no results.
-            self._exit_errors.append(
-                ExitErrorInfo(
-                    error_details=ErrorDetails(
-                        message="The run was interrupted before any request was measured."
-                    ),
-                    operation="export_results",
-                    service_id=self.id,
-                )
-            )
 
         console = Console()
         if console.width < 100:
