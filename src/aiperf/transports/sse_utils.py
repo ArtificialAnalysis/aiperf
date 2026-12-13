@@ -20,6 +20,10 @@ _SSE_EVENT_FIELD_NAME = "event"
 # content of a reply.
 _ERROR_PAYLOAD_KEY = '"error"'
 _ERROR_PAYLOAD_KEY_WITHIN = 24
+# What may stand beside the error in an error payload: fields that describe the message and carry none of a reply.
+_ERROR_PAYLOAD_MAY_HOLD = frozenset(
+    {"error", "usage", "id", "request_id", "object", "created", "model", "type"}
+)
 
 
 class AsyncSSEStreamReader:
@@ -106,7 +110,7 @@ class AsyncSSEStreamReader:
             return
         if payload.get("object") == "error" and "choices" not in payload:
             error = payload
-        elif len(payload) == 1 and payload.get("error"):
+        elif payload.get("error") and payload.keys() <= _ERROR_PAYLOAD_MAY_HOLD:
             error = payload["error"]
         else:
             return

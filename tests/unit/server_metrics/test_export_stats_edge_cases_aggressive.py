@@ -750,6 +750,30 @@ class TestCounterResetDetection:
         assert "/metrics" in warnings[0] and "not shown" in warnings[0]
         assert "/v1/chat/completions" in warnings[1]
 
+    def test_counter_reset_warning_for_one_counter_does_not_stand_for_another(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Two counters with the same labels, or with none, are two counters.
+        from aiperf.server_metrics import export_stats
+
+        monkeypatch.setattr(
+            export_stats, "_warned_resets", export_stats._WarnedResets()
+        )
+        warnings: list[str] = []
+        monkeypatch.setattr(export_stats._logger, "warning", warnings.append)
+        ts = ServerMetricsTimeSeries()
+        add_counter_samples(ts, "requests", [1000.0, 500.0])
+        time_filter = make_time_filter(start_ns=0, end_ns=NANOS_PER_SECOND)
+
+        for name in ("http_requests_total", "http_requests_total", "generation_tokens_total"):  # fmt: skip
+            _compute_counter_stats(
+                get_counter(ts, "requests"), time_filter=time_filter, metric_name=name
+            )
+
+        assert len(warnings) == 2
+        assert "http_requests_total" in warnings[0]
+        assert "generation_tokens_total" in warnings[1]
+
     def test_counter_reset_clamps_to_zero(self) -> None:
         """Test counter reset results in clamped zero delta."""
         ts = ServerMetricsTimeSeries()

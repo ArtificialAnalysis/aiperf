@@ -63,6 +63,7 @@ def compute_stats(
     *,
     labels: dict[str, str] | None = None,
     slice_duration: float | None = None,
+    metric_name: str | None = None,
 ) -> GaugeSeries | CounterSeries | HistogramSeries | None:
     """Compute statistics from a time series based on metric type.
 
@@ -117,6 +118,7 @@ def compute_stats(
                 time_filter,
                 labels,
                 slice_duration,
+                metric_name=metric_name,
             )
         case PrometheusMetricType.HISTOGRAM:
             return _compute_histogram_stats(
@@ -305,6 +307,8 @@ def _compute_counter_stats(
     time_filter: TimeRangeFilter | None,
     labels: dict[str, str] | None = None,
     slice_duration: float | None = None,
+    *,
+    metric_name: str | None = None,
 ) -> CounterSeries | None:
     """Compute counter statistics from a ScalarTimeSeries.
 
@@ -361,7 +365,12 @@ def _compute_counter_stats(
     reset_count = np.sum(deltas < 0)
 
     if reset_count > 0:
-        metric_label = "counter metric" + (f" with labels {labels}" if labels else "")
+        # Named, so that one counter's warning does not stand for another's with the same labels.
+        metric_label = (
+            "counter metric"
+            + (f" {metric_name}" if metric_name else "")
+            + (f" with labels {labels}" if labels else "")
+        )
         message = (
             f"Detected {reset_count} counter reset(s) in {metric_label}. "
             f"This typically indicates server restart(s) during profiling. "
