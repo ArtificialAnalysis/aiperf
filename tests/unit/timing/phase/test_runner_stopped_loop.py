@@ -3,11 +3,12 @@
 """How long the phase runner waits for requests in flight once a loop has stopped or finished."""
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from aiperf.common.enums import CreditPhase
+from aiperf.common.models import CreditPhaseStats
 from aiperf.credit.structs import TurnToSend
 from aiperf.timing.phase.runner import PhaseRunner
 from aiperf.timing.strategies.agentic_replay import AgenticReplayStrategy
@@ -108,3 +109,82 @@ async def test_loop_that_measured_to_its_end_still_waits_for_requests_in_flight(
         await asyncio.wait_for(
             runner._wait_for_returning_complete(strategy), timeout=300
         )
+
+
+def runner_at_its_limit_with_requests_out(sent: int, back: int) -> PhaseRunner:
+    """A runner whose run limit and grace period have passed with ``sent - back`` requests still out."""
+    publisher, router = MagicMock(), MagicMock()
+    for name in ("publish_phase_complete", "publish_progress", "publish_credits_complete"):  # fmt: skip
+        setattr(publisher, name, AsyncMock())
+    router.cancel_all_credits = AsyncMock()
+    runner = make_runner(
+        cfg(dur=1.0),
+        MagicMock(),
+        publisher,
+        router,
+        mock_conc_mgr(),
+        mock_cancel_policy(),
+        mock_callback(),
+    )
+    runner._progress.create_stats = MagicMock(
+        return_value=CreditPhaseStats(
+            phase=CreditPhase.PROFILING,
+            start_ns=1,
+            sent_end_ns=2,
+            requests_end_ns=3,
+            final_requests_sent=sent,
+            requests_sent=sent,
+            requests_completed=back,
+            requests_cancelled=0,
+            final_requests_completed=back,
+            final_requests_cancelled=sent - back,
+            final_request_errors=0,
+            final_sent_sessions=1,
+            final_completed_sessions=1,
+            final_cancelled_sessions=0,
+        )
+    )
+    runner._lifecycle.start()
+    runner._lifecycle.mark_sending_complete()
+    return runner
+
+
+async def test_cancelled_requests_that_report_back_end_the_wait_though_subagent_work_is_pending(
+    time_traveler_no_patch_sleep,
+) -> None:
+    """The requests in flight at the limit are cancelled and report back at once. A parent is still waiting on a
+    subagent whose paused turn was dropped when sending stopped, so the 'all returned' event is never set for
+    them. Before, the wait ran its full 10 s and logged that credits may be stuck."""
+    runner = runner_at_its_limit_with_requests_out(sent=756, back=755)
+    # Not all back at the first look; then the cancelled request reports back, and the event stays unset.
+    runner._progress.check_all_returned_or_cancelled = MagicMock(
+        side_effect=[False, False, True, True, True]
+    )
+    runner.error = MagicMock()
+
+    with patch.object(
+        runner, "_wait_for_event_with_timeout", new=AsyncMock(return_value=True)
+    ):
+        await asyncio.wait_for(runner._wait_for_returning_complete(MagicMock()), 5)
+
+    runner._credit_router.cancel_all_credits.assert_awaited_once()
+    runner.error.assert_not_called()
+    runner._concurrency_manager.release_stuck_slots.assert_not_called()
+    assert runner._progress.all_credits_returned_event.is_set()
+
+
+async def test_cancelled_request_that_never_reports_back_still_ends_the_wait_with_an_error(
+    time_traveler_no_patch_sleep,
+) -> None:
+    runner = runner_at_its_limit_with_requests_out(sent=756, back=755)
+    runner._progress.check_all_returned_or_cancelled = MagicMock(return_value=False)
+    runner.error = MagicMock()
+
+    with patch.object(
+        runner, "_wait_for_event_with_timeout", new=AsyncMock(return_value=True)
+    ):
+        await asyncio.wait_for(runner._wait_for_returning_complete(MagicMock()), 60)
+
+    runner.error.assert_called_once()
+    assert "cancelled credits to return" in runner.error.call_args.args[0]
+    assert runner._progress.all_credits_returned_event.is_set()

@@ -9,6 +9,7 @@ Owns the LoopScheduler and all per-phase components (lifecycle, progress, stop_c
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import time
 import uuid
@@ -1131,6 +1132,22 @@ class PhaseRunner(TaskManagerMixin):
             await self._phase_publisher.publish_progress(stats)
             await self._phase_publisher.publish_phase_sending_complete(stats)
 
+    async def _cancelled_credits_returned(self) -> None:
+        """Return once every request that was cancelled has reported back.
+
+        The event alone will not do. It is held back while a subagent's work is pending, and a parent can be left
+        waiting on a subagent whose paused turn was dropped when sending stopped. With every request cancelled
+        that work can never finish, so the event never came, and the wait ran out with an error although each
+        cancelled request had reported back at once.
+        """
+        returned = self._progress.all_credits_returned_event
+        while not (
+            returned.is_set() or self._progress.check_all_returned_or_cancelled()
+        ):
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(returned.wait(), timeout=0.05)
+        returned.set()
+
     async def _wait_for_returning_complete(
         self,
         strategy: TimingStrategyProtocol | None = None,
@@ -1223,8 +1240,7 @@ class PhaseRunner(TaskManagerMixin):
                 drain_timeout = Environment.TIMING.CANCEL_DRAIN_TIMEOUT
                 try:
                     await asyncio.wait_for(
-                        self._progress.all_credits_returned_event.wait(),
-                        timeout=drain_timeout,
+                        self._cancelled_credits_returned(), timeout=drain_timeout
                     )
                     self.info(
                         f"All cancelled credits returned for phase {self._config.phase}"
