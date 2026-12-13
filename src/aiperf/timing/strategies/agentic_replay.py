@@ -1264,8 +1264,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                     )
                 )
             self._release_if_first_requests_back()
-        # After a stop, a request that comes back cancelled finishes no slice.
-        if self._lanes_in_slice and self.run_stop is None:
+        # A request that comes back cancelled finishes no slice, after a stop or as the run is cancelled.
+        if self._lanes_in_slice and self.run_stop is None and not cancelled:
             self._finish_lane_past_its_slice(credit)
         if not self._accelerated_warmup_started:
             return

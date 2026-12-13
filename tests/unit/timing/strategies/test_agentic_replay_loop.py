@@ -243,6 +243,22 @@ async def test_observe_credit_return_first_request_cancelled_by_stop_is_not_retr
     assert not strategy.lanes_retrying_first_request
 
 
+def test_observe_credit_return_measured_request_cut_off_as_the_run_is_cancelled_finishes_no_slice() -> (
+    None
+):
+    """The last measured request, cancelled by an interrupt, must not end measuring as though its slice were done."""
+    strategy = make_loop_strategy(lanes=1)
+    strategy.dispatching_first_requests = False
+    strategy.lanes_scheduled_past.add(0)
+    strategy.measured_in_flight[0] = 1
+    cut_off = msgspec.structs.replace(make_return(), slice_lane=0, lane=0)
+
+    strategy.observe_credit_return(cut_off, failed=True, cancelled=True)
+
+    assert strategy.measuring_ended is None
+    assert strategy._lanes_in_slice == {0}
+
+
 def test_observe_credit_return_first_request_cut_off_by_the_client_is_not_called_failed() -> (
     None
 ):
