@@ -23,7 +23,10 @@ HELD_START = LoopRules(
     burn_in_seconds=0,
     measure_after_first_replies=True,
     measure_wait_cap_seconds=1800,
-    dead_server_stop=AGENTPERF_V2.loop.dead_server_stop,
+    # These tests feed their failures all at once: the time a stop needs is tested with the watch.
+    dead_server_stop=AGENTPERF_V2.loop.dead_server_stop.model_copy(
+        update={"min_failing_seconds": 0}
+    ),
     set_hours=(1,),
     longest_pass_seconds=4500,
 )
@@ -287,7 +290,7 @@ async def test_handle_credit_return_length_refusal_sends_the_next_turn_when_the_
 
     await strategy.handle_credit_return(refused, error=LENGTH_REFUSAL)
 
-    strategy._dispatch_next_turn.assert_awaited_once_with(refused)
+    strategy._dispatch_next_turn.assert_awaited_once_with(refused, after_failure=True)
     strategy._spawn_from_recycle_or_id.assert_not_awaited()
 
 
@@ -683,6 +686,48 @@ def test_idle_skip_made_while_sending_is_set_against_the_window() -> None:
     strategy.enforce_system_idle_cap(0)
 
     assert [seconds for _, seconds in strategy._idle_skips] == [60.0]
+
+
+def idle_strategy(pause_after_failure_seconds: float) -> AgenticReplayStrategy:
+    rules = HELD_START.model_copy(
+        update={"pause_after_failure_seconds": pause_after_failure_seconds}
+    )
+    strategy = make_loop_strategy(rules=rules)
+    strategy._system_idle_gap_cap_seconds = 0.0
+    strategy.scheduler.running_count = 0
+    strategy.scheduler.cap_pending_delay.return_value = 0.0
+    return strategy
+
+
+def test_idle_skip_straight_after_a_failed_request_leaves_the_loops_pause() -> None:
+    """With no pause left, a server that refuses every request is sent the rest of the loop at once."""
+    strategy = idle_strategy(pause_after_failure_seconds=1.0)
+
+    strategy.observe_credit_return(make_return(), failed=True)
+    strategy.enforce_system_idle_cap(0)
+
+    strategy.scheduler.cap_pending_delay.assert_called_once_with(1.0)
+
+
+def test_idle_skip_after_a_reply_leaves_no_pause() -> None:
+    strategy = idle_strategy(pause_after_failure_seconds=1.0)
+    strategy.observe_credit_return(make_return(), failed=True)
+
+    strategy.observe_credit_return(make_return(), failed=False)
+    strategy.enforce_system_idle_cap(0)
+
+    strategy.scheduler.cap_pending_delay.assert_called_once_with(0.0)
+
+
+def test_idle_skip_after_a_request_the_client_cut_off_is_as_after_the_one_before() -> (
+    None
+):
+    strategy = idle_strategy(pause_after_failure_seconds=1.0)
+
+    strategy.observe_credit_return(make_return(), failed=True, cancelled=True)
+    strategy.enforce_system_idle_cap(0)
+
+    strategy.scheduler.cap_pending_delay.assert_called_once_with(0.0)
 
 
 def test_loop_slice_times_run_limit_before_measuring_started_is_a_stop() -> None:

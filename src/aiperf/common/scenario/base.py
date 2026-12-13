@@ -26,6 +26,12 @@ class DeadServerStop(AIPerfBaseModel):
         ge=0,
         description="Failures in a row allowed per user, so the limit grows with the run.",
     )
+    min_failing_seconds: float = Field(
+        default=0,
+        ge=0,
+        description="Neither rule stops the run until the failures it counts, from first to last, have lasted this "
+        "long, so a server that refuses every request for a moment does not stop the run.",
+    )
     span_seconds: float = Field(
         gt=0,
         description="The run also stops when too large a share of the requests that ended in a span this long failed.",
@@ -83,6 +89,13 @@ class LoopRules(AIPerfBaseModel):
     dead_server_stop: DeadServerStop | None = Field(
         default=None,
         description="When set, the run stops, as an invalid submission, once failed requests show the server is dead.",
+    )
+    pause_after_failure_seconds: float = Field(
+        default=0,
+        ge=0,
+        description="After a failed request, that user's next request waits at least this long, and a skip of idle "
+        "time leaves at least this much of the pause. With no pause, a server that fails every request at once is "
+        "sent the rest of the loop at once.",
     )
     length_refusal_ends_session: bool = Field(
         default=True,
