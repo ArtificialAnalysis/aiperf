@@ -531,7 +531,7 @@ def _reply_after_longest_wait(waits: FirstTokenWaits, tokens_per_second: float |
     """What the wait check's detail says of the reply that ended the longest wait; nothing when it has none.
 
     A reply that arrived whole was generated before anything was sent, so its wait holds the time to write it. The
-    note says how long that takes at the run's own speed: a wait much longer than that was mostly something else.
+    note says how long that takes at the run's own speed: writing does not explain a wait much longer than that.
     """
     tokens, reply_s = waits.longest_after_first_reply_tokens, waits.longest_after_first_reply_s  # fmt: skip
     if tokens is None or reply_s is None:
@@ -558,9 +558,7 @@ def _time_to_write(tokens: float, wait_s: float | None, tokens_per_second: float
     # The speed is the run's, not this reply's own, so a quarter over it still counts as the writing.
     if wait_s <= 1.25 * writing_s:
         return f"{took}, which accounts for the wait: an engine build that streams such replies would not show it."
-    return (
-        f"{took}, so about {wait_s - writing_s:,.0f} s of the wait was something else."
-    )
+    return f"{took}, which leaves about {wait_s - writing_s:,.0f} s of the wait that writing does not explain."
 
 
 def check_first_token_wait(
