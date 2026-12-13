@@ -602,6 +602,41 @@ class TestRecordsManagerMetricRecordDispatchErrors:
         )
 
     @pytest.mark.asyncio
+    async def test_context_overflow_skip_still_being_written_is_in_neither_count(
+        self,
+    ) -> None:
+        # The closing line takes the refused from the successes, so one must never run ahead of the other.
+        manager = self._make_manager()
+        writing, written = asyncio.Event(), asyncio.Event()
+
+        async def slow_write(_record: object) -> None:
+            writing.set()
+            await written.wait()
+
+        manager._overflow_record_writer = MagicMock(process_record=slow_write)
+        record = create_metric_record_data(1_000, 2_000)
+        record.metadata.context_overflow_skip = True
+        message = RecordsMessage(
+            service_id="rp", metadata=record.metadata, records=[record]
+        )
+
+        handling = asyncio.create_task(manager._on_records(message))
+        await writing.wait()
+        refused_while_writing = manager._skipped_context_overflow_counts_by_phase[
+            CreditPhase.PROFILING
+        ]
+        counted_while_writing = manager._records_tracker.update_from_request.call_count
+        written.set()
+        await handling
+
+        assert (refused_while_writing, counted_while_writing) == (0, 0)
+        assert (
+            manager._skipped_context_overflow_counts_by_phase[CreditPhase.PROFILING]
+            == 1
+        )
+        assert manager._records_tracker.update_from_request.call_count == 1
+
+    @pytest.mark.asyncio
     async def test_warmup_summary_surfaces_overflow_when_all_requests_skipped(
         self,
     ) -> None:
