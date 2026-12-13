@@ -34,6 +34,23 @@ from aiperf.server_metrics.storage import HistogramTimeSeries, ScalarTimeSeries
 
 _logger = AIPerfLogger(__name__)
 
+
+class _WarnedResets:
+    """The counters already warned about. The statistics are worked out again at every refresh, and a server whose
+    /metrics is answered by several processes shows the same drop each time."""
+
+    def __init__(self) -> None:
+        self._labels: set[str] = set()
+
+    def first_time(self, label: str) -> bool:
+        if label in self._labels:
+            return False
+        self._labels.add(label)
+        return True
+
+
+_warned_resets = _WarnedResets()
+
 # =============================================================================
 # Public API: Statistics Computation
 # =============================================================================
@@ -345,11 +362,15 @@ def _compute_counter_stats(
 
     if reset_count > 0:
         metric_label = "counter metric" + (f" with labels {labels}" if labels else "")
-        _logger.warning(
+        message = (
             f"Detected {reset_count} counter reset(s) in {metric_label}. "
             f"This typically indicates server restart(s) during profiling. "
             f"Statistics may be inaccurate. Raw delta: {raw_delta:.2f}"
         )
+        if _warned_resets.first_time(metric_label):
+            _logger.warning(f"{message} Later resets of this counter are not shown.")
+        else:
+            _logger.debug(message)
 
     # Handle counter reset - use max(0) for negative deltas
     total_delta = max(raw_delta, 0.0)

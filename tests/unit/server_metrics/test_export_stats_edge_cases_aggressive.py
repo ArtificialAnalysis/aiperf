@@ -719,6 +719,37 @@ class TestTimesliceEdgeCases:
 class TestCounterResetDetection:
     """Test counter reset detection and handling."""
 
+    def test_counter_reset_is_warned_about_once_for_a_counter(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The statistics are worked out again at every refresh, about once a second for a whole run.
+        from aiperf.server_metrics import export_stats
+
+        monkeypatch.setattr(
+            export_stats, "_warned_resets", export_stats._WarnedResets()
+        )
+        warnings: list[str] = []
+        monkeypatch.setattr(export_stats._logger, "warning", warnings.append)
+        ts = ServerMetricsTimeSeries()
+        add_counter_samples(ts, "requests", [1000.0, 500.0])
+        time_filter = make_time_filter(start_ns=0, end_ns=NANOS_PER_SECOND)
+
+        for _ in range(3):
+            _compute_counter_stats(
+                get_counter(ts, "requests"),
+                time_filter=time_filter,
+                labels={"endpoint": "/metrics"},
+            )
+        _compute_counter_stats(
+            get_counter(ts, "requests"),
+            time_filter=time_filter,
+            labels={"endpoint": "/v1/chat/completions"},
+        )
+
+        assert len(warnings) == 2
+        assert "/metrics" in warnings[0] and "not shown" in warnings[0]
+        assert "/v1/chat/completions" in warnings[1]
+
     def test_counter_reset_clamps_to_zero(self) -> None:
         """Test counter reset results in clamped zero delta."""
         ts = ServerMetricsTimeSeries()
