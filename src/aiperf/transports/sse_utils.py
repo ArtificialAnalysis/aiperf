@@ -16,9 +16,10 @@ _SSE_COMMENT_FIELD_NAME = "comment"
 _SSE_DATA_FIELD_NAME = "data"
 _SSE_ERROR_EVENT_VALUE = "error"
 _SSE_EVENT_FIELD_NAME = "event"
-# An error payload opens with its "error" key. Looking only this far keeps the test off the content of a reply.
+# An error payload opens with `{"error": ` or `{"object": "error"`. Looking only this far keeps the test off the
+# content of a reply.
 _ERROR_PAYLOAD_KEY = '"error"'
-_ERROR_PAYLOAD_KEY_WITHIN = 16
+_ERROR_PAYLOAD_KEY_WITHIN = 24
 
 
 class AsyncSSEStreamReader:
@@ -92,7 +93,8 @@ class AsyncSSEStreamReader:
         A server that has already answered 200 cannot change its status, so it reports a refused or failed request
         inside the stream, as ``data: {"error": {"message": ..., "code": 400}}``. SGLang refuses a prompt over its
         context length this way. Read as a reply with no content, such a request looked successful to the timing
-        side, and the server's reason was lost.
+        side, and the server's reason was lost. Some servers send the error object bare, as
+        ``data: {"object": "error", "message": ..., "code": 400}``.
         """
         if not data or _ERROR_PAYLOAD_KEY not in data[:_ERROR_PAYLOAD_KEY_WITHIN]:
             return
@@ -100,16 +102,18 @@ class AsyncSSEStreamReader:
             payload = orjson.loads(data)
         except orjson.JSONDecodeError:
             return
-        # A chunk that carries choices is a reply, whatever else it holds.
-        if not isinstance(payload, dict) or "choices" in payload:
+        if not isinstance(payload, dict):
             return
-        error = payload.get("error")
-        if not error:
+        if payload.get("object") == "error" and "choices" not in payload:
+            error = payload
+        elif len(payload) == 1 and payload.get("error"):
+            error = payload["error"]
+        else:
             return
         detail, code = error, None
         if isinstance(error, dict):
             detail, code = error.get("message") or error, error.get("code")
-        if isinstance(code, str) and code.isdigit():
+        if isinstance(code, str) and code.isascii() and code.isdigit():
             code = int(code)
         if (
             not isinstance(code, int)
