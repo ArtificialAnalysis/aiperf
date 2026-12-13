@@ -682,7 +682,11 @@ def test_check_first_token_wait_grades_the_longest_wait_after_each_lanes_first(
     )
 
 
-def ten_minute_wait(reply_tokens: float | None, reply_s: float | None) -> RunCheck:
+def ten_minute_wait(
+    reply_tokens: float | None,
+    reply_s: float | None,
+    tokens_per_second: float | None = None,
+) -> RunCheck:
     """The check on a run whose longest wait was 604.9 s, for a reply of the given tokens and time."""
     waits = FirstTokenWaits(
         longest_after_first_s=604.9,
@@ -691,7 +695,29 @@ def ten_minute_wait(reply_tokens: float | None, reply_s: float | None) -> RunChe
         over_flag=1,
         over_invalid=1,
     )
-    return check_first_token_wait(waits, DEFAULT_LEVELS["first_token_wait"])
+    return check_first_token_wait(
+        waits, DEFAULT_LEVELS["first_token_wait"], tokens_per_second=tokens_per_second
+    )
+
+
+def test_check_first_token_wait_whole_reply_that_takes_as_long_to_write_as_the_wait_accounts_for_it() -> (
+    None
+):
+    # As on a real run: 6,547 tokens at 7 tokens/s is over 15 minutes of writing, behind a 10-minute wait.
+    check = ten_minute_wait(reply_tokens=6547, reply_s=0.2, tokens_per_second=7)
+
+    assert "writing it takes about 935 s, which accounts for the wait" in check.detail
+    assert "an engine build that streams such replies would not show it" in check.detail
+
+
+def test_check_first_token_wait_whole_reply_written_in_seconds_does_not_explain_a_long_wait() -> (
+    None
+):
+    # As on another: the server stood still for minutes, then sent a reply whole that takes 11 s to write.
+    check = ten_minute_wait(reply_tokens=4924, reply_s=0.2, tokens_per_second=440)
+
+    assert "writing it takes about 11 s, so about 594 s of the wait was something else" in check.detail  # fmt: skip
+    assert "would not show" not in check.detail
 
 
 def test_check_first_token_wait_says_when_the_reply_after_the_longest_wait_arrived_whole() -> (
@@ -702,7 +728,8 @@ def test_check_first_token_wait_says_when_the_reply_after_the_longest_wait_arriv
 
     assert "carried 6,547 output tokens and took 200 ms from its first token to its end." in check.detail  # fmt: skip
     assert "That reply arrived whole, so the server had generated it before sending anything." in check.detail  # fmt: skip
-    assert "An engine build that streams such replies would not show this wait." in check.detail  # fmt: skip
+    # With no reply streamed in the run there is no speed to set the wait against.
+    assert "writing it takes" not in check.detail
     # Nothing reached the user for that long, so the wait fails as before.
     assert status_and_value(check) == (FAIL, approx(604.9))
 
