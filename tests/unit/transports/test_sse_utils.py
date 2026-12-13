@@ -707,6 +707,93 @@ class TestInspectMessageForError:
         assert exc_info.value.error_code == 502
 
 
+class TestErrorPayloadInTheStream:
+    """A server that has already answered 200 reports a refused or failed request as a data payload."""
+
+    # What SGLang 1.0.0 sends for a prompt over its context length, with stream: true.
+    SGLANG_REFUSAL = (
+        'data: {"error": {"object": "error", "message": "Input length (400005 tokens) exceeds the maximum '
+        "allowed length (369913 tokens). This model's maximum context length is 369913 tokens on this "
+        'server.", "type": "BAD_REQUEST", "param": null, "code": 400}}'
+    )
+
+    def test_sglang_refusal_for_length_raises_with_the_servers_message_and_code(
+        self, base_perf_ns: int
+    ) -> None:
+        message = SSEMessage.parse(self.SGLANG_REFUSAL, base_perf_ns)
+
+        with pytest.raises(SSEResponseError) as exc_info:
+            AsyncSSEStreamReader.inspect_message_for_error(message)
+
+        assert "maximum context length is 369913 tokens" in str(exc_info.value)
+        assert exc_info.value.error_code == 400
+
+    def test_refusal_for_length_is_recognised_as_a_context_overflow(
+        self, base_perf_ns: int
+    ) -> None:
+        from aiperf.common.models import ErrorDetails
+        from aiperf.common.scenario.context_overflow import (
+            is_context_overflow_response,
+        )
+
+        message = SSEMessage.parse(self.SGLANG_REFUSAL, base_perf_ns)
+        with pytest.raises(SSEResponseError) as exc_info:
+            AsyncSSEStreamReader.inspect_message_for_error(message)
+
+        # Both sides read the request's error text: the records from the details, the timing from its string.
+        error = ErrorDetails.from_exception(exc_info.value)
+        assert error.code == 400
+        assert is_context_overflow_response(body=error.message)
+        assert is_context_overflow_response(body=str(error))
+
+    @pytest.mark.parametrize(
+        "raw_message,expected_text,expected_code",
+        [
+            param('data: {"error": {"message": "CUDA out of memory", "type": "InternalServerError", "code": 500}}', "CUDA out of memory", 500, id="server-error-mid-stream"),
+            param('data: {"error": {"message": "Rate limited", "code": "429"}}', "Rate limited", 429, id="code-as-a-digit-string"),
+            param('data: {"error": {"message": "Too long", "code": "context_length_exceeded"}}', "Too long", 502, id="code-as-a-name"),
+            param('data: {"error": {"message": "No code"}}', "No code", 502, id="no-code"),
+            param('data: {"error": "plain text"}', "plain text", 502, id="error-as-a-string"),
+            param('data: { "error": {"message": "Spaced", "code": 400}}', "Spaced", 400, id="space-before-the-key"),
+            param('id: 7\ndata: {"error": {"message": "With an id", "code": 400}}', "With an id", 400, id="beside-another-field"),
+        ],
+    )  # fmt: skip
+    def test_error_payload_raises(
+        self,
+        raw_message: str,
+        expected_text: str,
+        expected_code: int,
+        base_perf_ns: int,
+    ) -> None:
+        message = SSEMessage.parse(raw_message, base_perf_ns)
+
+        with pytest.raises(SSEResponseError) as exc_info:
+            AsyncSSEStreamReader.inspect_message_for_error(message)
+
+        assert expected_text in str(exc_info.value)
+        assert exc_info.value.error_code == expected_code
+
+    @pytest.mark.parametrize(
+        "raw_message",
+        [
+            param('data: {"id":"c1","choices":[{"delta":{"content":"the \\"error\\" was mine"}}]}', id="the-word-in-a-reply"),
+            param('data: {"error":null,"id":"c1","choices":[{"delta":{"content":"hi"}}]}', id="null-error-on-a-chunk"),
+            param('data: {"error":{"message":"odd"},"choices":[{"delta":{"content":"hi"}}]}', id="error-beside-choices"),
+            param('data: {"error": {"message": "cut off', id="not-json"),
+            param('data: {"errors_seen": 0}', id="another-key"),
+            param('data: ["error"]', id="a-list"),
+            param("data: [DONE]", id="done"),
+            param('data: {"id":"c1","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1}}', id="usage-chunk"),
+        ],
+    )  # fmt: skip
+    def test_reply_chunks_pass_through(
+        self, raw_message: str, base_perf_ns: int
+    ) -> None:
+        message = SSEMessage.parse(raw_message, base_perf_ns)
+
+        AsyncSSEStreamReader.inspect_message_for_error(message)
+
+
 @pytest.fixture
 def create_mock_sse_iterator():
     """Factory fixture for creating mock SSE async iterators."""

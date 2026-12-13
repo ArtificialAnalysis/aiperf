@@ -5,6 +5,8 @@
 import time
 from collections.abc import AsyncIterator
 
+import orjson
+
 from aiperf.common.aiperf_logger import AIPerfLogger
 from aiperf.common.exceptions import SSEResponseError
 from aiperf.common.models import SSEMessage
@@ -14,6 +16,9 @@ _SSE_COMMENT_FIELD_NAME = "comment"
 _SSE_DATA_FIELD_NAME = "data"
 _SSE_ERROR_EVENT_VALUE = "error"
 _SSE_EVENT_FIELD_NAME = "event"
+# An error payload opens with its "error" key. Looking only this far keeps the test off the content of a reply.
+_ERROR_PAYLOAD_KEY = '"error"'
+_ERROR_PAYLOAD_KEY_WITHIN = 16
 
 
 class AsyncSSEStreamReader:
@@ -81,16 +86,54 @@ class AsyncSSEStreamReader:
         return messages
 
     @staticmethod
-    def inspect_message_for_error(message: SSEMessage):
-        """Check if the message contains an error event packet and raise an SSEResponseError if so.
+    def _raise_for_error_payload(data: str | None) -> None:
+        """Raise an SSEResponseError when a data payload is an error object and nothing else.
 
-        If so, look for any comment field and raise an SSEResponseError
-        with that comment as the error message, otherwise use the full message.
+        A server that has already answered 200 cannot change its status, so it reports a refused or failed request
+        inside the stream, as ``data: {"error": {"message": ..., "code": 400}}``. SGLang refuses a prompt over its
+        context length this way. Read as a reply with no content, such a request looked successful to the timing
+        side, and the server's reason was lost.
+        """
+        if not data or _ERROR_PAYLOAD_KEY not in data[:_ERROR_PAYLOAD_KEY_WITHIN]:
+            return
+        try:
+            payload = orjson.loads(data)
+        except orjson.JSONDecodeError:
+            return
+        # A chunk that carries choices is a reply, whatever else it holds.
+        if not isinstance(payload, dict) or "choices" in payload:
+            return
+        error = payload.get("error")
+        if not error:
+            return
+        detail, code = error, None
+        if isinstance(error, dict):
+            detail, code = error.get("message") or error, error.get("code")
+        if isinstance(code, str) and code.isdigit():
+            code = int(code)
+        if (
+            not isinstance(code, int)
+            or isinstance(code, bool)
+            or not 400 <= code <= 599
+        ):
+            code = 502
+        raise SSEResponseError(
+            f"Error occurred in SSE response: {detail}", error_code=code
+        )
+
+    @staticmethod
+    def inspect_message_for_error(message: SSEMessage):
+        """Check if the message reports an error and raise an SSEResponseError if so.
+
+        An error is an ``event: error`` packet, or a data payload that is an error object and nothing else. For
+        the event, look for any comment field and raise with that comment as the error message, otherwise use the
+        full message.
         """
         if (
             len(message.packets) == 1
             and message.packets[0].name == _SSE_DATA_FIELD_NAME
         ):
+            AsyncSSEStreamReader._raise_for_error_payload(message.packets[0].value)
             return
 
         has_error_event = any(
@@ -113,6 +156,10 @@ class AsyncSSEStreamReader:
             raise SSEResponseError(
                 f"Error occurred in SSE response: {error_message}", error_code=502
             )
+
+        for packet in message.packets:
+            if packet.name == _SSE_DATA_FIELD_NAME:
+                AsyncSSEStreamReader._raise_for_error_payload(packet.value)
 
     async def __aiter__(self) -> AsyncIterator[SSEMessage]:
         """Iterate over the SSE stream in a performant manner and yield parsed SSE messages as they arrive."""
