@@ -760,6 +760,9 @@ class TestErrorPayloadInTheStream:
             param('data: {"object":"error","message":"Bare and compact","code":503}', "Bare and compact", 503, id="bare-error-object-compact"),
             param('data: {"error": {"message": "Odd digit", "code": "\u00b2"}}', "Odd digit", 502, id="code-as-a-non-ascii-digit"),
             param('data: {"error": {"message": "", "type": "x"}}', "type", 502, id="empty-message-shows-the-object"),
+            param('data: {"error": {"message": "With usage", "code": 400}, "usage": {"prompt_tokens": 1}}', "With usage", 400, id="error-beside-usage"),
+            param('data: {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}', "Overloaded", 502, id="anthropic-error-without-its-event-line"),
+            param('data: {"error": {"message": "Then an id", "code": 500}, "id": "c1", "model": "m"}', "Then an id", 500, id="error-then-an-id"),
         ],
     )  # fmt: skip
     def test_error_payload_raises(
@@ -788,6 +791,8 @@ class TestErrorPayloadInTheStream:
             param('data: {"object":"error","choices":[{"delta":{"content":"hi"}}]}', id="object-named-error-with-choices"),
             param('data: {"error": {"message": "cut off', id="not-json"),
             param('data: {"errors_seen": 0}', id="another-key"),
+            # Only a payload that opens with its error is looked at: the test must cost a reply chunk nothing.
+            param('data: {"id": "c1", "object": "chat.completion.chunk", "error": {"message": "late", "code": 500}}', id="error-after-other-fields"),
             param('data: ["error"]', id="a-list"),
             param("data: [DONE]", id="done"),
             param('data: {"id":"c1","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1}}', id="usage-chunk"),
