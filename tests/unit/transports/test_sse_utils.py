@@ -756,6 +756,10 @@ class TestErrorPayloadInTheStream:
             param('data: {"error": "plain text"}', "plain text", 502, id="error-as-a-string"),
             param('data: { "error": {"message": "Spaced", "code": 400}}', "Spaced", 400, id="space-before-the-key"),
             param('id: 7\ndata: {"error": {"message": "With an id", "code": 400}}', "With an id", 400, id="beside-another-field"),
+            param('data: {"object": "error", "message": "Bare error object", "type": "BadRequestError", "param": null, "code": 400}', "Bare error object", 400, id="bare-error-object"),
+            param('data: {"object":"error","message":"Bare and compact","code":503}', "Bare and compact", 503, id="bare-error-object-compact"),
+            param('data: {"error": {"message": "Odd digit", "code": "\u00b2"}}', "Odd digit", 502, id="code-as-a-non-ascii-digit"),
+            param('data: {"error": {"message": "", "type": "x"}}', "type", 502, id="empty-message-shows-the-object"),
         ],
     )  # fmt: skip
     def test_error_payload_raises(
@@ -779,6 +783,9 @@ class TestErrorPayloadInTheStream:
             param('data: {"id":"c1","choices":[{"delta":{"content":"the \\"error\\" was mine"}}]}', id="the-word-in-a-reply"),
             param('data: {"error":null,"id":"c1","choices":[{"delta":{"content":"hi"}}]}', id="null-error-on-a-chunk"),
             param('data: {"error":{"message":"odd"},"choices":[{"delta":{"content":"hi"}}]}', id="error-beside-choices"),
+            param('data: {"error":{"message":"odd"},"output":[{"type":"text","text":"hi"}]}', id="error-beside-another-key"),
+            param('data: {"error": true, "delta": "hi"}', id="error-flag-beside-content"),
+            param('data: {"object":"error","choices":[{"delta":{"content":"hi"}}]}', id="object-named-error-with-choices"),
             param('data: {"error": {"message": "cut off', id="not-json"),
             param('data: {"errors_seen": 0}', id="another-key"),
             param('data: ["error"]', id="a-list"),
