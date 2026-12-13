@@ -10,6 +10,7 @@ from aiperf.exporters.aggregate.aggregate_base_exporter import (
     RUN_CANCELLED_REASON,
     _build_run_metadata_dict,
     compute_submission_outcome,
+    responses_for_overflow_rate,
 )
 
 
@@ -115,6 +116,31 @@ def test_overflow_rate_boundary_without_double_count() -> None:
     )
     assert valid_inflated is True
     assert reasons_inflated == []
+
+
+def test_overflow_rate_of_a_run_with_a_per_request_file_is_over_every_request_it_sent() -> (
+    None
+):
+    """43 overflows among 5,827 requests, of which 2,220 were measured: 0.74% of what was sent, not 1.94%."""
+    over_all = responses_for_overflow_rate(measured_responses=2_220, request_rows=5_827)
+    valid, reasons = compute_submission_outcome(
+        scenario_name="agentperf-v2",
+        validator_submission_valid=True,
+        total_responses=over_all,
+        context_overflow_count=43,
+    )
+
+    assert over_all == 5_827
+    assert (valid, reasons) == (True, [])
+
+
+def test_overflow_rate_of_a_run_with_no_per_request_count_is_over_its_measured_responses() -> (
+    None
+):
+    assert (
+        responses_for_overflow_rate(measured_responses=2_220, request_rows=None)
+        == 2_220
+    )
 
 
 def test_compute_submission_outcome_run_stopped_early_is_invalid_with_reason() -> None:

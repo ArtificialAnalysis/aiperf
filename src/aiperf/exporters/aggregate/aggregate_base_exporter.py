@@ -66,6 +66,18 @@ def _build_run_metadata_dict(
     return md
 
 
+def responses_for_overflow_rate(
+    *, measured_responses: int, request_rows: int | None
+) -> int:
+    """The responses a run's context overflows are counted against.
+
+    A scenario that writes every request it sent to the per-request file counts its overflows on all of them,
+    measured or not, so its rate is over those rows. Against only the measured requests the rate came out too
+    high, by the share of requests sent for load.
+    """
+    return request_rows if request_rows else measured_responses
+
+
 def compute_submission_outcome(
     *,
     scenario_name: str | None,
