@@ -486,6 +486,20 @@ def _pooled_spec_decode_histogram(
     return populated[0] if populated else None
 
 
+def processed_line(valid: int, refused: int, errors: int, total: int) -> str:
+    """The closing count of a phase's requests.
+
+    A request refused as too long for the context is counted with the valid ones, so that it does not trip the
+    failed-request threshold. It got no reply, and a loop's results count it as failed: the line names it apart.
+    """
+    if not refused:
+        return f"Processed {valid} valid requests and {errors} errors ({total} total)."
+    return (
+        f"Processed {valid - refused} valid requests, {refused} refused as too long for the context, "
+        f"and {errors} errors ({total} total)."
+    )
+
+
 def overflow_record_writer(
     scenario_name: str | None,
     stream_exporters: dict[StreamExporterType, StreamExporterProtocol],
@@ -1263,9 +1277,13 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             if phase == CreditPhase.PROFILING
             else self._records_tracker.create_stats_for_phase(phase)
         )
+        refused = self._skipped_context_overflow_counts_by_phase.get(phase, 0)
         self.info(
-            lambda: (
-                f"Processed {phase_stats.success_records} valid requests and {phase_stats.error_records} errors ({phase_stats.total_records} total)."
+            lambda: processed_line(
+                phase_stats.success_records,
+                refused,
+                phase_stats.error_records,
+                phase_stats.total_records,
             )
         )
 
