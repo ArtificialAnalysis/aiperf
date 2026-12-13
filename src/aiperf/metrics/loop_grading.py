@@ -251,21 +251,25 @@ def check_looping_replies(
 
 
 def _settling_spans(
-    requests: list[RequestRow], replies: list[RequestRow], start_ns: int
+    requests: list[RequestRow], replies: list[RequestRow], start_ns: int, end_ns: int
 ) -> list[tuple[int, int]]:
-    """The settling time, as spans in order and apart: within SETTLING_LIMIT_SECONDS of ``start_ns``, the time in
-    which some lane's first measured reply was on its way, from its request's start to its end. A lane's first
-    measured reply is the one that started earliest.
+    """The settling time, as spans in order and apart, from ``start_ns`` to SETTLING_LIMIT_SECONDS after it or to
+    ``end_ns``, whichever is sooner. It is the time in which the run's output cannot be held against the rest:
+
+    - some lane's first measured reply was on its way, from its request's start to its end. A lane's first measured
+      reply is the one that started earliest;
+    - or fewer than half the lanes had yet sent a measured request: with most lanes still in a recorded pause,
+      under half the usual output is no collapse.
 
     A lane in a recorded pause is not waiting for the server: the time before its first measured request goes out
-    is not settling by that alone. A lane with measured requests and no measured reply makes it the whole limit,
+    is not settling by that alone. A lane with measured requests and no measured reply makes it the whole span,
     unless the server refused every one of them as too long, which is no wait for a reply. An older export whose
     rows name no lane cannot tell its users apart, so nothing is left out of it, as before this time was left out
     at all.
     """
     if any(row.lane is None for row in requests):
         return []
-    limit_ns = start_ns + SETTLING_LIMIT_SECONDS * NANOS_PER_SECOND
+    limit_ns = min(start_ns + SETTLING_LIMIT_SECONDS * NANOS_PER_SECOND, end_ns)
     first_reply: dict[int | None, RequestRow] = {}
     for row in sorted(replies, key=lambda row: (row.start_ns, row.end_ns)):
         first_reply.setdefault(row.lane, row)
@@ -273,11 +277,15 @@ def _settling_spans(
         row.measured and not row.context_overflow and row.lane not in first_reply
         for row in requests
     ):
-        return [(start_ns, limit_ns)]
+        return [(start_ns, limit_ns)] if limit_ns > start_ns else []
+    waits = [(row.start_ns, row.end_ns) for row in first_reply.values()]
     spans: list[tuple[int, int]] = []
     for from_ns, to_ns in sorted(
-        (max(row.start_ns, start_ns), min(row.end_ns, limit_ns))
-        for row in first_reply.values()
+        (max(from_ns, start_ns), min(to_ns, limit_ns))
+        for from_ns, to_ns in [
+            *waits,
+            (start_ns, _half_the_lanes_sending_ns(requests, start_ns)),
+        ]
     ):
         if to_ns <= from_ns:
             continue
@@ -286,6 +294,19 @@ def _settling_spans(
         else:
             spans.append((from_ns, to_ns))
     return spans
+
+
+def _half_the_lanes_sending_ns(requests: list[RequestRow], start_ns: int) -> int:
+    """When half the lanes with a measured request had sent their first; ``start_ns`` with no such lane."""
+    first_sent: dict[int | None, int] = {}
+    for row in requests:
+        if row.measured:
+            first_sent[row.lane] = min(
+                row.start_ns, first_sent.get(row.lane, row.start_ns)
+            )
+    if not first_sent:
+        return start_ns
+    return sorted(first_sent.values())[(len(first_sent) - 1) // 2]
 
 
 def _outside(from_ns: int, to_ns: int, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:  # fmt: skip
@@ -322,8 +343,9 @@ def _left_out(settling: list[tuple[int, int]], bins_dropped: int, bin_count: int
     if not left_out_ns:
         return ""
     note = (
-        f" {left_out_ns / NANOS_PER_SECOND:.3g} s of measuring were left out: the time, in the first "
-        f"{SETTLING_LIMIT_SECONDS} s, in which some user's first measured reply was on its way."
+        f" {left_out_ns / NANOS_PER_SECOND:.3g} s of measuring were left out, within its first "
+        f"{SETTLING_LIMIT_SECONDS} s: the time in which some user's first measured reply was on its way or fewer "
+        "than half the users had sent a measured request, and all of it when some user had no measured reply."
     )
     if bins_dropped == 1:
         note += (
@@ -369,8 +391,8 @@ def check_throughput_collapse(
     or a cancel ended it; otherwise they run from the first measured request's start to the last one's.
 
     The settling time is left out: in the first 15 minutes, the time in which some user's first measured reply was
-    on its way. A user that lost its cached history during the held start waits for the server to read it again,
-    and the low output of that time is not a collapse.
+    on its way, or fewer than half the users had sent a measured request. A user that lost its cached history
+    during the held start waits for the server to read it again, and the low output of that time is not a collapse.
     """
     if window is not None and window.ended_by in ("time", "cancel"):
         start_ns, end_ns = window.start_ns, window.end_ns
@@ -383,7 +405,7 @@ def check_throughput_collapse(
     bin_count = int((end_ns - start_ns + NANOS_PER_SECOND) // bin_ns)
     low_bins, detail = None, "Measuring lasted under two 5-minute bins."
     if bin_count >= 2:
-        settling = _settling_spans(requests, replies, start_ns)
+        settling = _settling_spans(requests, replies, start_ns, start_ns + bin_count * bin_ns)  # fmt: skip
         counted = _counted_bins(start_ns, bin_count, settling)
         detail = "Under two 5-minute bins were left to count."
         if len(counted) >= 2:

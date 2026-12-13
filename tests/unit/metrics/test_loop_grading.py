@@ -640,13 +640,49 @@ def test_check_throughput_collapse_bin_with_two_stretches_of_settling_is_taken_o
         *output_per_bin([600, 0, 600, 600, 600]),
         replace(reply(1, start_s=300, end_s=400), lane=0),
         replace(reply(1, start_s=500, end_s=550), lane=1),
+        # Two more users send as measuring starts, so half the users are at work from the first second.
+        first_measured_reply(2, end_s=1),
+        first_measured_reply(3, end_s=1),
     ]
 
     check = collapse_check(rows, window_s=1500)
 
     assert status_and_value(check) == (OK, 0)
     assert "0 of 5 bins" in check.detail
-    assert "150 s of measuring were left out" in check.detail
+    assert "151 s of measuring were left out" in check.detail
+
+
+def test_check_throughput_collapse_time_before_half_the_users_have_sent_a_measured_request_is_left_out() -> (
+    None
+):
+    # Four users: one sends as measuring starts, the others after recorded pauses of 200, 400 and 550 s, each
+    # answered in a second. With one user in four at work the first bin's output is low, and that is no collapse.
+    late = [replace(reply(1, start_s=at, end_s=at + 1), lane=lane) for lane, at in ((1, 200), (2, 400), (3, 550))]  # fmt: skip
+    rows = [*output_per_bin([300, 1000, 1000, 1000]), first_measured_reply(0, end_s=1), *late]  # fmt: skip
+
+    check = collapse_check(rows, window_s=1200)
+
+    # Half the users have sent by 200 s; under half of the first bin is left after that, so it is not counted.
+    assert status_and_value(check) == (OK, 0)
+    assert "0 of 3 bins" in check.detail
+    assert "1 of the 4 bins kept under half its time" in check.detail
+
+
+def test_check_throughput_collapse_settling_time_of_a_short_run_does_not_pass_its_bins() -> (
+    None
+):
+    # A run cut after 12 minutes, with a user that never got a measured reply: two bins, 600 s, and no more than
+    # that can have been left out.
+    rows = [
+        *output_per_bin([1000, 1000]),
+        first_measured_reply(0, end_s=1),
+        replace(reply(failed=True, start_s=0, end_s=700), lane=1),
+    ]
+
+    check = collapse_check(rows, window_s=720)
+
+    assert status_and_value(check) == (NOT_APPLICABLE, None)
+    assert "600 s of measuring were left out" in check.detail
 
 
 def test_check_throughput_collapse_under_two_bins_left_after_the_settling_time_is_not_applicable() -> (
