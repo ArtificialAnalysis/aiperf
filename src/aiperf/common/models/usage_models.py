@@ -123,6 +123,7 @@ class Usage(dict):
     ]
     REASONING_TOP_LEVEL_KEYS: ClassVar[list[str]] = [
         "thoughtsTokenCount",  # Gemini
+        "reasoning_tokens",  # SGLang; some builds send it only here
     ]
     TOOL_USE_PROMPT_KEYS: ClassVar[list[str]] = [
         "toolUsePromptTokenCount",  # Gemini
@@ -272,7 +273,8 @@ class Usage(dict):
         OpenAI/vLLM/DeepSeek nest these under
         completion_tokens_details.reasoning_tokens (or
         output_tokens_details.reasoning_tokens). Gemini surfaces them at the
-        top level as thoughtsTokenCount.
+        top level as thoughtsTokenCount, and SGLang as reasoning_tokens, which
+        some of its builds send only there.
         """
         nested = self._first_in_details(
             self.COMPLETION_DETAILS_KEYS, "reasoning_tokens"
