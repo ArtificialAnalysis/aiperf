@@ -100,6 +100,9 @@ def _sum_runtime_response_counts(results: list) -> tuple[int, int]:
     ``context_overflow_count`` metric. Missing metrics contribute 0.
     """
     from aiperf.common.finite import is_finite_value
+    from aiperf.exporters.aggregate.aggregate_base_exporter import (
+        responses_for_overflow_rate,
+    )
 
     def _avg(run, tag: str) -> int:
         m = run.summary_metrics.get(tag)
@@ -115,10 +118,31 @@ def _sum_runtime_response_counts(results: list) -> tuple[int, int]:
         overflow = _avg(run, "context_overflow_count")
         skipped = _avg(run, "skipped_context_overflow_count")
         context_overflow_count += overflow
-        total_responses += (
-            _avg(run, "request_count") + _avg(run, "error_request_count") + skipped
+        # As in each run's own results: a run that wrote every request takes its rate over those rows.
+        total_responses += responses_for_overflow_rate(
+            measured_responses=_avg(run, "request_count")
+            + _avg(run, "error_request_count")
+            + skipped,
+            request_rows=_request_rows(run),
         )
     return total_responses, context_overflow_count
+
+
+def _request_rows(run) -> int | None:
+    """The requests a run says it wrote to its per-request file; None when its results file gives no count."""
+    import orjson
+
+    directory = getattr(run, "artifacts_path", None)
+    if directory is None:
+        return None
+    try:
+        results = orjson.loads(
+            (Path(directory) / "profile_export_aiperf.json").read_bytes()
+        )
+    except (OSError, orjson.JSONDecodeError):
+        return None
+    rows = results.get("request_rows")
+    return rows if type(rows) is int else None
 
 
 def _runs_not_valid(results: list) -> list[str]:

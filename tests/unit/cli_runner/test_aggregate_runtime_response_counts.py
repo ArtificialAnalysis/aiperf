@@ -88,6 +88,35 @@ def test_sum_across_multiple_successful_runs() -> None:
     assert overflow == 4
 
 
+def test_sum_takes_a_run_that_wrote_every_request_over_those_rows(tmp_path) -> None:
+    """43 overflows among 5,827 requests, 2,220 of them measured: the aggregate's rate is over what was sent,
+    as each run's own is."""
+    run = _run(
+        success=True,
+        request_count=2_177,
+        context_overflow_count=43,
+        skipped_context_overflow_count=43,
+    ).model_copy(update={"artifacts_path": tmp_path})
+    (tmp_path / "profile_export_aiperf.json").write_text('{"request_rows": 5827}')
+
+    total_responses, overflow = _sum_runtime_response_counts([run])
+
+    assert (total_responses, overflow) == (5_827, 43)
+
+
+def test_sum_of_a_run_whose_results_give_no_row_count_is_over_its_measured_responses(
+    tmp_path,
+) -> None:
+    run = _run(success=True, request_count=100, error_request_count=5).model_copy(
+        update={"artifacts_path": tmp_path}
+    )
+    (tmp_path / "profile_export_aiperf.json").write_text("{}")
+
+    total_responses, _ = _sum_runtime_response_counts([run])
+
+    assert total_responses == 105
+
+
 def test_failed_runs_are_skipped() -> None:
     """A non-successful run contributes nothing to either total."""
     runs = [
