@@ -251,7 +251,7 @@ then the last replies. The start takes as long as the server needs to read every
 1 user and minutes from 16: on one GB300 tray, 8 minutes at 16 users and 24 at 64. A start near 30 minutes, or
 first-token waits of many minutes, says the server has too many users. A 10-minute trial run may end before
 measuring starts. Below 16 users, a run lasts as long as its slices take: on real servers, 1 to 4 hours at 1 user,
-about 2 hours at 4, and 80 minutes at 8.
+1 to 2 hours at 4, and 80 minutes at 8.
 
 Fewer users replay a shorter loop. `sets.dag.jsonl` starts with the shortest rung's sessions, and each longer rung adds
 sessions to the one before. The longest rung holds every session, and for some models a second copy of each, whose first
