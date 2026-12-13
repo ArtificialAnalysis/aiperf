@@ -198,8 +198,9 @@ neither is a request refused as too long for the context once the server has ans
 alive, and the refusal counts against the 1% limit instead.
 
 A server that is gone for a second or two does not stop a run: the requests it failed count against the 1% limit like
-any others. After a failed request, that user's next request waits at least 1 second, and no skip of idle time
-shortens that second, so a server that refuses every connection is not sent the rest of the loop at once.
+any others. After a failed request, the next request of the same session waits at least 1 second, and no skip of
+idle time shortens that second, so a server that refuses every connection is not sent the rest of the loop at once.
+A user's other sessions, its subagents, keep their own pace.
 
 Both rules are judged when a request fails, so a reply never stops a run: a server that rejects part of the first burst
 and then answers carries on. The rules stop applying once measuring has ended. A server that refuses every request,
