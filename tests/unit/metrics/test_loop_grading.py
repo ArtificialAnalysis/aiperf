@@ -678,6 +678,15 @@ def test_check_first_token_wait_reply_streamed_after_the_longest_wait_is_not_cal
     assert status_and_value(check) == (FAIL, approx(604.9))
 
 
+def test_check_first_token_wait_fast_streamed_reply_after_a_real_stall_is_not_called_whole() -> (
+    None
+):
+    # 300 tokens in 0.67 s is 450 tokens/s: a fast server streaming, not a reply held back.
+    check = ten_minute_wait(reply_tokens=300, reply_s=0.67)
+
+    assert "arrived whole" not in check.detail
+
+
 def test_check_first_token_wait_short_reply_is_not_called_whole() -> None:
     # A few tokens end within a second of the first however they are sent.
     check = ten_minute_wait(reply_tokens=12, reply_s=0.2)

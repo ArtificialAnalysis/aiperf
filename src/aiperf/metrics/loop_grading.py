@@ -45,9 +45,6 @@ SETTLING_LIMIT_SECONDS = 900
 BURST_MIN_TOKENS = 256
 BURST_TOKENS_PER_SECOND = 5000
 """A reply of BURST_MIN_TOKENS or more that arrives faster than this was held back and sent at once."""
-WHOLE_REPLY_MIN_TOKENS = 50
-WHOLE_REPLY_SECONDS = 1
-"""A reply of WHOLE_REPLY_MIN_TOKENS or more that ends within this long of its first token arrived whole."""
 
 DEFAULT_LEVELS: dict[str, CheckLevels] = {
     "output_vs_recorded": CheckLevels(flag_below=-15, flag_above=15, invalid_below=-20, invalid_above=30),
@@ -503,7 +500,8 @@ def _reply_after_longest_wait(waits: FirstTokenWaits) -> str:
         f" The reply after the longest wait carried {tokens:,.0f} output tokens and took {took} from its first "
         "token to its end."
     )
-    if tokens >= WHOLE_REPLY_MIN_TOKENS and reply_s < WHOLE_REPLY_SECONDS:
+    # As in burst_delivery: no server generates this fast, so the reply was held back and sent at once.
+    if tokens >= BURST_MIN_TOKENS and tokens > BURST_TOKENS_PER_SECOND * reply_s:
         note += (
             " That reply arrived whole, so the server had generated it before sending anything. An engine "
             "build that streams such replies would not show this wait."

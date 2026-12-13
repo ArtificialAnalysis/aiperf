@@ -109,8 +109,8 @@ class FirstTokenWaits(AIPerfBaseModel):
     )
     longest_after_first_reply_s: NonNegativeFloat | None = Field(
         default=None,
-        description="Seconds from that reply's first token to its end. A long reply that took under a second "
-        "arrived whole: the server had generated it before sending anything.",
+        description="Seconds from that reply's first token to its end. A long reply that came faster than any "
+        "server generates arrived whole: the server had generated it before sending anything.",
     )
     over_flag: NonNegativeInt = Field(
         default=0,
