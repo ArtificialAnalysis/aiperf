@@ -1135,9 +1135,6 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         self, message: RecordsMessage, phase: CreditPhase
     ) -> None:
         """Advance the records-side success counter for a skipped-overflow record."""
-        self._skipped_context_overflow_counts_by_phase[phase] = (
-            self._skipped_context_overflow_counts_by_phase.get(phase, 0) + 1
-        )
         if self._overflow_record_writer is not None:
             # As in _dispatch_record, a failed write must not skip the count below.
             results = await asyncio.gather(
@@ -1156,6 +1153,10 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         # Intentional skip: count as success so --failed-request-threshold and
         # console error counts stay honest. message.error (if any) describes
         # the overflow classification, not a failed request.
+        # Both counts move together, after the write: the refused are taken from the successes.
+        self._skipped_context_overflow_counts_by_phase[phase] = (
+            self._skipped_context_overflow_counts_by_phase.get(phase, 0) + 1
+        )
         self._records_tracker.update_from_request(message.metadata, None)
         if (
             phase in self._complete_credit_phases
