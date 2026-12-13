@@ -553,8 +553,10 @@ def _time_to_write(tokens: float, wait_s: float | None, tokens_per_second: float
     if not tokens_per_second or wait_s is None:
         return ""
     writing_s = tokens / tokens_per_second
-    took = f" At this run's {tokens_per_second:,.0f} tokens/s, writing it takes about {writing_s:,.0f} s"
-    if wait_s <= 2 * writing_s:
+    speed = f"{tokens_per_second:,.0f}" if tokens_per_second >= 10 else f"{tokens_per_second:,.1f}"  # fmt: skip
+    took = f" At this run's {speed} tokens/s, writing it takes about {writing_s:,.0f} s"
+    # The speed is the run's, not this reply's own, so a quarter over it still counts as the writing.
+    if wait_s <= 1.25 * writing_s:
         return f"{took}, which accounts for the wait: an engine build that streams such replies would not show it."
     return (
         f"{took}, so about {wait_s - writing_s:,.0f} s of the wait was something else."

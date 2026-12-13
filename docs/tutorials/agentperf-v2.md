@@ -62,7 +62,8 @@ While it runs, aiperf also keeps a copy of the dataset in the system's temporary
 
 To stop a run, press Ctrl-C once, or send the client one interrupt signal. It cancels the requests in flight and writes
 its results, as an invalid submission with `run_cancelled`, even when no request was measured yet. It exits with code
-0 after an interrupt, so read `submission_valid`, not the exit code. A second interrupt, more than a second after the
+0 after an interrupt, or with 1 when every request that had ended by then had failed, so read `submission_valid`,
+not the exit code. A second interrupt, more than a second after the
 first, kills the run before anything is written.
 
 ## The dataset
