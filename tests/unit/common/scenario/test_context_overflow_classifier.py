@@ -28,6 +28,12 @@ from aiperf.common.scenario import is_context_overflow_response
         ),
         # vLLM-style flat detail body. No nested error.message but raw text matches.
         ('{"detail": "Prompt is too long: 12345 > 4096"}', True),
+        # vLLM, for a request whose output cap alone is over the server's context.
+        (
+            '{"error": {"message": "max_completion_tokens=67704 cannot be greater than max_model_len=65536. '
+            'Please request fewer output tokens.", "type": "BadRequestError", "code": 400}}',
+            True,
+        ),
         # JSON with a string-shaped error field.
         ('{"error": "context length too big"}', True),
         # No match -- unrelated server error.

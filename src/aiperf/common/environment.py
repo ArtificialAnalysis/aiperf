@@ -134,6 +134,8 @@ class _AgentXSettings(BaseSettings):
             "maximum context",
             "context_length_exceeded",
             "prompt is too long",
+            # vLLM, for a request whose output cap alone is over the server's context.
+            "max_model_len",
         ],
         description="Case-insensitive substring allowlist used to classify a "
         "server error response as a context-overflow event. Matched against "
