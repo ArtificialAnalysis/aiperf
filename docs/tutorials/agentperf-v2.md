@@ -144,11 +144,13 @@ published datasets does either. Your server must accept a cap of up to 131,072, 
 come to about 900,000 tokens: a server whose own output limit is lower cuts the longest replies short, which the cap
 checks count.
 
-Set the server's context length yourself, to the model's full length: `--max-model-len` on vLLM, `--context-length`
-on SGLang. A server left to choose may choose less. SGLang, started with no `--context-length` on a box of eight
-B200s, set 369,913 tokens, which is under the longest prompts of the 16-user rung. A request the server refuses as
-too long is a failed request. Its session goes on, so every later turn that is also too long is sent, refused and
-counted as failed too, and a run with more than 1% of its requests failed is invalid.
+Check in the server's log the longest prompt it will take, before you run. Two numbers set it. One is the context
+length, which must be the model's full length: `--max-model-len` on vLLM, `--context-length` on SGLang. The other is
+the room in the server's cache, which must hold one whole prompt. SGLang on a box of eight B200s logged
+`context_len=1048576` and `max_total_num_tokens=369920`, and refused every prompt over 369,913 tokens, which is under
+the longest prompts of the 16-user rung: it needed more room for its cache, not a longer context. A request the
+server refuses as too long is a failed request. Its session goes on, so every later turn that is also too long is
+sent, refused and counted as failed too, and a run with more than 1% of its requests failed is invalid.
 
 Your server must reason as the recording did, or replies come out much shorter: if it needs another switch to think,
 pass it with `--extra-inputs`. For DeepSeek V4.1 Flash on SGLang that is
