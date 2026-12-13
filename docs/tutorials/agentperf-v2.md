@@ -13,8 +13,13 @@ is the server's own.
 
 You need an OpenAI-compatible server and access to the dataset on Hugging Face, which is granted on request at
 https://huggingface.co/datasets/ArtificialAnalysis/agentperf-v2. Set `HF_TOKEN` to a token of the account that has access.
+aiperf runs on Python 3.11, 3.12 or 3.13; `uv sync` picks one of them.
 
-This runs one point, 16 users against a server of Kimi K3.1 Pro:
+Before a long run, check your server against [Running a point](#running-a-point): the cap and the prompt size it
+must accept, and the token counts it must report.
+
+This runs one point, 16 users against a server of Kimi K3.1 Pro. Set `url` to your server's address, and `served` to
+the name your server gives the model:
 
 ```bash
 git clone https://github.com/ArtificialAnalysis/aiperf.git
@@ -22,16 +27,18 @@ cd aiperf
 git checkout agentperf-v2
 uv sync
 
-model=kimi-k3.1-pro
+model=kimi-k3.1-pro    # the model's folder in the dataset
 users=16
+url=localhost:8000
+served=kimi-k3.1-pro   # the name your server gives the model
 
 AIPERF_HTTP_TCP_USER_TIMEOUT=900000 \
 uv run aiperf profile \
     --scenario agentperf-v2 \
     --public-dataset agentperf_v2 \
     --hf-subset $model/sets \
-    --url localhost:8000 \
-    --model <served model name> \
+    --url $url \
+    --model $served \
     --endpoint-type chat \
     --tokenizer builtin \
     --use-server-token-count \
@@ -41,11 +48,27 @@ uv run aiperf profile \
     --artifact-dir results/$model-c$users
 ```
 
+The run writes its files to `results/$model-c$users/`:
+
+| File | What it holds |
+| --- | --- |
+| `profile_export_aiperf.json` | The results and the verdict. |
+| `profile_export.jsonl` | One row per request. |
+| `logs/aiperf.log` | The log. The `Loop:` lines quoted on this page are here, not on the screen. |
+| `inputs.json` | Every request body: about 580 MB for DeepSeek. |
+
+While it runs, aiperf also keeps a copy of the dataset in the system's temporary folder, of about the same size.
+
+To stop a run, press Ctrl-C once, or send the client one interrupt signal. It cancels the requests in flight and writes
+its results, as an invalid submission with `run_cancelled`. A second interrupt, more than a second after the first,
+kills the run before anything is written.
+
 ## The dataset
 
 The dataset has one folder per model: `deepseek-v4.1-flash-1017`, `kimi-k3.1-pro`, `ergo` and `minimax-m4`. The
 client has no settings file for `minimax-m4` yet, so a run of it is not a valid submission. Use the recordings of the
-model your server is serving. Each folder holds three files:
+model your server is serving. The repository's other folders hold only a `public.dag.jsonl` and cannot be run. Each
+of the four folders holds three files:
 
 | File | What it holds |
 | --- | --- |
@@ -104,32 +127,37 @@ streaming. Any other field is refused in the same way, unless `--unsafe-override
 `chat`, and so is `--inter-turn-delay-cap-seconds`: the recorded pauses are replayed as they were.
 
 The recording also sets what is sent and when. These are refused in the same way, because each changes one or the
-other: `--system-prompt`, `--request-cancellation-rate`, any warmup flag, `--concurrency-ramp-duration`,
+other: `--system-prompt`, `--request-cancellation-rate`, the flags that start a warmup (`--warmup-request-count`,
+`--warmup-duration`, `--num-warmup-sessions` and `--agentic-cache-warmup-duration`), `--concurrency-ramp-duration`,
 `--request-count` and `--conversation-num`.
 
 The run must write its per-request file, `profile_export.jsonl`, because its figures are worked out from that file. So
 `--export-level summary` is refused in the same way. It must also pass `--use-server-token-count`: reply length and the
 cap checks compare each reply with a token count that the recording's server made.
 
-Each request carries the recording's reasoning settings and the `max_tokens` written on its turn in the dataset. The
-model's settings file gives the most any turn may ask for, `max_output_tokens`: a turn that asks for more is sent with
-that, and a dataset with a turn that names no cap is refused. No turn of the published datasets does either. Your
-server must accept a `max_tokens` of up to 131,072, and a prompt and cap that together come to about 900,000 tokens:
-a server whose own output limit is lower cuts the longest replies short, which the cap checks count.
+Each request carries the recording's reasoning settings and the cap written as `max_tokens` on its turn in the
+dataset. On the wire the cap is `max_completion_tokens`, the current OpenAI name, and the request has no `max_tokens`
+field. SGLang, vLLM and Dynamo apply it. For a server that reads only `max_tokens`, pass `--use-legacy-max-tokens`.
+The model's settings file gives the most any turn may ask for, `max_output_tokens`: a turn that asks for more is sent
+with that, and a run held to a model's settings refuses a dataset with a turn that names no cap. No turn of the
+published datasets does either. Your server must accept a cap of up to 131,072, and a prompt and cap that together
+come to about 900,000 tokens: a server whose own output limit is lower cuts the longest replies short, which the cap
+checks count.
 
 Your server must reason as the recording did, or replies come out much shorter: if it needs another switch to think,
 pass it with `--extra-inputs`. For DeepSeek V4.1 Flash on SGLang that is
 `--extra-inputs '{"chat_template_kwargs": {"thinking": true, "reasoning_effort": "max"}}'`. Where a
 recording's turns set `chat_template_kwargs` themselves, as every Ergo turn does, the recording's whole value is sent
-and yours is not; aiperf warns of this when it loads the dataset. Your server must also report its token counts in
-the usage of each reply: the reasoning count as `completion_tokens_details.reasoning_tokens`, which vLLM reports only
-with `--reasoning-parser`, and cached tokens for the cache results to appear, for example `--enable-cache-report` on
-SGLang.
+and yours is not; aiperf warns of this in the log when it loads the dataset. Your server must also report its token
+counts in the usage of each reply: the reasoning count as `completion_tokens_details.reasoning_tokens`, which vLLM
+reports only with `--reasoning-parser`, or as `reasoning_tokens` at the top level of the usage, as SGLang sends it;
+and cached tokens for the cache results to appear, for example `--enable-cache-report` on SGLang.
 
 ## What a run does
 
 The sessions of the rung for `N` users sit end to end on one timeline, which is the loop. The users are spaced evenly
-along it, and each replays the stretch up to the next user, which is its slice.
+along it, and each replays the stretch up to the next user, which is its slice. The log and the files call a user a
+lane.
 
 | Stage | What happens | Measured |
 | --- | --- | --- |
@@ -153,7 +181,8 @@ that reach `--request-timeout-seconds`. Requests that aiperf cancels when it sto
 Both rules are judged when a request fails, so a reply never stops a run: a server that rejects part of the first burst
 and then answers carries on. The rules stop applying once measuring has ended. A server that refuses every request,
 as for a request field it does not accept, is stopped in the same way, so the stop's `detail` carries the last error
-the server gave. After a stop, aiperf waits 10 seconds for the requests it cancelled and then writes the results.
+the server gave. After a stop, aiperf waits up to 10 seconds for the requests it cancelled and then writes the
+results.
 
 Your server's and router's own time limits decide whether a slow start shows as long waits or as failed requests, so
 state them with each submission: for example a router's request timeout, or the timeouts between prefill and decode
@@ -201,7 +230,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
 - `first_token_waits` in `profile_export_aiperf.json` holds the longest wait for a first token: `longest_s` over every
   request, and `longest_after_first_s` over the requests after each user's first reply, which the `first_token_wait`
   check grades. A user's first request carries its whole history and is sent with every other user's, so it is left
-  out of the check, as is one sent again because the first failed.
+  out of the check, as is one sent again because the first failed. `over_flag` and `over_invalid` count the waits
+  past the check's two levels.
 - `aiperf grade <artifact dir>` grades a run again from `profile_export.jsonl` and `profile_export_aiperf.json`. It
   prints pooled speed, the waits, the run checks and whether the run is a valid submission. The run grades itself
   the same way, from the same file, so the two agree.
@@ -209,15 +239,19 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
     `acceptance_length`, and any reason that is not a failed check or a stop. A stop is read from `run_stop`.
   - A check the saved file cannot support, such as looping on an export from before each capped reply's compression
     was written, stays as the run graded it, and its detail says so.
-  - `graded_with` names the model whose levels graded the run. A run made from a file of your own names no model:
-    pass `--model`, such as `--model kimi-k3.1-pro`, or it is graded with the default levels and is not valid.
+  - `graded_with` names the model whose levels graded the run, and says whether they are that model's or the
+    defaults. A run made from a file of your own names no model: pass `--model`, such as `--model kimi-k3.1-pro`, to
+    grade it with that model's levels. It stays an invalid submission either way. A name that has no settings file is
+    graded with the default levels, without an error.
   - It exits with code 0 whatever the verdict, so read `submission_valid` from its output.
 - `loop_run` in `profile_export_aiperf.json` holds what the figures need besides the per-request records: `lanes`, the
   number of users; `slice_turns`, how many of the loop's turns each user sends inside its slice, and
   `slice_turns_before_measuring`, how many of those went out before measuring started; `window`, when measuring
   started and ended (`start_ns`, `end_ns`, as Unix time in nanoseconds) and what ended it (`ended_by`: `time`,
   `slices`, `stop` or `run_limit`); and `idle_skips`, each stretch of idle time the run skipped, as a time and the
-  seconds skipped.
+  seconds skipped. The slices sum to one less than the rung's `rung_requests`: the turn on the seam where the loop's
+  end meets its start is in no slice. A run you interrupted has no `loop_run`, `window_throughput` or
+  `measuring_start_s`.
 - `run_stop` in `profile_export_aiperf.json` is present when the run was stopped before its end, with a `reason` and a
   `detail`. A stopped run is an invalid submission, with `run_stopped:<reason>` in
   `metadata.submission_invalid_reasons`. The reasons are `first_reply_cap`, `dead_server` and `run_limit`. `run_limit`
@@ -227,18 +261,19 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   it stopped the run has no row. Requests with `outside_slice: true` were sent for load, or before measuring started:
   they are in the all-traffic figures and not in the others. Measured requests carry `slice_lane`. Every request
   carries `lane`, the user that
-  sent it, numbered from 0. Each request's `metadata` also carries `reply_end`, the `max_tokens` it was sent with and
-  the server's `finish_reason`, and `recorded_tokens`, the recorded prompt and reply token counts of its turn.
+  sent it, numbered from 0. Each request's `metadata` also carries `reply_end`, which holds the `max_tokens` it was
+  sent with and the server's `finish_reason`, and `recorded_tokens`, the recorded prompt and reply token counts of
+  its turn.
 - A request that overflowed the server's context is in `profile_export.jsonl` with `context_overflow_skip: true` and
   its error. It counts in the `failed_requests` check and the overflow rate. Its waiting counts in pooled speed, as
   any failed request's does, and it is in no latency or token figure.
 - `profile_export_aiperf.json` names exactly what ran. `metadata.dataset` gives the file, the commit of the dataset repo it
-  came from (`hf_revision`) and the file's `file_sha256`. `metadata.aiperf_git_commit` gives aiperf's commit when it runs
+  came from (`hf_revision`) and the file's `file_sha256`; a run from a file of your own has no `metadata.dataset`. `metadata.aiperf_git_commit` gives aiperf's commit when it runs
   from a git checkout, ending in `-dirty` when the checkout has local edits. `metadata.model_settings` gives the model
   whose settings the run was held to, the `file_sha256` of that settings file, the `sampling` values the run sent and
   `max_output_tokens`.
 
-The log shows how a run ended. `Loop: measured for 3600 s` means measuring stopped at 60 minutes; the warning
+The log, `logs/aiperf.log` in the artifact directory, shows how a run ended. `Loop: measured for 3600 s` means measuring stopped at 60 minutes; the warning
 `Loop: stopped with ... slices unfinished` that follows it is expected. `Loop: lane ... passed its slice, 0 left` means
 every user finished its slice first. Below 16 users, only the second should appear. If neither appears, the run was
 stopped before measuring was whole. `Loop: the run reached its own limit` means `--benchmark-duration` came first:
@@ -276,7 +311,7 @@ holds another number.
 | `replies_at_cap` | Share of measured replies that ran until their cap. Graded only with 3 or more capped replies. | > 0.3% (Kimi: > 0.05%) | > 1% (Kimi: > 0.25%) |
 | `output_in_capped_replies` | Share of output tokens in replies that ran until their cap. Graded only with 3 or more capped replies. | > 5% | > 10% |
 | `looping_replies` | Share of measured replies that ran until their cap and whose text zlib shrinks by more than 80%, which marks a loop. | any | > 0.5% |
-| `throughput_collapse` | 5-minute bins of output throughput, counting every request in flight, under half the median bin. | 1 bin | 3 or more bins |
+| `throughput_collapse` | 5-minute bins of output throughput, counting every request in flight, under half the median bin. | 1 or 2 bins | 3 or more bins |
 | `time_after_last_content` | Share of measured request time after the last chunk with content. | > 2% | > 10% |
 | `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the measured requests. | beyond ±1% | beyond ±3% |
 | `burst_delivery` | Share of measured replies of 256 tokens or more that arrived faster than 5,000 tokens/s, from the first token to the last content chunk. A server that holds replies back and sends each whole reads 100%. | > 10% | > 50% |
@@ -313,7 +348,8 @@ Two outputs help explain a failed check:
   counts the capped replies whose recorded reply reached `max_tokens` too, and where the capped replies were cut off:
   in reasoning, the answer or a tool call. Lengths that match the recording up to the 90th percentile mean the server
   reasons like the recorded model, and capped replies come from its run-to-run variation.
-- `profile_export_capped_replies.jsonl` has one line per reply that ran until its cap, measured or not: its turn,
+- `profile_export_capped_replies.jsonl`, written only when some reply ran until its cap, has one line per such reply,
+  measured or not: its turn,
   `max_tokens`, output and reasoning tokens, the recorded reply length, `finish_reason`, where it was cut off, how much
   zlib shrinks its text, and the last 2,000 characters of its text. Read it to tell long reasoning from a loop.
 
