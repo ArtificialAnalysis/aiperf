@@ -17,7 +17,7 @@ aiperf runs on Python 3.11, 3.12 or 3.13; `uv sync` picks one of them.
 
 Before a long run, check your server against [Running a point](#running-a-point): the cap and the prompt size it
 must accept, the token counts it must report, and any switch it needs to reason as the recording did. The quick
-start below is for Kimi; DeepSeek on SGLang needs the `--extra-inputs` given there.
+start below is for Kimi; for DeepSeek on SGLang, pass the `--extra-inputs` given there.
 
 This runs one point, 16 users against a server of Kimi K3.1 Pro. Set `url` to your server's address, and `served` to
 the name your server gives the model:
@@ -56,7 +56,7 @@ The run writes its files to `results/$model-c$users/`:
 | `profile_export_aiperf.json` | The results and the verdict. |
 | `profile_export.jsonl` | One row per request. |
 | `logs/aiperf.log` | The log. The `Loop:` lines quoted on this page are here. They are on the screen too only when aiperf shows no dashboard, as in a batch job or with its output sent to a file. |
-| `inputs.json` | Every request body: about 580 MB for DeepSeek. |
+| `inputs.json` | Every request body as built from the dataset: about 580 MB for DeepSeek. The run's own mark at the head of each conversation is added as a request is sent, so it is not in this file. |
 
 While it runs, aiperf also keeps a copy of the dataset in the system's temporary folder, of about the same size.
 
@@ -190,7 +190,8 @@ a request, 1,800 seconds by default on vllm-router: raise it above `--request-ti
 
 Your server must reason as the recording did, or replies come out much shorter: if it needs another switch to think,
 pass it with `--extra-inputs`. For DeepSeek V4.1 Flash on SGLang that is
-`--extra-inputs '{"chat_template_kwargs": {"thinking": true, "reasoning_effort": "max"}}'`. Where a
+`--extra-inputs '{"chat_template_kwargs": {"thinking": true, "reasoning_effort": "max"}}'`. One SGLang build
+we ran reasoned without it, on the `reasoning_effort` each request carries; passing it does no harm. Where a
 recording's turns set `chat_template_kwargs` themselves, as every Ergo turn does, the recording's whole value is sent
 and yours is not; aiperf warns of this in the log when it loads the dataset. Your server must also report its token
 counts in the usage of each reply: the reasoning count as `completion_tokens_details.reasoning_tokens`, which vLLM
