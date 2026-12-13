@@ -232,8 +232,11 @@ def _settling_ns(
     """Nanoseconds from ``start_ns`` until every lane with a measured request has had its first measured reply end,
     at most SETTLING_LIMIT_SECONDS. A lane's first measured reply is the one that started earliest.
 
-    A lane with measured requests and no measured reply makes it the limit.
+    A lane with measured requests and no measured reply makes it the limit. An older export whose rows name no
+    lane cannot tell its users apart, so nothing is left out of it, as before this time was left out at all.
     """
+    if any(row.lane is None for row in requests):
+        return 0
     limit_ns = SETTLING_LIMIT_SECONDS * NANOS_PER_SECOND
     first_reply: dict[int | None, RequestRow] = {}
     for row in sorted(replies, key=lambda row: (row.start_ns, row.end_ns)):

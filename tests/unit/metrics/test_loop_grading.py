@@ -444,6 +444,26 @@ def test_check_throughput_collapse_slow_bins_before_every_user_has_a_measured_re
     assert "The first 900 s of measuring were left out" in check.detail
 
 
+def test_check_throughput_collapse_export_whose_rows_name_no_user_has_nothing_left_out() -> (
+    None
+):
+    # An older export: its users cannot be told apart, so the check counts every bin, as it did before.
+    rows = [
+        replace(row, lane=None)
+        for row in [
+            *output_per_bin([50, 90, 350, *[1000] * 9]),
+            first_measured_reply(0, end_s=5),
+            first_measured_reply(1, end_s=900),
+        ]
+    ]
+
+    check = collapse_check(rows, window_s=3600)
+
+    assert status_and_value(check) == (FAIL, 3)
+    assert "3 of 12 bins" in check.detail
+    assert "left out" not in check.detail
+
+
 def test_check_throughput_collapse_slow_bins_after_every_user_has_a_measured_reply_still_fail() -> (
     None
 ):
