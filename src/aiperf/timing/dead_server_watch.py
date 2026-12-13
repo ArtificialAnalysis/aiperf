@@ -18,6 +18,8 @@ class DeadServerWatch:
         )
         self.in_a_row = 0
         self.in_a_row_since = 0.0
+        # When the span's failed share last went over its limit, if it is still over.
+        self.over_share_since: float | None = None
         # (end time in seconds, failed) for each request that ended inside the span
         self.span: deque[tuple[float, bool]] = deque()
         self.span_failures = 0
@@ -33,6 +35,15 @@ class DeadServerWatch:
         while self.span[0][0] < at_s - rules.span_seconds:
             self.span_failures -= self.span.popleft()[1]
 
+        ended = len(self.span)
+        over_share = (
+            ended >= self.span_min_requests
+            and self.span_failures > rules.span_failed_share * ended
+        )
+        if not over_share:
+            self.over_share_since = None
+        elif self.over_share_since is None:
+            self.over_share_since = at_s
         # Only a failure can show a dead server: a reply that arrives while the span still holds an earlier burst
         # of failures, as at the start of a run, is the server answering.
         if not failed:
@@ -46,12 +57,9 @@ class DeadServerWatch:
                 f"{self.in_a_row} requests in a row failed over {failing_for_s:.1f} s, more than "
                 f"{self.in_a_row_limit}"
             )
-        ended = len(self.span)
-        first_failure_s = next(ended_s for ended_s, failed in self.span if failed)
         if (
-            ended >= self.span_min_requests
-            and self.span_failures > rules.span_failed_share * ended
-            and at_s - first_failure_s >= rules.min_failing_seconds
+            self.over_share_since is not None
+            and at_s - self.over_share_since >= rules.min_failing_seconds
         ):
             return (
                 f"{self.span_failures} of the {ended} requests that ended in the last "

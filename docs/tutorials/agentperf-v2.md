@@ -181,16 +181,16 @@ Below 16 users there is no 60-minute stop: every user replays its whole slice, s
 some user has still not had a successful first reply 30 minutes into the run, the run stops: its results are written as
 an invalid submission, and aiperf exits with code 1. `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` raises that limit.
 
-A run also stops, in the same way, when failed requests show the server is dead: more than 20 requests fail in a row
-over at least 10 seconds, or more than 2 × `N` if that is larger; or more than half of the requests that ended in any
-2 minutes failed, with at least 20 ending, or 2 × `N` if that is larger. Requests that overflow the context count as
-failed, and so do requests that reach `--request-timeout-seconds`. Requests that aiperf cancels when it stops a run
-are not counted.
+A run also stops, in the same way, when failed requests show the server is dead: more than 20 requests fail in a row,
+or more than 2 × `N` if that is larger; or more than half of the requests that ended in any 2 minutes failed, with at
+least 20 ending, or 2 × `N` if that is larger. Either must have held for 10 seconds. Requests that reach
+`--request-timeout-seconds` count as failed. Requests that aiperf cancels when it stops a run are not counted, and
+neither is a request refused as too long for the context once the server has answered any request: that server is
+alive, and the refusal counts against the 1% limit instead.
 
 A server that is gone for a second or two does not stop a run: the requests it failed count against the 1% limit like
-any others. Straight after a failed request, aiperf waits at least 1 second of the recorded pause before the next
-request even when nothing is in flight, so a server that refuses every connection is not sent the rest of the loop at
-once.
+any others. After a failed request, that user's next request waits at least 1 second, and no skip of idle time
+shortens that second, so a server that refuses every connection is not sent the rest of the loop at once.
 
 Both rules are judged when a request fails, so a reply never stops a run: a server that rejects part of the first burst
 and then answers carries on. The rules stop applying once measuring has ended. A server that refuses every request,

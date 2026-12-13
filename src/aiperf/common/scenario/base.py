@@ -29,8 +29,9 @@ class DeadServerStop(AIPerfBaseModel):
     min_failing_seconds: float = Field(
         default=0,
         ge=0,
-        description="Neither rule stops the run until the failures it counts, from first to last, have lasted this "
-        "long, so a server that refuses every request for a moment does not stop the run.",
+        description="Neither rule stops the run until its condition has held this long: the failures in a row from "
+        "first to last, or the span's failed share over its limit. So a server that refuses every request for a "
+        "moment does not stop the run.",
     )
     span_seconds: float = Field(
         gt=0,
