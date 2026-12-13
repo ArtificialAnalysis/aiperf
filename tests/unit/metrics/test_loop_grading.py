@@ -611,6 +611,8 @@ def test_check_throughput_collapse_user_that_sends_late_after_a_recorded_pause_l
     assert status_and_value(check) == (WARN, 1)
     assert "1 of 4 bins" in check.detail
     assert "7 s of measuring were left out" in check.detail
+    # Every user had a measured reply, so the detail does not speak of one that had none.
+    assert "no reply" not in check.detail
 
 
 def test_check_throughput_collapse_user_refused_for_length_on_every_request_does_not_leave_out_fifteen_minutes() -> (
@@ -682,7 +684,7 @@ def test_check_throughput_collapse_settling_time_of_a_short_run_does_not_pass_it
     check = collapse_check(rows, window_s=720)
 
     assert status_and_value(check) == (NOT_APPLICABLE, None)
-    assert "600 s of measuring were left out" in check.detail
+    assert "The first 600 s of measuring were left out, all the check may leave out: some user had sent" in check.detail  # fmt: skip
 
 
 def test_check_throughput_collapse_under_two_bins_left_after_the_settling_time_is_not_applicable() -> (

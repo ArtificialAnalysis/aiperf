@@ -252,9 +252,10 @@ def check_looping_replies(
 
 def _settling_spans(
     requests: list[RequestRow], replies: list[RequestRow], start_ns: int, end_ns: int
-) -> list[tuple[int, int]]:
+) -> tuple[list[tuple[int, int]], bool]:
     """The settling time, as spans in order and apart, from ``start_ns`` to SETTLING_LIMIT_SECONDS after it or to
-    ``end_ns``, whichever is sooner. It is the time in which the run's output cannot be held against the rest:
+    ``end_ns``, whichever is sooner; and whether it is all of that because a lane had no measured reply. It is the
+    time in which the run's output cannot be held against the rest:
 
     - some lane's first measured reply was on its way, from its request's start to its end. A lane's first measured
       reply is the one that started earliest;
@@ -268,7 +269,7 @@ def _settling_spans(
     at all.
     """
     if any(row.lane is None for row in requests):
-        return []
+        return [], False
     limit_ns = min(start_ns + SETTLING_LIMIT_SECONDS * NANOS_PER_SECOND, end_ns)
     first_reply: dict[int | None, RequestRow] = {}
     for row in sorted(replies, key=lambda row: (row.start_ns, row.end_ns)):
@@ -277,7 +278,7 @@ def _settling_spans(
         row.measured and not row.context_overflow and row.lane not in first_reply
         for row in requests
     ):
-        return [(start_ns, limit_ns)] if limit_ns > start_ns else []
+        return ([(start_ns, limit_ns)] if limit_ns > start_ns else []), True
     waits = [(row.start_ns, row.end_ns) for row in first_reply.values()]
     spans: list[tuple[int, int]] = []
     for from_ns, to_ns in sorted(
@@ -293,7 +294,7 @@ def _settling_spans(
             spans[-1] = (spans[-1][0], max(spans[-1][1], to_ns))
         else:
             spans.append((from_ns, to_ns))
-    return spans
+    return spans, False
 
 
 def _half_the_lanes_sending_ns(requests: list[RequestRow], start_ns: int) -> int:
@@ -337,22 +338,34 @@ def _counted_bins(start_ns: int, bin_count: int, settling: list[tuple[int, int]]
     return [left for left in bins if 2 * sum(to_ns - from_ns for from_ns, to_ns in left) >= bin_ns]  # fmt: skip
 
 
-def _left_out(settling: list[tuple[int, int]], bins_dropped: int, bin_count: int) -> str:  # fmt: skip
-    """What the check's detail says of the settling time; nothing when none was left out."""
+def _left_out(settling: list[tuple[int, int]], *, no_reply: bool, bins: tuple[int, int]) -> str:  # fmt: skip
+    """What the check's detail says of the settling time; nothing when none was left out.
+
+    ``no_reply``: all of it was left out because a user had no measured reply. ``bins``: how many are not counted,
+    and how many there are.
+    """
     left_out_ns = sum(to_ns - from_ns for from_ns, to_ns in settling)
     if not left_out_ns:
         return ""
-    note = (
-        f" {left_out_ns / NANOS_PER_SECOND:.3g} s of measuring were left out, within its first "
-        f"{SETTLING_LIMIT_SECONDS} s: the time in which some user's first measured reply was on its way or fewer "
-        "than half the users had sent a measured request, and all of it when some user had no measured reply."
-    )
-    if bins_dropped == 1:
+    seconds = f"{left_out_ns / NANOS_PER_SECOND:.3g} s"
+    if no_reply:
+        note = (
+            f" The first {seconds} of measuring were left out, all the check may leave out: some user had sent "
+            "measured requests and had no reply to any."
+        )
+    else:
+        note = (
+            f" {seconds} of measuring were left out, within its first {SETTLING_LIMIT_SECONDS} s: the time in "
+            "which some user's first measured reply was on its way, or fewer than half the users had sent a "
+            "measured request."
+        )
+    dropped, bin_count = bins
+    if dropped == 1:
         note += (
             f" 1 of the {bin_count} bins kept under half its time and is not counted."
         )
-    elif bins_dropped:
-        note += f" {bins_dropped} of the {bin_count} bins kept under half their time and are not counted."
+    elif dropped:
+        note += f" {dropped} of the {bin_count} bins kept under half their time and are not counted."
     return note
 
 
@@ -405,7 +418,7 @@ def check_throughput_collapse(
     bin_count = int((end_ns - start_ns + NANOS_PER_SECOND) // bin_ns)
     low_bins, detail = None, "Measuring lasted under two 5-minute bins."
     if bin_count >= 2:
-        settling = _settling_spans(requests, replies, start_ns, start_ns + bin_count * bin_ns)  # fmt: skip
+        settling, no_reply = _settling_spans(requests, replies, start_ns, start_ns + bin_count * bin_ns)  # fmt: skip
         counted = _counted_bins(start_ns, bin_count, settling)
         detail = "Under two 5-minute bins were left to count."
         if len(counted) >= 2:
@@ -416,7 +429,7 @@ def check_throughput_collapse(
                 f"{low_bins} of {len(counted)} bins under half the median of "
                 f"{median * NANOS_PER_SECOND:,.0f} output tokens/s."
             )
-        detail += _left_out(settling, bin_count - len(counted), bin_count)
+        detail += _left_out(settling, no_reply=no_reply, bins=(bin_count - len(counted), bin_count))  # fmt: skip
     return _graded("throughput_collapse", low_bins, levels, unit=" bins", detail=detail)  # fmt: skip
 
 
