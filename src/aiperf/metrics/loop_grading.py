@@ -602,9 +602,26 @@ def check_first_token_wait(
         if longest is None
         else f"The longest wait for a first token, after each user's first reply, was {longest:,.0f} s; "
         f"{waits.over_flag:,} requests waited past the warn level and {waits.over_invalid:,} past the fail level."
+        f"{_requests_behind_longest_wait(waits)}"
         f"{_reply_after_longest_wait(waits, tokens_per_second)}"
     )
     return _graded("first_token_wait", longest, levels, unit=" s", detail=detail)
+
+
+def _requests_behind_longest_wait(waits: FirstTokenWaits) -> str:
+    """What to say of a longest wait that is not one request's: the request that waited got no first token."""
+    behind = waits.longest_after_first_requests_without_first_token
+    if behind is None:
+        return ""
+    if behind == 1:
+        return (
+            " The request that waited got no first token: its wait runs to its user's next first token, or to "
+            "the end of sending."
+        )
+    return (
+        f" That wait is not one request's: {behind:,} requests of one user in a row got no first token, and the "
+        "time they were waiting adds up to it."
+    )
 
 
 def reply_checks(

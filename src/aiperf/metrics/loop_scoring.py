@@ -299,6 +299,7 @@ def first_token_waits(
         by_lane[row.lane].append(row)
     first_waits_ns: list[int] = []
     later_waits: list[tuple[int, RequestRow]] = []
+    waited_until: dict[int, int] = {}
     for lane_rows in by_lane.values():
         lane_rows.sort(key=lambda row: (row.start_ns, row.end_ns))
         first_tokens_ns = sorted(
@@ -318,6 +319,7 @@ def first_token_waits(
                     else max(row.end_ns, sending_stopped_ns)
                 )
                 wait_ns = waiting.between(row.start_ns, waited_until_ns)
+                waited_until[id(row)] = waited_until_ns
             if had_first_reply:
                 later_waits.append((wait_ns, row))
             else:
@@ -342,6 +344,9 @@ def first_token_waits(
         / NANOS_PER_SECOND
         if reply
         else None,
+        longest_after_first_requests_without_first_token=_requests_behind_longest_wait(
+            later_waits, by_lane, waited_until
+        ),
         over_flag=_waits_over(later_waits_ns, levels.flag_above),
         over_invalid=_waits_over(later_waits_ns, levels.invalid_above),
     )
@@ -388,6 +393,30 @@ def _reply_after_longest_wait(waits: list[tuple[int, RequestRow]]) -> RequestRow
         return None
     _, row = max(waits, key=lambda wait: wait[0])
     return row if row.replied and row.first_token_ns is not None else None
+
+
+def _requests_behind_longest_wait(
+    waits: list[tuple[int, RequestRow]],
+    by_lane: dict[int, list[RequestRow]],
+    waited_until: dict[int, int],
+) -> int | None:
+    """How many requests the longest wait after a lane's first reply runs over, when it is not one request's.
+
+    A request that got no first token waits until its lane's next one. The wait then takes in every later request
+    of the lane that got none either: this counts them, the first included. None when the request that waited
+    longest got its own first token.
+    """
+    if not waits:
+        return None
+    _, row = max(waits, key=lambda wait: wait[0])
+    if row.first_token_ns is not None:
+        return None
+    until_ns = waited_until[id(row)]
+    behind = sum(
+        other.first_token_ns is None and row.start_ns <= other.start_ns < until_ns
+        for other in by_lane[row.lane]
+    )
+    return max(1, behind)
 
 
 def _waits_over(waits_ns: list[int], level_s: float | None) -> int:
