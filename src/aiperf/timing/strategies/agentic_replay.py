@@ -1182,15 +1182,20 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.lifecycle.finish_loop()
             self.credit_issuer.signal_sending_complete()
 
-    def _note_server_outcome(
-        self, lane: int | None, failed: bool, error: str | None
-    ) -> None:
-        """Note a failed request for the pause that follows it, and stop the run once failures show the server is
-        dead."""
-        if failed and self._is_loop:
-            self._last_failure_at = time.monotonic()
-            if lane is not None:
-                self._lane_failed_at[lane] = self._last_failure_at
+    def note_failed_request(self, credit: Credit, *, cancelled: bool) -> None:
+        """Note when a lane's request failed, for the pause before its next one.
+
+        Called before anything is sent on the back of the return: a subagent's last turn can end its session's
+        tree, and so start the lane's next session, before the return is observed.
+        """
+        if not self._is_loop or cancelled or credit.no_request:
+            return
+        self._last_failure_at = time.monotonic()
+        if credit.lane is not None:
+            self._lane_failed_at[credit.lane] = self._last_failure_at
+
+    def _note_server_outcome(self, failed: bool, error: str | None) -> None:
+        """Stop the run once failed requests show the server is dead."""
         # Once measuring has ended, what is still in flight only finishes: a stop then would add nothing but a
         # misleading reason.
         if (
@@ -1226,10 +1231,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.credit_issuer.replay_gate.complete(credit)
         # A request the client cut off, or never sent, says nothing about the server.
         if not cancelled and not credit.no_request:
-            lane = self._lane_of(
-                credit.effective_root_correlation_id, credit.x_correlation_id
-            )
-            self._note_server_outcome(lane, failed, error)
+            self._note_server_outcome(failed, error)
         first_request = (credit.x_correlation_id, credit.turn_index)
         # After a stop, cancelled first requests come back; none is retried.
         if first_request in self.first_requests_out and self.run_stop is None:
