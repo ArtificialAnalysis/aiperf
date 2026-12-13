@@ -490,10 +490,26 @@ def check_completion_in_window(
     return _completion(list(range(loop_run.lanes)), completed, levels, what)
 
 
-def _reply_after_longest_wait(waits: FirstTokenWaits) -> str:
+def _writing_speed(rows: list[RequestRow]) -> float | None:
+    """Output tokens a second from a reply's first token to its end, over long replies that were not held back:
+    how fast this run's server writes a reply once it has started. None when no such reply was streamed."""
+    tokens = stream_ns = 0.0
+    for row in rows:
+        if not row.replied or row.first_token_ns is None or row.output_tokens < BURST_MIN_TOKENS:  # fmt: skip
+            continue
+        reply_ns = row.end_ns - row.first_token_ns
+        if row.output_tokens * NANOS_PER_SECOND > BURST_TOKENS_PER_SECOND * reply_ns:
+            continue
+        tokens += row.output_tokens
+        stream_ns += reply_ns
+    return tokens * NANOS_PER_SECOND / stream_ns if stream_ns else None
+
+
+def _reply_after_longest_wait(waits: FirstTokenWaits, tokens_per_second: float | None) -> str:  # fmt: skip
     """What the wait check's detail says of the reply that ended the longest wait; nothing when it has none.
 
-    The wait of a reply that arrived whole is the time the server took to generate it, not a stall.
+    A reply that arrived whole was generated before anything was sent, so its wait holds the time to write it. The
+    note says how long that takes at the run's own speed: a wait much longer than that was mostly something else.
     """
     tokens, reply_s = waits.longest_after_first_reply_tokens, waits.longest_after_first_reply_s  # fmt: skip
     if tokens is None or reply_s is None:
@@ -505,17 +521,34 @@ def _reply_after_longest_wait(waits: FirstTokenWaits) -> str:
     )
     # As in burst_delivery: no server generates this fast, so the reply was held back and sent at once.
     if tokens >= BURST_MIN_TOKENS and tokens > BURST_TOKENS_PER_SECOND * reply_s:
-        note += (
-            " That reply arrived whole, so the server had generated it before sending anything. An engine "
-            "build that streams such replies would not show this wait."
-        )
+        note += " That reply arrived whole, so the server had generated it before sending anything."
+        note += _time_to_write(tokens, waits.longest_after_first_s, tokens_per_second)
     return note
 
 
+def _time_to_write(tokens: float, wait_s: float | None, tokens_per_second: float | None) -> str:  # fmt: skip
+    """Whether writing a reply that arrived whole accounts for the wait before it, at the run's own speed."""
+    if not tokens_per_second or wait_s is None:
+        return ""
+    writing_s = tokens / tokens_per_second
+    took = f" At this run's {tokens_per_second:,.0f} tokens/s, writing it takes about {writing_s:,.0f} s"
+    if wait_s <= 2 * writing_s:
+        return f"{took}, which accounts for the wait: an engine build that streams such replies would not show it."
+    return (
+        f"{took}, so about {wait_s - writing_s:,.0f} s of the wait was something else."
+    )
+
+
 def check_first_token_wait(
-    waits: FirstTokenWaits | None, levels: CheckLevels
+    waits: FirstTokenWaits | None,
+    levels: CheckLevels,
+    *,
+    tokens_per_second: float | None = None,
 ) -> RunCheck:
-    """The wait limit: no request after a lane's first reply waits too long for its first token."""
+    """The wait limit: no request after a lane's first reply waits too long for its first token.
+
+    ``tokens_per_second`` is how fast the run's server writes a reply, for what the detail says of a reply that
+    arrived whole."""
     if waits is None:
         detail = "Some requests in the export do not name the user that sent them."
         return _graded("first_token_wait", None, levels, unit=" s", detail=detail)
@@ -525,7 +558,7 @@ def check_first_token_wait(
         if longest is None
         else f"The longest wait for a first token, after each user's first reply, was {longest:,.0f} s; "
         f"{waits.over_flag:,} requests waited past the warn level and {waits.over_invalid:,} past the fail level."
-        f"{_reply_after_longest_wait(waits)}"
+        f"{_reply_after_longest_wait(waits, tokens_per_second)}"
     )
     return _graded("first_token_wait", longest, levels, unit=" s", detail=detail)
 
@@ -593,7 +626,9 @@ def request_checks(
     return [
         *checks,
         check_failed_requests(rows, levels["failed_requests"]),
-        check_first_token_wait(waits, levels["first_token_wait"]),
+        check_first_token_wait(
+            waits, levels["first_token_wait"], tokens_per_second=_writing_speed(rows)
+        ),
         check_completion_in_slices(replies, loop_run, levels["completion"]),
     ]
 
