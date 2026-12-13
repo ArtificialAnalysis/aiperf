@@ -440,6 +440,11 @@ class CreditCallbackHandler:
         if handler.handle_credit_result is not None:
             await handler.handle_credit_result(credit_return)
 
+        # A failed request starts its lane's pause before anything is sent on the back of this return.
+        note_failed_request = getattr(handler.strategy, "note_failed_request", None)
+        if note_failed_request is not None and credit_return.error is not None:
+            note_failed_request(credit, cancelled=credit_return.cancelled)
+
         # 4b. DAG child completion hook.
         # When a child session's final turn returns, notify the orchestrator so
         # it can decrement join refcounts, release sticky-routing entries, and
