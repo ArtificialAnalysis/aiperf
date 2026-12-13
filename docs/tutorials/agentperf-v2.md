@@ -181,7 +181,9 @@ lane.
 | Overrun | A user that finishes its slice keeps replaying, so load stays at `N` until the run stops. | In the all-traffic figures and checks only |
 
 Measuring starts when every user has had a successful first reply, and the requests held until then go out. A user
-whose first request fails sends its next request in its place, and measuring waits for that one. From 16 users,
+whose first request fails sends its next request in its place, and measuring waits for that one. A first request the
+server refuses as too long for its context is not sent again in that way: the refusal counts as that user's first
+reply, and its later turns are measured. From 16 users,
 measuring stops 60 minutes later. No new requests go out after that, and the requests in flight finish and count. If
 a slice is longer than the measuring time, only its first part is measured. If every user finishes its slice sooner,
 they all go on replaying until the 60 minutes are up: the figures on slice requests do not change after that, and the

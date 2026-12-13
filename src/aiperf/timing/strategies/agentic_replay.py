@@ -226,6 +226,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.dispatching_first_requests = False
         self.first_requests_out: set[tuple[str, int]] = set()
         self.lanes_retrying_first_request: set[int | None] = set()
+        self.first_replies_refused = 0
         self.phase_started_at: float | None = None
         self.measuring_started_at: float | None = None
         self.measuring_started_wall_ns: int | None = None
@@ -858,6 +859,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         if not rules.length_refusal_ends_session and is_context_overflow_response(
             body=error
         ):
+            self.first_replies_refused += 1
             self.info(
                 f"Loop: the first request of lane {lane} was refused as too long for the server's context; that is "
                 f"its first reply, and its later turns are measured"
@@ -879,8 +881,13 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         ):
             self.scheduler.execute_async(send())
 
+    def _refused_first_replies(self) -> str:
+        """What the line that opens measuring says of first requests the server refused as too long."""
+        refused = self.first_replies_refused
+        return f" ({refused} of them a refusal for length)" if refused else ""
+
     def _release_if_first_requests_back(self) -> None:
-        """Once every lane has had a successful first reply, start measuring and send the turns held until then."""
+        """Once every lane has had its first reply, start measuring and send the turns held until then."""
         if (
             self.dispatching_first_requests
             or self.first_requests_out
@@ -894,7 +901,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             return
         held = self.credit_issuer.replay_gate.release()
         self.info(
-            f"Loop: every lane has had a successful first reply, "
+            f"Loop: every lane has had its first reply{self._refused_first_replies()}, "
             f"{time.monotonic() - self.phase_started_at:.0f} s into the phase; sending the {len(held)} turns held "
             f"until then"
         )

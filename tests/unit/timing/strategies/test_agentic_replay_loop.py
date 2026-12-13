@@ -282,6 +282,7 @@ def test_observe_credit_return_first_request_refused_for_length_is_the_lanes_fir
 ):
     """Its next turn would be refused too: sent in its place, a long session holds every other lane's start."""
     strategy, first = first_request_strategy(sessions_go_on=True)
+    strategy.info = MagicMock()
 
     strategy.observe_credit_return(first, failed=True, error=LENGTH_REFUSAL)
 
@@ -290,6 +291,15 @@ def test_observe_credit_return_first_request_refused_for_length_is_the_lanes_fir
     # It was the last first request out, so the held turns go out and measuring starts.
     strategy.credit_issuer.replay_gate.release.assert_called_once()
     assert strategy.measuring_started_at is not None
+    # The line that opens measuring does not call a refusal a successful reply.
+    opening = next(
+        call.args[0]
+        for call in strategy.info.call_args_list
+        if "first reply" in call.args[0] and "every lane" in call.args[0]
+    )
+    assert (
+        "every lane has had its first reply (1 of them a refusal for length)" in opening
+    )
 
 
 def test_observe_credit_return_first_request_refused_for_length_is_retried_where_the_session_ends() -> (
