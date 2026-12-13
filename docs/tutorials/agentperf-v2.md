@@ -351,10 +351,13 @@ Below 16 users, only the second should appear. If neither appears, the run was s
 the results are written, as an invalid submission, and do not cover the whole measuring time. The other two stops
 are described above.
 
-A healthy run may log warnings that do not touch its result. These three appeared on valid runs whose counts equalled
+A healthy run may log warnings that do not touch its result. These four appeared on valid runs whose counts equalled
 the server's: `no prompt-cache read tokens were seen`, on a server that did report its cached tokens;
-`Detected N counter reset(s)`, on a server that had not restarted; and `Event loop for worker_... is taking too long
-to run`, at 256 users.
+`Detected N counter reset(s)`, on a server that had not restarted; `Event loop for worker_... is taking too long
+to run`, at 256 users; and, at the end of a run,
+`PROFILE_COMPLETE relay to 'server_metrics_manager': no answer in 30 s`: aiperf is working out the summary of the
+server's metrics, which took 20 s to 3 minutes on real runs, longer after a long run or with many metric series. It
+goes on waiting, so do not stop it.
 
 ## Run checks
 
