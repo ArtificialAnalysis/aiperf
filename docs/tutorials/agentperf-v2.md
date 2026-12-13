@@ -134,7 +134,8 @@ other: `--system-prompt`, `--request-cancellation-rate`, the flags that start a 
 
 The run must write its per-request file, `profile_export.jsonl`, because its figures are worked out from that file. So
 `--export-level summary` is refused in the same way. It must also pass `--use-server-token-count`: reply length and the
-cap checks compare each reply with a token count that the recording's server made.
+cap checks compare each reply with a token count that the recording's server made. The file holds about 8 KB for
+each request: 41 MB for an hour at 16 users on one real run, and 195 MB at 256 users.
 
 Each request carries the recording's reasoning settings and the cap written as `max_tokens` on its turn in the
 dataset. On the wire the cap is `max_completion_tokens`, the current OpenAI name, and the request has no `max_tokens`
@@ -152,6 +153,11 @@ the room in the server's cache, which must hold one whole prompt. SGLang on a bo
 the longest prompts of the 16-user rung: it needed more room for its cache, not a longer context. A request the
 server refuses as too long is a failed request. Its session goes on, so every later turn that is also too long is
 sent, refused and counted as failed too, and a run with more than 1% of its requests failed is invalid.
+
+Set the server's HTTP keep-alive above the pauses between a user's turns. aiperf reuses a connection that has been
+idle for up to 300 seconds, and the recorded pauses are often longer than a few seconds. A server that closes idle
+connections sooner will now and then close one just as aiperf sends on it, and that request fails. SGLang's default
+is 5 seconds; on a real run at that default, 2 of 7,101 requests failed this way.
 
 Your server must reason as the recording did, or replies come out much shorter: if it needs another switch to think,
 pass it with `--extra-inputs`. For DeepSeek V4.1 Flash on SGLang that is
