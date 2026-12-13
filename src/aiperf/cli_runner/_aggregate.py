@@ -142,7 +142,7 @@ def _request_rows(run) -> int | None:
     except (OSError, orjson.JSONDecodeError):
         return None
     rows = results.get("request_rows")
-    return rows if isinstance(rows, int) else None
+    return rows if type(rows) is int else None
 
 
 def _runs_not_valid(results: list) -> list[str]:
