@@ -471,7 +471,7 @@ def test_check_throughput_collapse_slow_bins_before_every_user_has_a_measured_re
 
     assert status_and_value(check) == (OK, 0)
     assert "0 of 9 bins" in check.detail
-    assert "The first 900 s of measuring were left out" in check.detail
+    assert "900 s of measuring were left out" in check.detail
 
 
 def test_check_throughput_collapse_export_whose_rows_name_no_user_has_nothing_left_out() -> (
@@ -553,7 +553,7 @@ def test_check_throughput_collapse_first_bin_counts_when_first_replies_end_withi
 
     assert status_and_value(check) == (WARN, 1)
     assert "1 of 4 bins" in check.detail
-    assert "The first 4 s of measuring were left out" in check.detail
+    assert "4 s of measuring were left out" in check.detail
 
 
 @pytest.mark.parametrize(
@@ -576,7 +576,9 @@ def test_check_throughput_collapse_bin_partly_inside_the_settling_time_counts_wi
 
     assert check.status == status
     assert f"of {bins} bins" in check.detail
-    assert ("rest of that 5-minute bin" in check.detail) == (bins == 3)
+    # The first bin is all settling time; the second is counted only with half of it left.
+    not_counted = "1 of the 5 bins kept under half its time" if bins == 4 else "2 of the 5 bins kept under half their time"  # fmt: skip
+    assert not_counted in check.detail
 
 
 def test_check_throughput_collapse_bin_partly_inside_the_settling_time_is_taken_over_the_rest_of_it() -> (
@@ -596,6 +598,57 @@ def test_check_throughput_collapse_bin_partly_inside_the_settling_time_is_taken_
     assert "0 of 4 bins" in check.detail
 
 
+def test_check_throughput_collapse_user_that_sends_late_after_a_recorded_pause_leaves_out_only_its_own_reply() -> (
+    None
+):
+    # As on a real run: 127 of 128 users had a first measured reply within minutes; the last one's recording paused,
+    # its first measured request went out at 575 s and was answered in 5 s. The first bin is slow and must count.
+    late = replace(reply(1, start_s=575, end_s=580), lane=1)
+    rows = [*output_per_bin([100, 1000, 1000, 1000]), first_measured_reply(0, end_s=2), late]  # fmt: skip
+
+    check = collapse_check(rows, window_s=1200)
+
+    assert status_and_value(check) == (WARN, 1)
+    assert "1 of 4 bins" in check.detail
+    assert "7 s of measuring were left out" in check.detail
+
+
+def test_check_throughput_collapse_user_refused_for_length_on_every_request_does_not_leave_out_fifteen_minutes() -> (
+    None
+):
+    # A server with too short a context refuses one user all hour. A refusal is no wait for a reply.
+    refused = [
+        replace(reply(failed=True, start_s=60 * i, end_s=60 * i + 1), lane=1, context_overflow=True)
+        for i in range(20)
+    ]  # fmt: skip
+    rows = [*output_per_bin([100, 1000, 1000, 1000]), first_measured_reply(0, end_s=2), *refused]  # fmt: skip
+
+    check = collapse_check(rows, window_s=1200)
+
+    assert status_and_value(check) == (WARN, 1)
+    assert "1 of 4 bins" in check.detail
+
+
+def test_check_throughput_collapse_bin_with_two_stretches_of_settling_is_taken_over_what_is_left_of_it() -> (
+    None
+):
+    # Two users' first measured replies are on their way in the second bin, for 100 s and for 50 s. Tokens come only
+    # in the 150 s between and after them, at the other bins' rate: over what is left of the bin, it is not slow.
+    rows = [
+        reply(200, start_s=400, end_s=500, measured=False),
+        reply(100, start_s=550, end_s=600, measured=False),
+        *output_per_bin([600, 0, 600, 600, 600]),
+        replace(reply(1, start_s=300, end_s=400), lane=0),
+        replace(reply(1, start_s=500, end_s=550), lane=1),
+    ]
+
+    check = collapse_check(rows, window_s=1500)
+
+    assert status_and_value(check) == (OK, 0)
+    assert "0 of 5 bins" in check.detail
+    assert "150 s of measuring were left out" in check.detail
+
+
 def test_check_throughput_collapse_under_two_bins_left_after_the_settling_time_is_not_applicable() -> (
     None
 ):
@@ -608,7 +661,7 @@ def test_check_throughput_collapse_under_two_bins_left_after_the_settling_time_i
 
     assert status_and_value(check) == (NOT_APPLICABLE, None)
     assert "Under two 5-minute bins were left to count" in check.detail
-    assert "The first 800 s of measuring were left out" in check.detail
+    assert "800 s of measuring were left out" in check.detail
 
 
 def test_check_throughput_collapse_run_that_ended_by_slices_bins_between_measured_starts() -> (
