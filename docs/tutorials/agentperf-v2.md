@@ -57,7 +57,7 @@ The run writes its files to `results/$model-c$users/`:
 | `profile_export.jsonl` | One row per request. |
 | `logs/aiperf.log` | The log. The `Loop:` lines quoted on this page are here. They are on the screen too only when aiperf shows no dashboard, as in a batch job or with its output sent to a file. |
 | `inputs.json` | Every request body as built from the dataset: about 580 MB for DeepSeek. The run's own mark at the head of each conversation is added as a request is sent, so it is not in this file. |
-| `gpu_telemetry_export.jsonl` | Readings of every GPU the machine's exporter reports, when it has one. With another server on the same machine, that server's GPUs are in it too: nothing in the file says which GPUs served the run, so say which when you give a power figure. |
+| `gpu_telemetry_export.jsonl` | Readings of every GPU the machine's exporter reports, when it has one. With another server on the same machine, that server's GPUs are in it too: nothing in the file says which GPUs served the run, so say which when you give a power figure. A reading is only as fresh as the exporter makes it: one that renews its values every 30 seconds, as on one of the systems here, cannot show a stall of 10. |
 
 While it runs, aiperf also keeps a copy of the dataset in the system's temporary folder, of about the same size.
 
