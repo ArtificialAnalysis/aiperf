@@ -306,8 +306,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   is given when that request got no first token, or no token count.
 - `server_silence` in `profile_export_aiperf.json` is the longest time inside the measuring window in which a request
   was in flight and nothing arrived on any request: no chunk of any reply, and no reply ending. `longest_s` is its
-  length, `longest_from_s` the seconds into measuring at which it began, and `requests_in_flight` the requests that
-  were waiting as it ended. aiperf prints it under the Run Checks table.
+  length, `longest_from_s` the seconds into measuring at which it began, and `requests_in_flight` the most
+  requests that were waiting at one moment of it. aiperf prints it under the Run Checks table.
   - It is reported and not graded. A server that stops for a few minutes can pass every check: `throughput_collapse`
     needs a 5-minute bin under half the median, and `first_token_wait` flags from 300 seconds. This figure shows
     such a stop, to the second.
