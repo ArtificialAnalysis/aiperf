@@ -243,9 +243,9 @@ neither is a request refused as too long for the context once the server has ans
 alive, and the refusal counts against the 1% limit instead.
 
 A server that is gone for a second or two does not stop a run: the requests it failed count against the 1% limit like
-any others. After a failed request, the next request of the same session waits at least 1 second, and no skip of
-idle time shortens that second, so a server that refuses every connection is not sent the rest of the loop at once.
-A user's other sessions, its subagents, keep their own pace.
+any others. After a failed request, that user's next request waits until at least 1 second after the failure, and
+no skip of idle time shortens that second, so a server that refuses every connection is not sent the rest of the loop
+at once. Other users keep their own pace.
 
 Both rules are judged when a request fails, so a reply never stops a run: a server that rejects part of the first burst
 and then answers carries on. The rules stop applying once measuring has ended. A server that refuses every request,
@@ -261,8 +261,8 @@ From 16 users, a run lasts 65 to 90 minutes on a server that keeps up: the first
 then the last replies. The start takes as long as the server needs to read every user's history, which is seconds at
 1 user and minutes from 16: on one GB300 tray, 8 minutes at 16 users and 24 at 64. A start near 30 minutes, or
 first-token waits of many minutes, says the server has too many users. A 10-minute trial run may end before
-measuring starts. Below 16 users, a run lasts as long as its slices take: on real servers, 1 to 4 hours at 1 user,
-1 to 2 hours at 4, and 80 minutes at 8.
+measuring starts. Below 16 users, a run lasts as long as its slices take. On real servers DeepSeek took 1 to 4 hours
+at 1 user, 1 to 2 hours at 4, and 50 to 80 minutes at 8. Kimi took about 5 hours at 1 user and over 3 hours at 4.
 
 Fewer users replay a shorter loop. `sets.dag.jsonl` starts with the shortest rung's sessions, and each longer rung adds
 sessions to the one before. The longest rung holds every session, and for some models a second copy of each, whose first
