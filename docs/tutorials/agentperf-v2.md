@@ -317,7 +317,7 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   length, `longest_from_s` the seconds into measuring at which it began, and `requests_in_flight` the most
   requests that were waiting at one moment of it. aiperf prints it under the Run Checks table.
   - It is reported and not graded. A server that stops for a few minutes can pass every check: `throughput_collapse`
-    needs a 5-minute bin under half the median, and `first_token_wait` flags from 300 seconds. This figure shows
+    needs a 5-minute bin under 0.6 of the median, and `first_token_wait` flags from 300 seconds. This figure shows
     such a stop, to the second.
   - It does not show a server that slows down while some chunks still arrive.
   - It does not show a server that is gone and refuses connections: each request then fails at once, and between
@@ -445,7 +445,7 @@ Its results file is still written, with the stop in `run_stop`, `request_rows` 0
 | `replies_at_cap` | Share of measured replies that ran until their cap. Graded only with 3 or more capped replies. The detail says how many stopped below the cap their request asked for: the server cut those. Many of one length mean an output limit of its own; many whose prompt and reply together come to one number of tokens mean the end of its context. | > 0.3% (Kimi: > 0.05%) | > 1% (Kimi: > 0.25%) |
 | `output_in_capped_replies` | Share of output tokens in replies that ran until their cap. Graded only with 3 or more capped replies. | > 5% | > 10% |
 | `looping_replies` | Share of measured replies that ran until their cap and whose text zlib shrinks by more than 80%, which marks a loop. | any | > 0.5% |
-| `throughput_collapse` | 5-minute bins of output throughput, counting every request in flight, under half the median bin. Output is counted in the bin in which it arrived: a reply's tokens are shared equally over its chunks, whose times `profile_export.jsonl` gives. In the first 15 minutes, the time in which some user's first measured reply is on its way is left out: a server that dropped a user's cached history while the requests were held reads it again before it generates. So is the time before half the users have sent a measured request. All 15 minutes are left out when some user has sent measured requests and has no reply to any, unless every one was refused as too long. Otherwise a user's recorded pause before its first measured request is not left out. A bin is counted over the time left in it when that is at least half the bin, and not counted otherwise. The check compares a run with itself, so it shows a fall during the run, not a server that is slow from start to end. | 1 or 2 bins | 3 or more bins |
+| `throughput_collapse` | 5-minute bins of output for each request in flight, against the run's median bin. A bin's figure is its output over the time requests were in flight in it, from sending to their end, every request counted: pooled speed, for one bin. Output alone falls when fewer users ask, as when several sit in recorded pauses at once; this figure does not, and it falls when requests wait or fail with nothing arriving. Output is counted in the bin in which it arrived: a reply's tokens are shared equally over its chunks, whose times `profile_export.jsonl` gives. A bin in which no request was in flight is not counted. In the first 15 minutes, the time in which some user's first measured reply is on its way is left out: a server that dropped a user's cached history while the requests were held reads it again before it generates. So is the time before half the users have sent a measured request. All 15 minutes are left out when some user has sent measured requests and has no reply to any, unless every one was refused as too long. Otherwise a user's recorded pause before its first measured request is not left out. A bin is counted over the time left in it when that is at least half the bin, and not counted otherwise. The check compares a run with itself, so it shows a fall during the run, not a server that is slow from start to end. | 1 or more bins under 0.6 of the median | 3 or more bins under half the median |
 | `time_after_last_content` | Share of measured request time after the last chunk with content. | > 2% | > 10% |
 | `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the measured requests. | beyond ±1% | beyond ±3% |
 | `burst_delivery` | Share of measured replies of 256 tokens or more that arrived faster than 5,000 tokens/s, from the first token to the last content chunk. A server that holds replies back and sends each whole reads 100%. | > 10% | > 50% |
@@ -467,19 +467,17 @@ A reply ran until its cap when the server reports `finish_reason` `length`, or w
 with its request. The first catches a server that applies a lower cap of its own.
 
 `throughput_collapse` compares each bin with the run's own median bin. It sees a fall during a run, and not a run
-that is slow from its start to its end: that run has no low bin. Its detail gives the lowest bin as a share of the
-median and when it began, whether or not it is under the line. Read it against the number of users. On healthy
-real runs the lowest bin was 0.65 or more at 16 users, 0.77 or more at 64 and 0.91 or more from 128. With 4 or 8
-users 0.57 to 0.85 is ordinary, as a few users' output comes in lumps; and a server that writes nothing while it
-reads a long prompt read 0.64 to 0.84 at 32 users. A low bin can be the recording and not the server: in DeepSeek's
-16-user rung four to six users sit in long recorded pauses at once, about 40 minutes into measuring on a fast
-server, so fewer ask and output falls though each reply runs faster. So at 16 users the figure does not tell a
-fault from the recording: a healthy run read 0.65 there, and the same server starved to a third for 4 minutes read
-0.63 and passed with no flag. Most real servers starved so read 0.53 to 0.66 at 16 to 128 users and passed; one that
-writes nothing while it reads, at 32 users, read 0.36 and was flagged. From 64 users a figure in that range has no
-healthy run beside it. It covers only the bins the check counts: a fault inside the settling time does not show in
-it, and a server that froze for 105 seconds as measuring began read 0.92. Nor does a stop that ends the run: the
-bins reach only to the last measured reply.
+that is slow from its start to its end: that run has no low bin. Its flag is set to come early: it tells you where
+to look, and does not make a run invalid. Its detail gives the lowest bin as a share of the median and when it
+began, whether or not it is under the line. On 180 healthy real runs, from 1 to 512 users, the lowest bin was 0.58
+or more, and 0.89 or more from 128 users. The four under 0.65 were all one kind of server, at 16 and 32 users: one
+that writes for no user while it reads a long prompt, and reads slowly. Such a server is flagged now and then with
+nothing wrong. Faults made on real servers read lower: a server stopped for 4 minutes 0.06 to 0.19, or 0.50 when
+the stop fell across two bins; starved to a third of its speed for 4 minutes, 0.10 to 0.55; at half speed for 10
+minutes, 0.45 and 0.48; and with one of two servers behind a router stopped for 4 minutes, 0.46. It does not show
+everything. A crawl of 4 minutes that fell evenly across two bins read 0.68, and passed. A fault inside the settling
+time does not show in it: a server that froze for 105 seconds as measuring began read 0.91. Nor does a stop that
+ends the run: the bins reach only to the last measured reply.
 
 Each check's levels come from the model's settings file, under `checks`. The table gives the levels in the three
 files. A model with no settings file is graded with the table's levels, without Kimi's and without a level for
