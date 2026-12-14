@@ -315,7 +315,10 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   - It does not show a server that is gone and refuses connections: each request then fails at once, and between
     those requests none is in flight. `failed_requests` shows that.
   - A time under a second is the least it can have been: gaps between a reply's chunks are kept from one second up.
-  - With 1 user, the time the server takes to read a long prompt is silence too.
+  - A silence is not always a fault. A server that writes nothing while it reads a long prompt is silent for that
+    time, for every user at once, at any number of users: SGLang as its cookbook starts it read 43 to 71 seconds on
+    valid runs from 4 to 64 users, each time one prompt of 370,000 to 490,000 tokens. A server that mixes reading and
+    writing read under 2 seconds. With 1 user, any long read is silence.
   - Sending a request does not end a silence, and neither does a request that fails with no first token. A failed
     request counts up to its first token only, as `profile_export.jsonl` holds no later chunk of it.
 - `aiperf grade <artifact dir>` grades a run again from `profile_export.jsonl` and `profile_export_aiperf.json`. It
