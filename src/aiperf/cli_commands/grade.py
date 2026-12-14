@@ -197,6 +197,8 @@ def grade(
         if metadata.get("submission_valid") is None
         else not reasons,
         "submission_invalid_reasons": reasons,
+        # As the run recorded them; None for a run whose aiperf recorded none.
+        "changed_settings": metadata.get("changed_settings"),
     }
     sys.stdout.write(
         orjson.dumps(

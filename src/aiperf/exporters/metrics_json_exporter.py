@@ -233,6 +233,10 @@ class MetricsJsonExporter(MetricsBaseExporter):
                     submission_invalid_reasons=submission_invalid_reasons,
                 )
             )
+            from aiperf.common.changed_settings import changed_settings
+
+            # Always written for a scenario run: an empty one says nothing was changed.
+            run_metadata["changed_settings"] = changed_settings()
 
         run_metadata.update(self._model_settings_metadata())
 

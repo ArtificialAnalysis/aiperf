@@ -5,6 +5,7 @@ from typing import Any
 from rich.console import Console
 from rich.table import Table
 
+from aiperf.common.changed_settings import changed_settings, changed_settings_line
 from aiperf.common.enums import RunCheckStatus
 from aiperf.common.exceptions import ConsoleExporterDisabled
 from aiperf.common.mixins import AIPerfLoggerMixin
@@ -68,6 +69,9 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         console.print(self._checks_table())
         for line in self._figures():
             console.print(line)
+        if changed := changed_settings_line(changed_settings()):
+            # A value may hold square brackets, which are not markup.
+            console.print(changed, markup=False)
         if self.run_stop is not None:
             console.print(
                 f"[bold red]The run was stopped early ({self.run_stop.reason}), which makes it invalid: "

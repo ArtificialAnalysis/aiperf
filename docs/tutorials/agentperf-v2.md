@@ -228,7 +228,8 @@ they all go on replaying until the 60 minutes are up: the figures on slice reque
 all-traffic figures and the throughput cover the whole 60 minutes.
 Below 16 users there is no 60-minute stop: every user replays its whole slice, so the run measures the whole rung. If
 some user has still not had a successful first reply 30 minutes into the run, the run stops: its results are written as
-an invalid submission, and aiperf exits with code 1. `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` raises that limit.
+an invalid submission, and aiperf exits with code 1. `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` raises that limit. A run
+that raised it says so in `metadata.changed_settings`.
 
 A run also stops, in the same way, when failed requests show the server is dead: more than 20 requests fail in a row,
 or more than 2 × `N` if that is larger; or more than half of the requests that ended in any 2 minutes failed, with at
@@ -346,7 +347,9 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   came from (`hf_revision`) and the file's `file_sha256`; a run from a file of your own has no `metadata.dataset`. `metadata.aiperf_git_commit` gives aiperf's commit when it runs
   from a git checkout, ending in `-dirty` when the checkout has local edits. `metadata.model_settings` gives the model
   whose settings the run was held to, the `file_sha256` of that settings file, the `sampling` values the run sent and
-  `max_output_tokens`.
+  `max_output_tokens`. `metadata.changed_settings` lists every `AIPERF_*` environment setting whose value was not its
+  default, with the value and the default: the command does not show these. It is empty when none was changed, and the
+  end of the run prints the same list. A secret's value is masked.
 
 The log, `logs/aiperf.log` in the artifact directory, shows how a run ended. `Loop: measured for 3600 s` means measuring stopped at 60 minutes; the warning
 `Loop: stopped with ... slices unfinished` that follows it is expected. `Loop: lane ... passed its slice, 0 left` means
