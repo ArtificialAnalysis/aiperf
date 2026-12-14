@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from aiperf.common.changed_settings import (
@@ -83,6 +83,42 @@ def test_changed_settings_masks_a_secret_and_shows_the_rest(
     }
     assert "not-for-the-results" not in str(changed)
     assert "nor-this" not in str(changed)
+
+
+class _SetByTheMachine(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="AIPERF_TEST_MACHINE_")
+
+    FAST_LOOP: bool = Field(default=True)
+    ENDPOINTS: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def no_fast_loop_on_this_machine(self) -> "_SetByTheMachine":
+        self.FAST_LOOP = False
+        return self
+
+
+class _MachineSettings(BaseSettings):
+    MACHINE: _SetByTheMachine = Field(default_factory=_SetByTheMachine)
+
+
+def test_changed_settings_leaves_out_a_setting_its_own_validator_set() -> None:
+    assert changed_settings(_MachineSettings()) == {}
+
+
+def test_changed_settings_masks_a_login_in_a_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "AIPERF_TEST_MACHINE_ENDPOINTS",
+        '["http://reader:hunter2@gpu-1:9400/metrics", "http://gpu-2:9400/metrics"]',
+    )
+
+    changed = changed_settings(_MachineSettings())
+
+    assert changed["AIPERF_TEST_MACHINE_ENDPOINTS"]["value"] == [
+        f"http://{MASKED}@gpu-1:9400/metrics",
+        "http://gpu-2:9400/metrics",
+    ]
 
 
 def test_changed_settings_line_names_each_setting_and_its_default() -> None:

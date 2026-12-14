@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Which AIPERF_* environment settings a run changed from their defaults."""
 
+import re
 from typing import Any
 
 from pydantic import SecretBytes, SecretStr
@@ -12,13 +13,15 @@ from aiperf.common.environment import Environment
 
 MASKED = "<masked>"
 _SECRET_ENDINGS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
+_URL_LOGIN = re.compile(r"://[^/@\s]+@")
 
 
 def changed_settings(environment: BaseSettings = Environment) -> dict[str, dict[str, Any]]:  # fmt: skip
     """Every setting whose value is not its default, by the name of its environment variable.
 
-    A run reads these from the environment and its command does not show them, so its results name them. A text
-    value whose name ends in KEY, TOKEN, SECRET or PASSWORD is masked.
+    A run reads these from the environment and its command does not show them, so its results name them. The
+    default is the value the setting has with nothing set, after its validators: one of them may set it by the
+    machine. A text value whose name ends in KEY, TOKEN, SECRET or PASSWORD is masked, and so is a login in a URL.
     """
     changed: dict[str, dict[str, Any]] = {}
     for group in type(environment).model_fields:
@@ -26,9 +29,9 @@ def changed_settings(environment: BaseSettings = Environment) -> dict[str, dict[
         if not isinstance(settings, BaseSettings):
             continue
         prefix = settings.model_config.get("env_prefix") or ""
-        for name, field in type(settings).model_fields.items():
-            value = getattr(settings, name)
-            default = field.get_default(call_default_factory=True)
+        unset = _with_nothing_set(type(settings))
+        for name in type(settings).model_fields:
+            value, default = getattr(settings, name), getattr(unset, name)
             if value != default:
                 changed[prefix + name] = {
                     "value": _shown(name, value),
@@ -37,13 +40,32 @@ def changed_settings(environment: BaseSettings = Environment) -> dict[str, dict[
     return dict(sorted(changed.items()))
 
 
+def _with_nothing_set(settings: type[BaseSettings]) -> BaseSettings:
+    """The settings as they are with no environment variable and no .env file."""
+
+    class _NothingSet(settings):
+        @classmethod
+        def settings_customise_sources(cls, settings_cls, init_settings, **others):  # noqa: ARG003
+            return (init_settings,)
+
+    return _NothingSet()
+
+
 def _shown(name: str, value: Any) -> Any:
     secret = isinstance(value, SecretStr | SecretBytes) or (
         isinstance(value, str) and name.endswith(_SECRET_ENDINGS)
     )
     if secret:
         return MASKED if value else ""
-    return to_jsonable_python(value, fallback=str)
+    return _without_logins(to_jsonable_python(value, fallback=str))
+
+
+def _without_logins(value: Any) -> Any:
+    if isinstance(value, str):
+        return _URL_LOGIN.sub(f"://{MASKED}@", value)
+    if isinstance(value, list):
+        return [_without_logins(item) for item in value]
+    return value
 
 
 def changed_settings_line(changed: dict[str, dict[str, Any]]) -> str | None:
