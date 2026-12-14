@@ -23,6 +23,8 @@ import secrets
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
+import orjson
+
 from aiperf.common.aiperf_logger import AIPerfLogger
 from aiperf.common.enums import ExportLevel
 from aiperf.common.scenario.base import (
@@ -850,6 +852,19 @@ def _apply_model_settings(
                     message=f"scenario {spec.name!r} sends {field}={pinned} for {model}{accepted}",
                 )
             )
+    given = extra.get("chat_template_kwargs")
+    if given is not None and given not in settings.chat_template_kwargs_accepted:
+        accepted = settings.chat_template_kwargs_accepted
+        listed = "; ".join(orjson.dumps(value).decode() for value in accepted)
+        violations.append(
+            ScenarioViolation(
+                flag="extra_inputs.chat_template_kwargs",
+                current_value=given,
+                required_value=accepted[0] if accepted else "unset",
+                message=f"scenario {spec.name!r} takes these chat_template_kwargs for {model}: "
+                f"{listed or 'none'}",
+            )
+        )
     # Assigned, not only filled in place, so that the results file's copy of the config shows what was sent.
     run.cfg.endpoint.extra = dict(extra)
     applied.append("model_settings")

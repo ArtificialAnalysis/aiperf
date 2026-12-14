@@ -15,6 +15,7 @@
       0
     ]
   },
+  "chat_template_kwargs_accepted": [],
   "checks": {
     "output_vs_recorded": {
       "flag_below": -15,

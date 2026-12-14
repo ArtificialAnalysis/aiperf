@@ -146,6 +146,10 @@ turns it into 0 for the engine.
 
 `--extra-inputs` may hold only `chat_template_kwargs`, for a server that needs a switch to reason as the recording
 did, and the sampling fields above: with the pinned values, or by hand for a model that has no settings file yet.
+The model's settings file lists the `chat_template_kwargs` values it takes, under `chat_template_kwargs_accepted`:
+for DeepSeek the one given below, for Ergo the one its recording carries, and for Kimi none. Another value, such as
+one that turns reasoning off, is refused in the same way. A server that needs a switch the file does not list
+cannot make a valid submission until the file lists it.
 Every other request field comes from the dataset, such as each turn's `max_tokens`, or from the scenario, such as
 streaming. Any other field is refused in the same way, unless `--unsafe-override`. So is an endpoint type other than
 `chat`, and so is `--inter-turn-delay-cap-seconds`: a recorded pause is replayed as it was, up to 30 minutes, which

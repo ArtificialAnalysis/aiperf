@@ -172,13 +172,57 @@ def test_apply_scenario_extra_input_the_scenario_does_not_allow_is_refused(
         apply_scenario(build_run(extra={field: 8}))
 
 
-def test_apply_scenario_allowed_extra_input_is_kept() -> None:
-    run = build_run(extra={"chat_template_kwargs": {"thinking": True}})
+DEEPSEEK = "deepseek-v4.1-flash-1017/sets"
+THINKING = {"thinking": True, "reasoning_effort": "max"}
+
+
+def test_apply_scenario_chat_template_kwargs_the_model_lists_are_kept() -> None:
+    run = build_run(subset=DEEPSEEK, extra={"chat_template_kwargs": THINKING})
 
     outcome = apply_scenario(run)
 
-    assert run.cfg.endpoint.extra["chat_template_kwargs"] == {"thinking": True}
+    assert run.cfg.endpoint.extra["chat_template_kwargs"] == THINKING
     assert outcome.submission_valid is True
+
+
+@pytest.mark.parametrize(
+    "subset,given",
+    [
+        param(DEEPSEEK, {"thinking": False}, id="reasoning-turned-off"),
+        param(DEEPSEEK, {"thinking": True, "reasoning_effort": "low"}, id="a-lower-effort"),
+        param(DEEPSEEK, {"thinking": True}, id="part-of-a-listed-value"),
+        param("kimi-k3.1-pro/sets", THINKING, id="a-model-that-lists-none"),
+    ],
+)  # fmt: skip
+def test_apply_scenario_chat_template_kwargs_the_model_does_not_list_are_refused(
+    subset: str, given: dict[str, Any]
+) -> None:
+    run = build_run(subset=subset, extra={"chat_template_kwargs": given})
+
+    with pytest.raises(ScenarioLockError, match="extra_inputs.chat_template_kwargs"):
+        apply_scenario(run)
+
+
+def test_apply_scenario_unlisted_chat_template_kwargs_run_as_invalid_with_the_override() -> (
+    None
+):
+    off = {"chat_template_kwargs": {"thinking": False}}
+    run = build_run(subset=DEEPSEEK, extra=off, unsafe_override=True)
+
+    outcome = apply_scenario(run)
+
+    assert run.cfg.endpoint.extra["chat_template_kwargs"] == {"thinking": False}
+    assert outcome.submission_invalid_reasons == ["unsafe_override"]
+
+
+def test_apply_scenario_chat_template_kwargs_for_a_model_with_no_settings_are_kept() -> (
+    None
+):
+    run = build_run(subset="minimax-m4/sets", extra={"chat_template_kwargs": THINKING})
+
+    apply_scenario(run)
+
+    assert run.cfg.endpoint.extra["chat_template_kwargs"] == THINKING
 
 
 def test_apply_scenario_sampling_field_for_a_model_with_no_settings_is_kept() -> None:

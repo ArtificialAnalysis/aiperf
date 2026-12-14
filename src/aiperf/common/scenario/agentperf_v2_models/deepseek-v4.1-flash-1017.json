@@ -15,6 +15,12 @@
       0
     ]
   },
+  "chat_template_kwargs_accepted": [
+    {
+      "thinking": true,
+      "reasoning_effort": "max"
+    }
+  ],
   "checks": {
     "output_vs_recorded": {
       "flag_below": -15,

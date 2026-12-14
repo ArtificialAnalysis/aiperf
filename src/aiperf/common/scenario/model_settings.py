@@ -47,6 +47,11 @@ class ModelSettings(AIPerfBaseModel):
         "same setting another way. TensorRT-LLM takes top_k 0 for 'no limit' and refuses -1; SGLang takes -1 and "
         "refuses 0.",
     )
+    chat_template_kwargs_accepted: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="The chat_template_kwargs values --extra-inputs may give for this model: those a server needs "
+        "to reason as the recording did. Any other value, such as one that turns reasoning off, is refused.",
+    )
     max_output_tokens: PositiveInt | None = Field(
         default=None,
         description="The most output tokens any request may ask for: the top of the dataset's cap formula. A turn "
