@@ -446,6 +446,28 @@ def _lowest_bin(bin_rates: np.ndarray, counted: list[list[tuple[int, int]]], sta
     )
 
 
+def _collapse_limits(levels: CheckLevels) -> str:
+    """The check's two levels in words: each counts bins under its own share of the median."""
+    return ", ".join(
+        f"{label} > {level:g} bins under {line}"
+        for label, level, line in (
+            ("warn", levels.flag_above, f"{COLLAPSE_FLAG_SHARE:g} of the median"),
+            ("fail", levels.invalid_above, "half the median"),
+        )
+        if level is not None
+    )
+
+
+def _collapse_not_counted(levels: CheckLevels, detail: str) -> RunCheck:
+    """The check when under two bins could be counted: not applicable."""
+    return RunCheck(
+        name="throughput_collapse",
+        status=RunCheckStatus.NOT_APPLICABLE,
+        limits=_collapse_limits(levels),
+        detail=detail,
+    )
+
+
 def _collapse_graded(low_bins: int, under_half: int, levels: CheckLevels, detail: str) -> RunCheck:  # fmt: skip
     """Grade the bins: a flag by the low bins, invalid by the bins under half the median."""
     if levels.status(under_half) is RunCheckStatus.FAIL:
@@ -454,19 +476,11 @@ def _collapse_graded(low_bins: int, under_half: int, levels: CheckLevels, detail
         status = RunCheckStatus.OK
     else:
         status = RunCheckStatus.WARN
-    limits = [
-        f"{label} > {level:g} bins under {line}"
-        for label, level, line in (
-            ("warn", levels.flag_above, f"{COLLAPSE_FLAG_SHARE:g} of the median"),
-            ("fail", levels.invalid_above, "half the median"),
-        )
-        if level is not None
-    ]
     return RunCheck(
         name="throughput_collapse",
         status=status,
         value=low_bins,
-        limits=", ".join(limits),
+        limits=_collapse_limits(levels),
         detail=detail,
     )
 
@@ -538,7 +552,7 @@ def check_throughput_collapse(
     # which is not known. A bin that lacks under a second still counts.
     bin_count = int((end_ns - start_ns + NANOS_PER_SECOND) // bin_ns)
     if bin_count < 2:
-        return _graded("throughput_collapse", None, levels, unit=" bins", detail="Measuring lasted under two 5-minute bins.")  # fmt: skip
+        return _collapse_not_counted(levels, "Measuring lasted under two 5-minute bins.")  # fmt: skip
     settling, no_reply = _settling_spans(requests, replies, start_ns, start_ns + bin_count * bin_ns)  # fmt: skip
     counted = _counted_bins(start_ns, bin_count, settling)
     left_out = _left_out(settling, no_reply=no_reply, bins=(bin_count - len(counted), bin_count))  # fmt: skip
@@ -547,7 +561,7 @@ def check_throughput_collapse(
         left_out += _not_asked(len(counted) - len(asked))
         counted = asked
     if len(counted) < 2:
-        return _graded("throughput_collapse", None, levels, unit=" bins", detail="Under two 5-minute bins were left to count." + left_out)  # fmt: skip
+        return _collapse_not_counted(levels, "Under two 5-minute bins were left to count." + left_out)  # fmt: skip
     median = float(np.median(speeds))
     low_bins = int((speeds < COLLAPSE_FLAG_SHARE * median).sum())
     under_half = int((speeds < 0.5 * median).sum())

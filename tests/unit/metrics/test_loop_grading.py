@@ -988,12 +988,13 @@ def test_check_throughput_collapse_counts_the_last_bin_of_the_window(
 def test_check_throughput_collapse_under_two_bins_is_not_applicable() -> None:
     replies = [reply(start_s=0, end_s=10), reply(start_s=500, end_s=510)]
 
-    assert (
-        check_throughput_collapse(
-            replies, replies, None, DEFAULT_LEVELS["throughput_collapse"]
-        ).status
-        == NOT_APPLICABLE
+    check = check_throughput_collapse(
+        replies, replies, None, DEFAULT_LEVELS["throughput_collapse"]
     )
+
+    assert status_and_value(check) == (NOT_APPLICABLE, None)
+    # The levels read the same as on a run that was graded.
+    assert check.limits == "warn > 0 bins under 0.6 of the median, fail > 2 bins under half the median"  # fmt: skip
 
 
 @pytest.mark.parametrize(
