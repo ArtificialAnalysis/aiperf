@@ -101,6 +101,7 @@ def _reasons(
     """Why the run is not a valid submission. A stop and a cancel are read from the results themselves, so a
     reasons list that lost one does not make the run valid."""
     from aiperf.common.enums import RunCheckStatus
+    from aiperf.common.scenario.registry import SCENARIOS
     from aiperf.exporters.aggregate.aggregate_base_exporter import RUN_CANCELLED_REASON
 
     metadata = getattr(results, "metadata", None) or {}
@@ -109,10 +110,18 @@ def _reasons(
         for reason in metadata.get("submission_invalid_reasons") or []
         if not reason.startswith("run_check_failed:")
     ]
+    # A run made before these settings made a run invalid listed them as changed and nothing more.
+    scenario = SCENARIOS.get(metadata.get("scenario") or "")
+    changed = metadata.get("changed_settings") or {}
     found = [
         f"run_stopped:{results.run_stop.reason}" if results.run_stop else "",
         RUN_CANCELLED_REASON if results.was_cancelled else "",
         "model_settings_missing" if settings_missing else "",
+        *(
+            f"changed_setting:{name}"
+            for name in (scenario.invalidating_settings if scenario else ())
+            if name in changed
+        ),
     ]
     reasons += [reason for reason in found if reason and reason not in reasons]
     return reasons + [

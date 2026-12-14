@@ -297,6 +297,35 @@ def test_grade_stop_is_read_from_the_results_not_only_from_the_reasons(
     assert verdict["submission_valid"] is False
 
 
+def test_grade_run_that_changed_a_setting_that_shapes_it_is_invalid(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Made by an aiperf that only listed the setting as changed.
+    results = JsonExportData(
+        run_checks=[],
+        metadata={
+            "scenario": "agentperf-v2",
+            "submission_valid": True,
+            "submission_invalid_reasons": [],
+            "dataset": {"hf_subset": "deepseek-v4.1-flash-1017/sets"},
+            "changed_settings": {
+                "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS": {"value": 5400.0, "default": 1800},
+                "AIPERF_HTTP_TCP_USER_TIMEOUT": {"value": 900000, "default": 30000},
+            },
+        },
+    )  # fmt: skip
+    (tmp_path / "profile_export_aiperf.json").write_bytes(
+        orjson.dumps(results.model_dump(mode="json", exclude_none=True))
+    )
+    (tmp_path / "profile_export.jsonl").write_bytes(orjson.dumps(REPLY) + b"\n")
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    assert verdict["submission_invalid_reasons"] == ["changed_setting:AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS"]  # fmt: skip
+    assert verdict["submission_valid"] is False
+
+
 def test_grade_run_of_a_scenario_with_no_checks_gets_none(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

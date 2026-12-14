@@ -192,16 +192,29 @@ def test_apply_scenario_chat_template_kwargs_the_model_lists_are_kept() -> None:
         param(DEEPSEEK, {"thinking": False}, id="reasoning-turned-off"),
         param(DEEPSEEK, {"thinking": True, "reasoning_effort": "low"}, id="a-lower-effort"),
         param(DEEPSEEK, {"thinking": True}, id="part-of-a-listed-value"),
+        param(DEEPSEEK, {"thinking": 1, "reasoning_effort": "max"}, id="a-number-where-true-is-listed"),
+        param(DEEPSEEK, {"thinking": 1.0, "reasoning_effort": "max"}, id="a-float-where-true-is-listed"),
+        param(DEEPSEEK, None, id="null"),
+        param("kimi-k3.1-pro/sets", None, id="null-for-a-model-that-lists-none"),
         param("kimi-k3.1-pro/sets", THINKING, id="a-model-that-lists-none"),
     ],
 )  # fmt: skip
 def test_apply_scenario_chat_template_kwargs_the_model_does_not_list_are_refused(
-    subset: str, given: dict[str, Any]
+    subset: str, given: dict[str, Any] | None
 ) -> None:
     run = build_run(subset=subset, extra={"chat_template_kwargs": given})
 
     with pytest.raises(ScenarioLockError, match="extra_inputs.chat_template_kwargs"):
         apply_scenario(run)
+
+
+def test_apply_scenario_chat_template_kwargs_with_their_keys_in_another_order_are_kept() -> (
+    None
+):
+    reordered = {"reasoning_effort": "max", "thinking": True}
+    run = build_run(subset=DEEPSEEK, extra={"chat_template_kwargs": reordered})
+
+    assert apply_scenario(run).submission_valid is True
 
 
 def test_apply_scenario_unlisted_chat_template_kwargs_run_as_invalid_with_the_override() -> (
@@ -533,6 +546,16 @@ def test_apply_scenario_limit_on_the_start_set_to_the_scenarios_own_leaves_the_r
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(Environment.LOOP, "MEASURE_WAIT_CAP_SECONDS", 1800.0)
+
+    assert apply_scenario(build_run()).submission_valid is True
+
+
+def test_apply_scenario_setting_that_shapes_the_run_left_at_its_default_leaves_it_valid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Set, to the value it has anyway.
+    default = list(Environment.AGENTX.CONTEXT_OVERFLOW_SUBSTRINGS)
+    monkeypatch.setattr(Environment.AGENTX, "CONTEXT_OVERFLOW_SUBSTRINGS", default)
 
     assert apply_scenario(build_run()).submission_valid is True
 

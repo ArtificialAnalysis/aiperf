@@ -1365,6 +1365,41 @@ def test_request_checks_user_that_completes_only_a_request_past_its_slice_has_co
     assert status_and_value(slices["completion"]) == (FAIL, 1)
 
 
+def test_request_checks_reply_sent_while_measuring_and_ended_after_it_stopped_completes_a_request() -> (
+    None
+):
+    # Left to finish when measuring stops, and counted by every other check and by both axes.
+    window = MeasuringWindow(start_ns=0, end_ns=1000 * S, ended_by="time")
+    rows = [reply(start_s=900, end_s=1100, measured=False)]
+
+    verdict = {check.name: check for check in request_checks(rows, LoopRun(lanes=1, window=window), DEFAULT_LEVELS, waits=None)}  # fmt: skip
+
+    assert status_and_value(verdict["completion"]) == (OK, 0)
+
+
+def test_request_checks_reply_sent_after_measuring_stopped_completes_none() -> None:
+    window = MeasuringWindow(start_ns=0, end_ns=1000 * S, ended_by="time")
+    rows = [reply(start_s=1001, end_s=1100, measured=False)]
+
+    verdict = {check.name: check for check in request_checks(rows, LoopRun(lanes=1, window=window), DEFAULT_LEVELS, waits=None)}  # fmt: skip
+
+    assert status_and_value(verdict["completion"]) == (FAIL, 1)
+
+
+def test_request_checks_replies_in_flight_with_no_token_count_are_not_reported() -> (
+    None
+):
+    # Sent past a slice, by a server that reports no token usage.
+    window = MeasuringWindow(start_ns=0, end_ns=1000 * S, ended_by="time")
+    rows = [replace(no_usage_reply(), measured=False)]
+
+    verdict = {check.name: check for check in request_checks(rows, LoopRun(lanes=1, window=window), DEFAULT_LEVELS, waits=None)}  # fmt: skip
+
+    assert verdict["output_vs_recorded"].status == NOT_REPORTED
+    assert "on the 1 replies in flight while measuring" in verdict["output_vs_recorded"].detail  # fmt: skip
+    assert verdict["throughput_collapse"].status == NOT_REPORTED
+
+
 def test_request_checks_export_with_no_window_grades_its_measured_replies() -> None:
     rows = [
         reply(100, recorded_output=100),
@@ -1684,23 +1719,25 @@ def test_check_completion_in_slices_run_it_cannot_judge_is_not_applicable(
     assert check.status == NOT_APPLICABLE
 
 
-def test_check_completion_in_window_every_user_must_complete_a_request_inside_it() -> (
+def test_check_completion_in_window_every_user_must_complete_a_request_in_flight_inside_it() -> (
     None
 ):
     window = MeasuringWindow(start_ns=5 * S, end_ns=100 * S, ended_by="time")
-    loop_run = LoopRun(lanes=3, window=window)
+    loop_run = LoopRun(lanes=4, window=window)
     rows = [
         lane_reply(0, end_s=50),
         # Past its slice, but a completed request all the same.
         lane_reply(1, end_s=60, measured=False),
-        # Completed only after the window ended.
+        # Still coming when measuring stopped, and left to finish.
         lane_reply(2, end_s=130),
+        # Over before measuring started.
+        lane_reply(3, end_s=4),
     ]
 
     check = check_completion_in_window(rows, loop_run, DEFAULT_LEVELS["completion"])
 
     assert status_and_value(check) == (FAIL, 1)
-    assert "2 of 3 users" in check.detail and "user 2" in check.detail
+    assert "3 of 4 users" in check.detail and "user 3" in check.detail
 
 
 def test_check_prompt_vs_recorded_server_that_reports_no_prompt_count_is_not_reported() -> (
