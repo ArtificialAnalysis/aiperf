@@ -426,30 +426,31 @@ def server_silence(
     if window is None:
         return None
     events = _silence_events(rows, window)
-    longest_ns, from_ns, in_flight_then = 0, None, None
-    in_flight = quiet = 0
+    longest_ns, from_ns, most_then = 0, None, None
+    in_flight = quiet = most = 0
     began_ns: int | None = None
     for at_ns in sorted(events):
         flight_change, quiet_change, arrived = events[at_ns]
-        before = in_flight
         in_flight += flight_change
         quiet += quiet_change
         silent = in_flight > 0 and quiet == in_flight
         if began_ns is not None and (arrived or not silent):
             lasted_ns = min(at_ns, window.end_ns) - max(began_ns, window.start_ns)
             if lasted_ns > longest_ns:
-                longest_ns, from_ns, in_flight_then = lasted_ns, max(began_ns, window.start_ns), before  # fmt: skip
+                longest_ns, from_ns, most_then = lasted_ns, max(began_ns, window.start_ns), most  # fmt: skip
             began_ns = None
         if at_ns >= window.end_ns:
             break
-        if began_ns is None and silent:
-            began_ns = at_ns
+        if silent:
+            # The most in flight at one moment of a silence: requests sent into it count, ones that left it too.
+            most = in_flight if began_ns is None else max(most, in_flight)
+            began_ns = at_ns if began_ns is None else began_ns
     return ServerSilence(
         longest_s=longest_ns / NANOS_PER_SECOND,
         longest_from_s=None
         if from_ns is None
         else (from_ns - window.start_ns) / NANOS_PER_SECOND,
-        requests_in_flight=in_flight_then,
+        requests_in_flight=most_then,
     )
 
 

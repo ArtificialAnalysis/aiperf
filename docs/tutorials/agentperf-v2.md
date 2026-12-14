@@ -312,8 +312,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   is given when that request got no first token, or no token count.
 - `server_silence` in `profile_export_aiperf.json` is the longest time inside the measuring window in which a request
   was in flight and nothing arrived on any request: no chunk of any reply, and no reply ending. `longest_s` is its
-  length, `longest_from_s` the seconds into measuring at which it began, and `requests_in_flight` the requests that
-  were waiting as it ended. aiperf prints it under the Run Checks table.
+  length, `longest_from_s` the seconds into measuring at which it began, and `requests_in_flight` the most
+  requests that were waiting at one moment of it. aiperf prints it under the Run Checks table.
   - It is reported and not graded. A server that stops for a few minutes can pass every check: `throughput_collapse`
     needs a 5-minute bin under half the median, and `first_token_wait` flags from 300 seconds. This figure shows
     such a stop, to the second.
@@ -461,7 +461,10 @@ A reply ran until its cap when the server reports `finish_reason` `length`, or w
 with its request. The first catches a server that applies a lower cap of its own.
 
 `throughput_collapse` compares each bin with the run's own median bin. It sees a fall during a run, and not a run
-that is slow from its start to its end: that run has no low bin.
+that is slow from its start to its end: that run has no low bin. Its detail gives the lowest bin as a share of the
+median and when it began, whether or not it is under the line. On 124 healthy real runs the lowest bin was 0.62 of
+the median or more, except on a server that writes nothing while it reads a long prompt, at 32 users. A fault that
+the line does not catch can show there: real servers starved to a third for 4 minutes read 0.53 to 0.63.
 
 Each check's levels come from the model's settings file, under `checks`. The table gives the levels in the three
 files. A model with no settings file is graded with the table's levels, without Kimi's and without a level for
