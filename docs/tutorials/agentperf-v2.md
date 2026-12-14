@@ -469,7 +469,7 @@ reads a long prompt read 0.64 to 0.70 at 32 users. A fault that the line does no
 servers starved to a third for 4 minutes read 0.53 to 0.66 at 16 to 128 users and passed with no flag; one that
 writes nothing while it reads, at 32 users, read 0.36 and was flagged. It covers only the bins the check counts: a
 fault inside the settling time does not show in it, and a server that froze for 105 seconds as measuring began read
-0.92.
+0.92. Nor does a stop that ends the run: the bins reach only to the last measured reply.
 
 Each check's levels come from the model's settings file, under `checks`. The table gives the levels in the three
 files. A model with no settings file is graded with the table's levels, without Kimi's and without a level for
