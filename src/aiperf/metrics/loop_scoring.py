@@ -73,7 +73,8 @@ class RequestRow:
     quiet_spans: tuple[tuple[int, int], ...] = ()
     """When nothing of the request arrived: up to its first chunk, after its last, and each long gap between."""
     answered: bool = False
-    """A failed request the server answered with an HTTP status: a refusal, where a broken connection is none."""
+    """A failed request the server refused with an HTTP 4xx status: an answer, where a 5xx or a broken connection
+    is none."""
 
     @classmethod
     def from_export(cls, row: dict[str, Any]) -> RequestRow | None:
@@ -137,7 +138,7 @@ class RequestRow:
                 at_ns("request_latency"),
                 metrics.get("inter_chunk_latency"),
             ),
-            answered=failed and _is_http_status(row["error"]),
+            answered=failed and _is_refusal(row["error"]),
         )
 
 
@@ -148,12 +149,15 @@ _CLIENT_MADE_ERRORS = frozenset({
 """Failures the client reports itself, some with a code that looks like an HTTP status: the server sent none."""
 
 
-def _is_http_status(error: Any) -> bool:
-    """Whether a failed request's error carries a status the server sent: a refusal, or an error in its stream."""
+def _is_refusal(error: Any) -> bool:
+    """Whether a failed request was refused: answered with an HTTP 4xx status, as a prompt too long for the context
+    is. A 5xx is no answer: a router gives 500 or 503 for a server behind it that has stopped. 499 is the client's
+    own, for a cancel.
+    """
     if not isinstance(error, dict) or error.get("type") in _CLIENT_MADE_ERRORS:
         return False
     code = error.get("code")
-    return isinstance(code, int) and 100 <= code <= 599 and code != 499
+    return isinstance(code, int) and 400 <= code <= 498
 
 
 def _quiet_spans_of_a_failure(
@@ -414,8 +418,8 @@ def server_silence(
     """The longest time inside the measuring window with a request in flight and nothing arriving on any request.
 
     None when measuring never started. Sending a request does not end a silence, and neither does a request that
-    fails with no answer, as on a timeout or a broken connection: the server sent nothing. A refusal with an HTTP
-    status is an answer, and ends one. A failed reply is taken to be arriving from its first chunk to its last,
+    fails with no answer, as on a timeout, a broken connection or a 5xx status: the server sent nothing. A refusal
+    with an HTTP 4xx status is an answer, and ends one. A failed reply is taken to be arriving from its first chunk to its last,
     the two the file keeps of it. A silence still going when measuring stops ends there.
     """
     window = loop_run.window if loop_run else None
