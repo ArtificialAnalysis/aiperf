@@ -57,6 +57,7 @@ The run writes its files to `results/$model-c$users/`:
 | `profile_export.jsonl` | One row per request. |
 | `logs/aiperf.log` | The log. The `Loop:` lines quoted on this page are here. They are on the screen too only when aiperf shows no dashboard, as in a batch job or with its output sent to a file. |
 | `inputs.json` | Every request body as built from the dataset: about 580 MB for DeepSeek. The run's own mark at the head of each conversation is added as a request is sent, so it is not in this file. |
+| `gpu_telemetry_export.jsonl` | Readings of every GPU the machine's exporter reports, when it has one. With another server on the same machine, that server's GPUs are in it too: nothing in the file says which GPUs served the run, so say which when you give a power figure. |
 
 While it runs, aiperf also keeps a copy of the dataset in the system's temporary folder, of about the same size.
 
@@ -136,7 +137,8 @@ as not a valid submission. A model with no settings file, or a file of your own,
 
 Servers write "no top-k limit" differently: SGLang takes `top_k` -1 and refuses 0, TensorRT-LLM takes 0 and refuses -1,
 and vLLM takes either. aiperf sends -1. On TensorRT-LLM, pass `--extra-inputs top_k:0`: the settings file lists it
-under `sampling_also_accepted`, so the run stays a valid submission.
+under `sampling_also_accepted`, so the run stays a valid submission. Through Dynamo the -1 needs no change: Dynamo
+turns it into 0 for the engine.
 
 `--extra-inputs` may hold only `chat_template_kwargs`, for a server that needs a switch to reason as the recording
 did, and the sampling fields above: with the pinned values, or by hand for a model that has no settings file yet.
@@ -358,6 +360,9 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   `metadata.submission_invalid_reasons`. The reasons are `first_reply_cap`, `dead_server` and `run_limit`. `run_limit`
   means the run reached `--benchmark-duration`, or a request or session count, before measuring was whole; aiperf
   still exits with code 0 for it.
+- `context_overflow_rate_exceeded` in `metadata.submission_invalid_reasons` means the server refused more than 1% of
+  the run's requests as too long for its context. Those are failed requests too, so it usually comes with
+  `run_check_failed:failed_requests`: one fault, named twice.
 - `profile_export.jsonl` keeps every request that ended, failed ones included. A request that aiperf cancelled when
   it stopped the run has no row. Requests with `outside_slice: true` were sent for load, or before measuring started:
   they are in the all-traffic figures and not in the others. Measured requests carry `slice_lane`. Every request
@@ -448,6 +453,9 @@ where the status differs, and are not part of the verdict.
 
 A reply ran until its cap when the server reports `finish_reason` `length`, or when it reaches the `max_tokens` sent
 with its request. The first catches a server that applies a lower cap of its own.
+
+`throughput_collapse` compares each bin with the run's own median bin. It sees a fall during a run, and not a run
+that is slow from its start to its end: that run has no low bin.
 
 Each check's levels come from the model's settings file, under `checks`. The table gives the levels in the three
 files. A model with no settings file is graded with the table's levels, without Kimi's and without a level for
