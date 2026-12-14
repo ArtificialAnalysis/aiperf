@@ -814,6 +814,23 @@ def test_server_silence_time_with_no_request_in_flight_does_not_count() -> None:
     assert silence.longest_s == approx(10)
 
 
+def test_server_silence_counts_the_most_requests_that_were_in_flight_at_one_moment() -> (
+    None
+):
+    # Three requests are sent into the silence and fail with no answer, one after another; one waits throughout.
+    rows = [
+        quiet(row(0, 100)),
+        quiet(row(10, 40, lane=1, failed=True)),
+        quiet(row(20, 50, lane=2, failed=True)),
+        quiet(row(60, 90, lane=3, failed=True)),
+    ]
+
+    silence = server_silence(rows, measured_for(0, 100))
+
+    assert silence.longest_s == approx(100)
+    assert silence.requests_in_flight == 3
+
+
 def test_server_silence_sending_a_request_does_not_end_it() -> None:
     rows = [quiet(row(0, 100)), quiet(row(30, 100, lane=1))]
 
@@ -870,7 +887,8 @@ def test_server_silence_reply_that_fails_later_was_arriving_until_its_last_chunk
     silence = server_silence(rows, measured_for(0, 3600))
 
     assert (silence.longest_s, silence.longest_from_s) == (approx(722), approx(300))
-    assert silence.requests_in_flight == 1
+    # Both were waiting through its first ten minutes, though one had failed by its end.
+    assert silence.requests_in_flight == 2
 
 
 @pytest.mark.parametrize(
