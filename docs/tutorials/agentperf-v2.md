@@ -458,7 +458,7 @@ its users' own slices well and the rest of the hour differently would otherwise 
 | `tool_call_share` | Replies that ended in a tool call, by the server's `finish_reason`, as a share of all replies. About 97 in 100 do in the published recordings. A server with no parser for the model's tool calls returns them as text and reads 0. | < 90% | < 50% |
 | `failed_requests` | Share of requests that failed, overflowed the context, or succeeded with no token count, measured or not. A request that aiperf cancels when it stops a run writes no row, so it is not in the share. | > 0.5%, or any success with no token count | > 1% |
 | `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops, counting only the time that user had a request waiting: the recorded pauses between its requests are left out, so a request the server refuses at once is not a long wait. A request refused as too long for the context counts as a user's first reply. When the longest wait is of a request that got no first token, the detail says how many of that user's requests in a row it runs over: such a wait is their time added up, not one request's. A reply that fails after its first token has waited only until that token. The detail gives the output tokens of the reply after the longest wait, and its time from first token to end. A reply of 256 tokens or more that came faster than 5,000 tokens/s, as in `burst_delivery`, arrived whole: the server had generated it before sending anything. The detail then gives the time it takes to write that reply at the run's own speed. Where that accounts for the wait, an engine build that streams such replies would not show it; where the wait is much longer, writing does not explain the rest. It is graded the same. | > 5 minutes | > 10 minutes |
-| `completion` | Users who completed no request inside the measuring window. | – | any |
+| `completion` | Users who completed no request that was in flight inside the measuring window. A reply sent while measuring and still coming when it stops is left to finish, and counts. | – | any |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | not reported | – |
 
 `run_checks_slice_requests` in the same file holds the turn-by-turn checks (`output_vs_recorded`, `replies_at_cap`,
@@ -500,7 +500,8 @@ unreachable, or the metrics had no acceptance-length series.
 
 Two outputs help explain a failed check:
 
-- `run_diagnostics` in `profile_export_aiperf.json` compares the measured replies with the recording on the same turns:
+- `run_diagnostics` in `profile_export_aiperf.json` compares the measured replies with the recording on the same turns.
+  It covers each user's slice requests alone, so a check that failed on replies sent past slices may not show in it:
   the median, 90th and 99th percentile reply lengths and the shares of 2,048 and 4,096 tokens or more, for both. It also
   counts the capped replies whose recorded reply reached `max_tokens` too, and where the capped replies were cut off:
   in reasoning, the answer or a tool call. Lengths that match the recording up to the 90th percentile mean the server

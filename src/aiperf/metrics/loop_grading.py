@@ -743,14 +743,18 @@ def check_completion_in_slices(
 def check_completion_in_window(
     rows: list[RequestRow], loop_run: LoopRun, levels: CheckLevels
 ) -> RunCheck:
-    """Every user completes a request inside the measuring window."""
+    """Every user completes a request that was in flight inside the measuring window.
+
+    These are the replies the turn-by-turn checks grade. One sent while measuring and still coming when it stops
+    is left to finish, and counts: a user whose only reply ends a minute past the hour has completed one.
+    """
     window = loop_run.window
     completed = {
         row.lane
         for row in rows
-        if row.replied and window.start_ns <= row.end_ns <= window.end_ns
+        if row.replied and waiting_inside(row, window) is not None
     }
-    what = "users completed a request inside the measuring window"
+    what = "users completed a request that was in flight inside the measuring window"
     return _completion(list(range(loop_run.lanes)), completed, levels, what)
 
 
