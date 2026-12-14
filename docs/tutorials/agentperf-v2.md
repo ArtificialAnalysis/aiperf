@@ -375,7 +375,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   whose settings the run was held to, the `file_sha256` of that settings file, the `sampling` values the run sent and
   `max_output_tokens`. `metadata.changed_settings` lists every `AIPERF_*` environment setting whose value was not its
   default, with the value and the default: the command does not show these. It is empty when none was changed, and the
-  end of the run prints the same list. A secret's value is masked.
+  end of the run prints the same list. A secret's value is masked. `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` has no
+  default of its own, so the scenario's limit, which it replaces, is given as its default.
 
 The log, `logs/aiperf.log` in the artifact directory, shows how a run ended. `Loop: measured for 3600 s` means measuring stopped at 60 minutes; the warning
 `Loop: stopped with ... slices unfinished` that follows it is expected. `Loop: lane ... passed its slice, 0 left` means
