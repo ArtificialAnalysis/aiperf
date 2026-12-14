@@ -465,8 +465,9 @@ that is slow from its start to its end: that run has no low bin. Its detail give
 median and when it began, whether or not it is under the line. Read it against the number of users. On 148 healthy
 real runs the lowest bin was 0.73 or more at 16 users, 0.77 or more at 64 and 0.91 or more from 128. With 4 or 8
 users 0.60 to 0.85 is ordinary, as a few users' output comes in lumps; and a server that writes nothing while it
-reads a long prompt read 0.64 to 0.70 at 32 users. A fault that the line does not catch can show there: real servers
-starved to a third for 4 minutes read 0.53 to 0.66 at 16 to 128 users, and passed with no flag.
+reads a long prompt read 0.64 to 0.70 at 32 users. A fault that the line does not catch can show there: most real
+servers starved to a third for 4 minutes read 0.53 to 0.66 at 16 to 128 users and passed with no flag; one that
+writes nothing while it reads, at 32 users, read 0.36 and was flagged.
 
 Each check's levels come from the model's settings file, under `checks`. The table gives the levels in the three
 files. A model with no settings file is graded with the table's levels, without Kimi's and without a level for
