@@ -84,6 +84,8 @@ async def test_first_reply_cap_writes_invalid_result_with_reason(
     assert result.json.metadata["changed_settings"][
         "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS"
     ] == {"value": 2.0, "default": None}
+    printed = " ".join(result.stdout.split())
+    assert "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS=2.0 (default not set)" in printed
 
 
 @pytest.mark.integration
