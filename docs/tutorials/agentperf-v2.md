@@ -328,13 +328,13 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   - Sending a request does not end a silence, and neither does a request that fails with no answer, as on a timeout
     or a broken connection. A refusal with an HTTP 4xx status is an answer, and ends one. A 5xx status is not: a
     router gives 500 or 503 for a server behind it that has stopped.
-  - Behind a router a stopped server answers with errors where it would be silent. SGLang's router failed each
-    request to a stopped server after about 30 seconds with a 500. One 4-minute stop at 64 users ended the run as
-    `dead_server`, when more than 128 requests failed in a row; the same stop again did not, when 90 did. That run
-    measured on: the figure read 240.0 seconds, `throughput_collapse` flagged the bin, and `first_token_wait` made
-    the run invalid. The minutes after a stop can do more harm than the stop: the router took its servers back one
-    at a time, conversations went to a server without their history, and requests waited up to 838 seconds for a
-    first token. The client's own timeouts do not reach past a router.
+  - Behind a router a stopped server answers with errors where it would be silent. SGLang's router failed most
+    requests sent to a stopped server, the long ones, after about 30 seconds with a 500; short ones waited. One
+    4-minute stop at 64 users ended the run as `dead_server`, when more than 128 requests failed in a row; the same
+    stop again did not, when 90 did. That run measured on: the figure read 240.0 seconds, `throughput_collapse`
+    flagged the bin, and `first_token_wait` made the run invalid. The minutes after a stop can do more harm than
+    the stop: the router took its workers back one at a time, conversations went to a worker without their history,
+    and requests waited up to 838 seconds for a first token. The client's own timeouts do not reach past a router.
   - In a run that was stopped or cancelled, the requests cut at its end have no row in `profile_export.jsonl`. A
     silence that those requests were waiting through can then begin a few seconds late in the figure.
   - Of a reply that failed part-way, `profile_export.jsonl` keeps when its first chunk and its last arrived
