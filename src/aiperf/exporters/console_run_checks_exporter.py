@@ -28,8 +28,8 @@ def _status_cell(check: RunCheck) -> str:
     return f"[{style}]{check.status.replace('_', ' ').upper()}[/{style}]"
 
 
-def _all_traffic_cell(check: RunCheck, twin: RunCheck | None) -> str:
-    """The same check's status on all traffic, with its value where the status differs from the verdict's."""
+def _slice_requests_cell(check: RunCheck, twin: RunCheck | None) -> str:
+    """The same check's status on slice requests alone, with its value where the status differs from the verdict's."""
     if twin is None:
         return ""
     if twin.status == check.status or twin.value is None:
@@ -46,10 +46,10 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         if not run_checks:
             raise ConsoleExporterDisabled("The scenario runs no checks.")
         self.run_checks = run_checks
-        self.all_traffic = {
+        self.slice_requests = {
             check.name: check
             for check in getattr(
-                exporter_config.results, "run_checks_all_traffic", None
+                exporter_config.results, "run_checks_slice_requests", None
             )
             or []
         }
@@ -88,15 +88,17 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         table = Table(title="Run Checks")
         table.add_column("Check", style="cyan", no_wrap=True)
         table.add_column("Status", no_wrap=True)
-        if self.all_traffic:
-            # The same check on every reply to a request sent while measuring; not part of the verdict.
-            table.add_column("All traffic", no_wrap=True)
+        if self.slice_requests:
+            # The same check on each user's measured requests alone; not part of the verdict.
+            table.add_column("Slice requests", no_wrap=True)
         table.add_column("Result")
         table.add_column("Limits", style="dim")
         for check in self.run_checks:
             cells = [check.name, _status_cell(check)]
-            if self.all_traffic:
-                cells.append(_all_traffic_cell(check, self.all_traffic.get(check.name)))
+            if self.slice_requests:
+                cells.append(
+                    _slice_requests_cell(check, self.slice_requests.get(check.name))
+                )
             table.add_row(*cells, check.detail, check.limits)
         return table
 

@@ -190,7 +190,9 @@ def grade(
         "server_silence": score.server_silence,
         "first_token_waits": score.first_token_waits,
         "run_checks": checks,
-        "run_checks_all_traffic": None if checks is None else score.checks_all_traffic,
+        "run_checks_slice_requests": None
+        if checks is None
+        else score.checks_slice_requests,
         # Which levels graded the run: the model's own, or the ones the client ships with for a model it has no file for.
         "graded_with": {"model": model, "levels": "model" if settings else "default"},
         # None for a run with no scenario, which has no verdict.

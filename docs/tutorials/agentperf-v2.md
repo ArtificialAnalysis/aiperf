@@ -218,7 +218,7 @@ lane.
 | --- | --- | --- |
 | Start | Every user sends the first request of its slice at once. It carries the user's whole history, so the server has to read it all. Nothing else goes out until every user has had a successful first reply. | No |
 | Slice | Each user replays its slice. | Yes, while measuring |
-| Overrun | A user that finishes its slice keeps replaying, so load stays at `N` until the run stops. | In the all-traffic figures and checks only |
+| Overrun | A user that finishes its slice keeps replaying, so load stays at `N` until the run stops. | In the all-traffic speed, the throughput and the run checks |
 
 Measuring starts when every user has had a successful first reply, and the requests held until then go out. A user
 whose first request fails sends its next request in its place, and measuring waits for that one. A first request the
@@ -271,10 +271,11 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
 
 ## Reading the results
 
-- The two axes are `pooled_speed`, the speed each user gets, and `window_throughput.tokens_per_second`, the server's
-  rate. Both are described below. The older rates in the same file, such as `total_token_throughput`, are over another
-  set of requests and another time base. They read the same at 1 and 16 users and lower as users grow, by 14% at 512
-  on one set of real runs: do not plot them against these.
+- The two axes are `pooled_speed.all_traffic`, the speed each user gets, and
+  `window_throughput.tokens_per_second`, the server's rate. Both count every request in flight inside the measuring
+  window, and so do the run checks. Both are described below. The older rates in the same file, such as
+  `total_token_throughput`, are over another set of requests and another time base. They read the same at 1 and 16
+  users and lower as users grow, by 14% at 512 on one set of real runs: do not plot them against these.
 - `Benchmark Duration`, printed at the end of a run and given as `benchmark_duration` in the same file, is not the
   measuring time. It runs from the first measured request to the last measured reply, and so ends when the last user is
   past its slice: 2,889 seconds on a real run that measured for its full 3,600. It does not mean the run was cut short.
@@ -364,7 +365,7 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   and the seconds skipped. The slices sum to one less than the rung's `rung_requests`: the turn on the seam where the
   loop's end meets its start is in no slice, so no user measures it, and it may not be sent at all.
   - A run you interrupted has its `loop_run` as far as it got: the `window` ends at the interrupt, with `ended_by`
-    `cancel`. It has `measuring_start_s`. `window_throughput` and the all-traffic figures and checks are over that
+    `cancel`. It has `measuring_start_s`. `window_throughput`, the all-traffic speed and the run checks are over that
     window, and the `throughput_collapse` check takes its bins from it. A run interrupted before measuring started
     has a `loop_run` with no `window`, and none of those.
 - `run_stop` in `profile_export_aiperf.json` is present when the run was stopped before its end, with a `reason` and a
@@ -377,7 +378,7 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   `run_check_failed:failed_requests`: one fault, named twice.
 - `profile_export.jsonl` keeps every request that ended, failed ones included. A request that aiperf cancelled when
   it stopped the run has no row. Requests with `outside_slice: true` were sent for load, or before measuring started:
-  they are in the all-traffic figures and not in the others. Measured requests carry `slice_lane`. Every request
+  they are in the all-traffic speed, the throughput and the run checks, and not in the slice figures. Measured requests carry `slice_lane`. Every request
   carries `lane`, the user that
   sent it, numbered from 0. Each request's `metadata` also carries `reply_end`, which holds the `max_tokens` it was
   sent with and the server's `finish_reason`, and `recorded_tokens`, the recorded prompt and reply token counts of
@@ -439,29 +440,34 @@ A run in which no request ended, such as one stopped because no first reply came
 Its results file is still written, with the stop in `run_stop`, `request_rows` 0 and each of those checks
 `not_applicable`. `aiperf grade` grades it the same way from the results file alone.
 
+The turn-by-turn checks grade every reply in flight inside the measuring window: the requests pooled speed counts as
+all traffic, those users send past their slices included. In the table, "replies" means those. A server that served
+its users' own slices well and the rest of the hour differently would otherwise pass.
+
 | Check | What it measures | Warn | Fail |
 | --- | --- | --- | --- |
-| `output_vs_recorded` | Output tokens against the recorded reply lengths, summed over the measured replies. Single replies vary widely, so only the run total is judged. | beyond ±15% | under −20% or over +30% |
-| `replies_at_cap` | Share of measured replies that ran until their cap. Graded only with 3 or more capped replies. The detail says how many stopped below the cap their request asked for: the server cut those. Many of one length mean an output limit of its own; many whose prompt and reply together come to one number of tokens mean the end of its context. | > 0.3% (Kimi: > 0.05%) | > 1% (Kimi: > 0.25%) |
+| `output_vs_recorded` | Output tokens against the recorded reply lengths, summed over the replies. Single replies vary widely, so only the run total is judged. | beyond ±15% | under −20% or over +30% |
+| `replies_at_cap` | Share of replies that ran until their cap. Graded only with 3 or more capped replies. The detail says how many stopped below the cap their request asked for: the server cut those. Many of one length mean an output limit of its own; many whose prompt and reply together come to one number of tokens mean the end of its context. | > 0.3% (Kimi: > 0.05%) | > 1% (Kimi: > 0.25%) |
 | `output_in_capped_replies` | Share of output tokens in replies that ran until their cap. Graded only with 3 or more capped replies. | > 5% | > 10% |
-| `looping_replies` | Share of measured replies that ran until their cap and whose text zlib shrinks by more than 80%, which marks a loop. | any | > 0.5% |
+| `looping_replies` | Share of replies that ran until their cap and whose text zlib shrinks by more than 80%, which marks a loop. | any | > 0.5% |
 | `throughput_collapse` | 5-minute bins of output for each request in flight, against the run's median bin. A bin's figure is its output over the time requests were in flight in it, from sending to their end, every request counted: pooled speed, for one bin. Output alone falls when fewer users ask, as when several sit in recorded pauses at once; this figure does not, and it falls when requests wait or fail with nothing arriving. Output is counted in the bin in which it arrived: a reply's tokens are shared equally over its chunks, whose times `profile_export.jsonl` gives. A bin in which no request was in flight reads 0: a run does not wait out idle time, so requests sent in that time were cut when the run ended and left no row. `value` is the number of bins under 0.6 of the median, and the detail also gives how many are under half. In the first 15 minutes, the time in which some user's first measured reply is on its way is left out: a server that dropped a user's cached history while the requests were held reads it again before it generates. So is the time before half the users have sent a measured request. All 15 minutes are left out when some user has sent measured requests and has no reply to any, unless every one was refused as too long. Otherwise a user's recorded pause before its first measured request is not left out. A bin is counted over the time left in it when that is at least half the bin, and not counted otherwise. The check compares a run with itself, so it shows a fall during the run, not a server that is slow from start to end. | 1 or more bins under 0.6 of the median | 3 or more bins under half the median |
-| `time_after_last_content` | Share of measured request time after the last chunk with content. | > 2% | > 10% |
-| `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the measured requests. | beyond ±1% | beyond ±3% |
-| `burst_delivery` | Share of measured replies of 256 tokens or more that arrived faster than 5,000 tokens/s, from the first token to the last content chunk. A server that holds replies back and sends each whole reads 100%. | > 10% | > 50% |
-| `reasoning_share` | Reasoning tokens as a share of output tokens, by the server's count, over the measured replies. A model that reasons, served with reasoning off or not told apart from its answer, reads near 0. | – | < 10% |
-| `tool_call_share` | Measured replies that ended in a tool call, by the server's `finish_reason`, as a share of all measured replies. About 97 in 100 do in the published recordings. A server with no parser for the model's tool calls returns them as text and reads 0. | < 90% | < 50% |
+| `time_after_last_content` | Share of the replies' request time after the last chunk with content. | > 2% | > 10% |
+| `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the replies' requests. | beyond ±1% | beyond ±3% |
+| `burst_delivery` | Share of replies of 256 tokens or more that arrived faster than 5,000 tokens/s, from the first token to the last content chunk. A server that holds replies back and sends each whole reads 100%. | > 10% | > 50% |
+| `reasoning_share` | Reasoning tokens as a share of output tokens, by the server's count, over the replies. A model that reasons, served with reasoning off or not told apart from its answer, reads near 0. | – | < 10% |
+| `tool_call_share` | Replies that ended in a tool call, by the server's `finish_reason`, as a share of all replies. About 97 in 100 do in the published recordings. A server with no parser for the model's tool calls returns them as text and reads 0. | < 90% | < 50% |
 | `failed_requests` | Share of requests that failed, overflowed the context, or succeeded with no token count, measured or not. A request that aiperf cancels when it stops a run writes no row, so it is not in the share. | > 0.5%, or any success with no token count | > 1% |
 | `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops, counting only the time that user had a request waiting: the recorded pauses between its requests are left out, so a request the server refuses at once is not a long wait. A request refused as too long for the context counts as a user's first reply. When the longest wait is of a request that got no first token, the detail says how many of that user's requests in a row it runs over: such a wait is their time added up, not one request's. A reply that fails after its first token has waited only until that token. The detail gives the output tokens of the reply after the longest wait, and its time from first token to end. A reply of 256 tokens or more that came faster than 5,000 tokens/s, as in `burst_delivery`, arrived whole: the server had generated it before sending anything. The detail then gives the time it takes to write that reply at the run's own speed. Where that accounts for the wait, an engine build that streams such replies would not show it; where the wait is much longer, writing does not explain the rest. It is graded the same. | > 5 minutes | > 10 minutes |
-| `completion` | Users with a slice turn left to measure who completed no measured request. A user's first request goes out before measuring starts, as does one sent again because the first failed, so a user whose slice holds no other turn is owed nothing. | – | any |
+| `completion` | Users who completed no request inside the measuring window. | – | any |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | not reported | – |
 
-`run_checks_all_traffic` in the same file holds the turn-by-turn checks (`output_vs_recorded`, `replies_at_cap`,
+`run_checks_slice_requests` in the same file holds the turn-by-turn checks (`output_vs_recorded`, `replies_at_cap`,
 `output_in_capped_replies`, `looping_replies`, `time_after_last_content`, `prompt_vs_recorded`, `burst_delivery`,
-`reasoning_share` and `tool_call_share`) graded a second time, on every reply in flight inside the measuring window: the requests pooled speed
-counts as all traffic. That adds the requests users send past their slices. `completion` is graded there as: every user
-completes a request inside the measuring window. These are shown in the table's `All traffic` column, with the value
-where the status differs, and are not part of the verdict.
+`reasoning_share` and `tool_call_share`) graded a second time, on each user's measured requests alone: the requests
+pooled speed counts as slice requests. `completion` is graded there as: every user with a slice turn left to measure
+completes a measured request. These are shown in the table's `Slice requests` column, with the value where the status
+differs, and are not part of the verdict. A run graded from an export that gives no measuring window has its measured
+replies graded in the verdict.
 
 A reply ran until its cap when the server reports `finish_reason` `length`, or when it reaches the `max_tokens` sent
 with its request. The first catches a server that applies a lower cap of its own.

@@ -897,20 +897,35 @@ def request_checks(
 ) -> list[RunCheck]:
     """The checks that make the run's verdict, in the order they are shown.
 
-    The turn-by-turn checks grade the measured replies: successful requests in their lane's slice. A request the
-    client cancelled by --request-cancellation-rate is a failed request: the server did not have to answer it.
+    The turn-by-turn checks and the completion rule grade every reply in flight inside the measuring window: the
+    requests that pooled speed counts as all traffic, and that the throughput counts. That takes in the requests
+    users send past their slices, which a server could treat differently if the verdict did not look at them. A
+    request the client cancelled by --request-cancellation-rate is a failed request: the server did not have to
+    answer it.
+
+    An export that gives no measuring window has nothing to place a request in: its measured replies are graded.
     """
     window = loop_run.window if loop_run else None
-    successes = [row for row in rows if row.measured and not row.failed]
-    replies = [row for row in successes if row.replied]
-    checks = reply_checks(successes, levels, SLICE_REPLIES)
+    measured = [row for row in rows if row.measured and not row.failed]
+    measured_replies = [row for row in measured if row.replied]
+    if loop_run is None or window is None:
+        successes, noun = measured, SLICE_REPLIES
+        completion = check_completion_in_slices(
+            measured_replies, loop_run, levels["completion"]
+        )
+    else:
+        successes, noun = _successes_in_flight(rows, window), ALL_TRAFFIC_REPLIES
+        completion = check_completion_in_window(rows, loop_run, levels["completion"])
+    checks = reply_checks(successes, levels, noun)
+    # The collapse check takes its span from the measured replies when no measuring time ended the window.
     collapse = check_throughput_collapse(
-        rows, replies, window, levels["throughput_collapse"], arrivals=arrivals
+        rows, measured_replies, window, levels["throughput_collapse"], arrivals=arrivals
     )
     # The bins count every request, so they can fail on requests sent for load: a failure stands.
     graded_low = collapse.status in (RunCheckStatus.WARN, RunCheckStatus.FAIL)
-    if successes and not replies and not graded_low:
-        collapse = _without_usage(collapse, levels, len(successes), SLICE_REPLIES)
+    unreported = successes and not any(row.replied for row in successes)
+    if unreported and not graded_low:
+        collapse = _without_usage(collapse, levels, len(successes), noun)
     checks.insert(4, collapse)
     return [
         *checks,
@@ -918,32 +933,38 @@ def request_checks(
         check_first_token_wait(
             waits, levels["first_token_wait"], tokens_per_second=_writing_speed(rows)
         ),
-        check_completion_in_slices(replies, loop_run, levels["completion"]),
+        completion,
     ]
 
 
-def all_traffic_checks(
-    rows: list[RequestRow],
-    loop_run: LoopRun | None,
-    levels: dict[str, CheckLevels],
-) -> list[RunCheck]:
-    """The turn-by-turn checks and the completion rule, graded on every reply in flight inside the measuring
-    window: the requests that pooled speed counts as all traffic.
-
-    That adds the requests users send past their slices, which a server could treat differently if no check
-    looked at them. Empty when measuring never started.
-    """
-    window = loop_run.window if loop_run else None
-    if window is None:
-        return []
-    successes = [
+def _successes_in_flight(
+    rows: list[RequestRow], window: MeasuringWindow
+) -> list[RequestRow]:
+    """The successful requests in flight inside the measuring window: all traffic, as pooled speed counts it."""
+    return [
         row
         for row in rows
         if not row.failed and waiting_inside(row, window) is not None
     ]
+
+
+def slice_checks(
+    rows: list[RequestRow],
+    loop_run: LoopRun | None,
+    levels: dict[str, CheckLevels],
+) -> list[RunCheck]:
+    """The turn-by-turn checks and the completion rule, graded on the measured replies alone: each user's
+    requests in its own slice, the requests that pooled speed counts as slice requests.
+
+    They are shown beside the verdict's checks and are not part of it. Empty when measuring never started.
+    """
+    if loop_run is None or loop_run.window is None:
+        return []
+    successes = [row for row in rows if row.measured and not row.failed]
+    replies = [row for row in successes if row.replied]
     return [
-        *reply_checks(successes, levels, ALL_TRAFFIC_REPLIES),
-        check_completion_in_window(rows, loop_run, levels["completion"]),
+        *reply_checks(successes, levels, SLICE_REPLIES),
+        check_completion_in_slices(replies, loop_run, levels["completion"]),
     ]
 
 
@@ -1040,5 +1061,5 @@ def score_export(
         server_silence=server_silence(rows, loop_run),
         checks=request_checks(rows, loop_run, levels, waits=waits, arrivals=arrivals)
         + ([unsound] if unsound else []),
-        checks_all_traffic=all_traffic_checks(rows, loop_run, levels),
+        checks_slice_requests=slice_checks(rows, loop_run, levels),
     )
