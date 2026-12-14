@@ -410,7 +410,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
     many a run may have (`AIPERF_AGENTX_CONTEXT_OVERFLOW_SUBSTRINGS`, `AIPERF_AGENTX_CONTEXT_OVERFLOW_RATE_LIMIT`);
     the form of each message's content (`AIPERF_ENDPOINT_FORCE_CONTENT_PARTS`); and what a failed subagent request
     stops (`AIPERF_DAG_FAIL_FAST`). The others, such as the connection, session cache and session header settings
-    on this page, leave a run valid.
+    on this page, leave a run valid. `aiperf grade` applies the same rule to a run made before it, from the
+    settings that run listed as changed.
 
 The log, `logs/aiperf.log` in the artifact directory, shows how a run ended. `Loop: measured for 3600 s` means measuring stopped at 60 minutes; the warning
 `Loop: stopped with ... slices unfinished` that follows it is expected. `Loop: lane ... passed its slice, 0 left` means

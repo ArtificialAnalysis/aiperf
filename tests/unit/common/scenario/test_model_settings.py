@@ -550,6 +550,16 @@ def test_apply_scenario_limit_on_the_start_set_to_the_scenarios_own_leaves_the_r
     assert apply_scenario(build_run()).submission_valid is True
 
 
+def test_apply_scenario_setting_that_shapes_the_run_left_at_its_default_leaves_it_valid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Set, to the value it has anyway.
+    default = list(Environment.AGENTX.CONTEXT_OVERFLOW_SUBSTRINGS)
+    monkeypatch.setattr(Environment.AGENTX, "CONTEXT_OVERFLOW_SUBSTRINGS", default)
+
+    assert apply_scenario(build_run()).submission_valid is True
+
+
 def test_apply_scenario_changed_setting_that_does_not_shape_the_run_leaves_it_valid(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
