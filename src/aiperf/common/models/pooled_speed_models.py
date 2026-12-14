@@ -150,8 +150,8 @@ class ServerSilence(AIPerfBaseModel):
     )
     requests_in_flight: NonNegativeInt | None = Field(
         default=None,
-        description="Requests in flight as it ended, all of them with nothing arriving. A user can have more than "
-        "one. None when there was none.",
+        description="The most requests in flight at one moment of it, all of them with nothing arriving. A user "
+        "can have more than one. None when there was none.",
     )
 
 
