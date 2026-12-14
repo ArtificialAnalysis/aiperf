@@ -107,3 +107,33 @@ def test_find_rung_takes_the_user_count_of_the_first_profiling_phase(
     loader.run.cfg.get_profiling_phases.return_value.append(MagicMock(concurrency=32))
 
     assert loader._find_rung() == (COMMIT, 11.3, 2855)
+
+
+def test_find_rung_reads_the_rungs_of_the_dataset_revision_the_client_replays(
+    hub: MagicMock,
+) -> None:
+    make_loader(users=16)._find_rung()
+
+    assert hub.call_args.kwargs["revision"] == agentperf_v2.DATASET_REVISION
+
+
+async def test_load_dataset_downloads_the_sessions_of_the_dataset_revision_the_client_replays(
+    hub: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A run with no loop scenario looks for no rung, and still takes the sessions of that revision.
+    monkeypatch.setattr(agentperf_v2, "DagJsonlLoader", MagicMock())
+    loader = make_loader(users=16, scenario=None)
+
+    await loader.load_dataset()
+
+    assert hub.call_args.kwargs["filename"] == "some-model/sets.dag.jsonl"
+    assert hub.call_args.kwargs["revision"] == agentperf_v2.DATASET_REVISION
+
+
+def test_find_rung_offline_message_names_the_revision_to_download(
+    hub: MagicMock,
+) -> None:
+    hub.side_effect = LocalEntryNotFoundError("not cached, and the Hub is unreachable")
+
+    with pytest.raises(DatasetLoaderError, match=f"--revision {agentperf_v2.DATASET_REVISION}"):  # fmt: skip
+        make_loader(users=16)._find_rung()

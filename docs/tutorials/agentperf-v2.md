@@ -84,9 +84,13 @@ of the four folders holds three files:
 the Hugging Face cache. The scenario refuses another subset, such as `<model>/public`: it has no rung, so its loop
 would not be the one every other run replays.
 
-To run on a machine with no network access, fill the cache first, on a machine that has it. Both files must come from
-one download, so that they are from the same version of the dataset:
-`uv run hf download ArtificialAnalysis/agentperf-v2 <model>/sets.dag.jsonl <model>/rungs.json --repo-type dataset`.
+aiperf replays one version of the dataset: commit `462a8ffbe2ea37475d03d40774e1b32b6cf364a6` of the repository. The
+run checks' levels were set on that version, and results from two versions do not compare, so a newer version of the
+dataset comes with a newer aiperf. `metadata.dataset.hf_revision` in the results names it.
+
+To run on a machine with no network access, fill the cache first, on a machine that has it, with that version:
+`uv run hf download ArtificialAnalysis/agentperf-v2 <model>/sets.dag.jsonl <model>/rungs.json --repo-type dataset
+--revision 462a8ffbe2ea37475d03d40774e1b32b6cf364a6`.
 With `--local-dir`, the same command fetches a file to read, and does not fill the cache.
 
 ## Running a point

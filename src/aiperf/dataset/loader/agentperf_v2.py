@@ -25,6 +25,10 @@ if TYPE_CHECKING:
 
 _logger = AIPerfLogger(__name__)
 
+DATASET_REVISION = "462a8ffbe2ea37475d03d40774e1b32b6cf364a6"
+"""The commit of the dataset repo this client replays. The run checks' levels were set on its sessions, and two
+versions of the dataset do not give results that compare, so a newer one comes with a newer client."""
+
 
 class AgentPerfV2Loader:
     """Downloads ``<hf_subset>.dag.jsonl`` from a dataset repo and loads it.
@@ -80,7 +84,7 @@ class AgentPerfV2Loader:
         return (
             f"{missing} is not in the local Hugging Face cache and the Hub cannot be reached. Download the sessions "
             f"and their rungs first, into the cache: hf download {self.hf_dataset_name} {self.filename} "
-            f"{rungs_file} --repo-type dataset"
+            f"{rungs_file} --repo-type dataset --revision {DATASET_REVISION}"
         )
 
     def _find_rung(self) -> tuple[str, float, int] | None:
@@ -111,6 +115,7 @@ class AgentPerfV2Loader:
                     repo_id=self.hf_dataset_name,
                     filename=rungs_file,
                     repo_type="dataset",
+                    revision=DATASET_REVISION,
                 )
             )
         except LocalEntryNotFoundError as e:
@@ -148,8 +153,7 @@ class AgentPerfV2Loader:
                     repo_id=self.hf_dataset_name,
                     filename=self.filename,
                     repo_type="dataset",
-                    # The sessions must come from the commit the rungs were read from.
-                    revision=rung[0] if rung else None,
+                    revision=DATASET_REVISION,
                 )
             )
         except LocalEntryNotFoundError as e:
