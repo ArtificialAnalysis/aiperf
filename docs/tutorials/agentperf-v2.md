@@ -329,6 +329,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   - Behind a router the figure can still read short of a stop. SGLang's router failed each request to a stopped
     server after about 30 seconds and then refused new ones at once, so few requests were in flight, and the run
     ended as `dead_server` before the 4-minute stop was over. The client's own timeouts do not reach past a router.
+  - In a run that was stopped or cancelled, the requests cut at its end have no row in `profile_export.jsonl`. A
+    silence that those requests were waiting through can then begin a few seconds late in the figure.
   - Of a reply that failed part-way, `profile_export.jsonl` keeps when its first chunk and its last arrived
     (`first_token_ns` and `last_content_ns` in the row's metadata). Between the two it is taken to be arriving.
   - Its length alone does not tell a stall from a long read: on one system a 50-second freeze through which some
