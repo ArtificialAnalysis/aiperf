@@ -469,12 +469,16 @@ def _collapse_not_counted(levels: CheckLevels, detail: str) -> RunCheck:
 
 
 def _collapse_graded(low_bins: int, under_half: int, levels: CheckLevels, detail: str) -> RunCheck:  # fmt: skip
-    """Grade the bins: a flag by the low bins, invalid by the bins under half the median."""
-    flag_levels = CheckLevels(flag_below=levels.flag_below, flag_above=levels.flag_above)  # fmt: skip
-    if levels.status(under_half) is RunCheckStatus.FAIL:
+    """Grade the bins: a flag by the low bins, invalid by the bins under half the median.
+
+    Only the upper levels apply, as in ``_collapse_limits``: a count of low bins has no lower one.
+    """
+    if levels.invalid_above is not None and under_half > levels.invalid_above:
         status = RunCheckStatus.FAIL
+    elif levels.flag_above is not None and low_bins > levels.flag_above:
+        status = RunCheckStatus.WARN
     else:
-        status = flag_levels.status(low_bins)
+        status = RunCheckStatus.OK
     return RunCheck(
         name="throughput_collapse",
         status=status,
@@ -484,24 +488,27 @@ def _collapse_graded(low_bins: int, under_half: int, levels: CheckLevels, detail
     )
 
 
-def _not_asked(bins: int) -> str:
+def _none_in_flight(bins: int) -> str:
     """What the check's detail says of bins in which no request was in flight; nothing when there was none."""
     if not bins:
         return ""
-    if bins == 1:
-        return " 1 bin had no request in flight and is not counted."
-    return f" {bins} bins had no request in flight and are not counted."
+    which = "1 bin" if bins == 1 else f"{bins} bins"
+    return (
+        f" {which} had no request in flight and read 0: a run does not wait out idle time, so requests sent in "
+        "that time were cut when the run ended and left no row."
+    )
 
 
 def _bins_in_flight(
     requests: list[RequestRow],
     counted: list[list[tuple[int, int]]],
     arrivals: OutputArrivals | None,
-) -> tuple[list[list[tuple[int, int]]], np.ndarray]:
-    """The counted bins in which a request was in flight, and each one's output for each request in flight.
+) -> tuple[np.ndarray, int]:
+    """Each counted bin's output for each request in flight, and how many bins had no request in flight.
 
     Tokens per nanosecond of a request in flight: the bin's output over the time its requests were in flight, from
-    sending to their end. A bin in which nothing was in flight asked the server for nothing, and is not counted.
+    sending to their end. A bin with no request in flight reads 0. The run skips time in which nothing is in
+    flight, so such a bin held requests that were cut when the run ended and left no row: the server gave nothing.
     """
     if arrivals is None:
         rates = _output_rates(requests, counted)
@@ -510,8 +517,9 @@ def _bins_in_flight(
     tokens = rates * [sum(to_ns - from_ns for from_ns, to_ns in spans) for spans in counted]  # fmt: skip
     in_flight_ns = _in_flight_ns(requests, counted)
     asked = in_flight_ns > 0
-    kept = [spans for spans, was_asked in zip(counted, asked.tolist(), strict=True) if was_asked]  # fmt: skip
-    return kept, tokens[asked] / in_flight_ns[asked]
+    speeds = np.zeros(len(counted))
+    speeds[asked] = tokens[asked] / in_flight_ns[asked]
+    return speeds, int((~asked).sum())
 
 
 def check_throughput_collapse(
@@ -526,7 +534,8 @@ def check_throughput_collapse(
 
     A bin's figure is its output over the time requests were in flight in it, from sending to their end: what
     pooled speed is, for one bin. Output alone falls when fewer users ask, as when several sit in recorded pauses at
-    once; this does not. Every request counts, measured or not, replied or failed.
+    once; this does not. Every request counts, measured or not, replied or failed. A request that was cut when the
+    run ended has no row, and so no time in flight.
 
     A bin under ``COLLAPSE_FLAG_SHARE`` of the median is a low bin, and the flag level applies to their number. The
     invalid level applies to the number under half the median.
@@ -555,12 +564,10 @@ def check_throughput_collapse(
     settling, no_reply = _settling_spans(requests, replies, start_ns, start_ns + bin_count * bin_ns)  # fmt: skip
     counted = _counted_bins(start_ns, bin_count, settling)
     left_out = _left_out(settling, no_reply=no_reply, bins=(bin_count - len(counted), bin_count))  # fmt: skip
-    if len(counted) >= 2:
-        asked, speeds = _bins_in_flight(requests, counted, arrivals)
-        left_out += _not_asked(len(counted) - len(asked))
-        counted = asked
     if len(counted) < 2:
         return _collapse_not_counted(levels, "Under two 5-minute bins were left to count." + left_out)  # fmt: skip
+    speeds, none_in_flight = _bins_in_flight(requests, counted, arrivals)
+    left_out += _none_in_flight(none_in_flight)
     median = float(np.median(speeds))
     low_bins = int((speeds < COLLAPSE_FLAG_SHARE * median).sum())
     under_half = int((speeds < 0.5 * median).sum())

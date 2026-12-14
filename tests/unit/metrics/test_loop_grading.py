@@ -668,10 +668,11 @@ def test_check_throughput_collapse_settings_with_no_flag_level_do_not_flag_by_th
     assert check.limits == "fail > 2 bins under half the median"
 
 
-def test_check_throughput_collapse_bin_with_no_request_in_flight_is_not_counted() -> (
+def test_check_throughput_collapse_bin_with_no_request_in_flight_reads_as_nothing() -> (
     None
 ):
-    # Nothing is asked of the server in the third bin: it is no low bin, and the detail says it was left out.
+    # A run does not wait out idle time. So a bin with no request in flight held requests that were cut when the
+    # run ended, as on a server that stopped for good, and left no row: it is the lowest bin, not one to leave out.
     rows = [
         *output_per_bin([1000, 1000, None, 1000]),
         first_measured_reply(0, end_s=1),
@@ -679,9 +680,75 @@ def test_check_throughput_collapse_bin_with_no_request_in_flight_is_not_counted(
 
     check = collapse_check(rows, window_s=1200)
 
+    assert status_and_value(check) == (WARN, 1)
+    assert "1 of 4 bins" in check.detail
+    assert "The lowest bin read 0.00 of the median, from 600 s" in check.detail
+    assert "1 bin had no request in flight and read 0" in check.detail
+
+
+def test_check_throughput_collapse_settings_with_no_invalid_level_only_flag() -> None:
+    # Three bins under half, and a settings file that states only when to flag.
+    rows = [
+        *output_per_bin([1000] * 6 + [300] * 3 + [1000] * 3),
+        first_measured_reply(0, end_s=1),
+    ]
+    window = MeasuringWindow(start_ns=0, end_ns=3600 * S, ended_by="time")
+
+    check = check_throughput_collapse(rows, [rows[-1]], window, CheckLevels(flag_above=0))  # fmt: skip
+
+    assert status_and_value(check) == (WARN, 3)
+    assert check.limits == "warn > 0 bins under 0.6 of the median"
+
+
+def steady_reply(tokens: float, *, start_s: float, end_s: float) -> tuple[RequestRow, dict[str, object]]:  # fmt: skip
+    """A reply sent for load whose chunks come once a second from its sending to half a second before its end.
+    With it, the gaps between its chunks as the file gives them."""
+    row = reply(tokens, start_s=start_s, end_s=end_s, content_end_s=end_s - 0.5, measured=False)  # fmt: skip
+    return row, {"value": [1000.0] * round(end_s - start_s - 1), "unit": "ms"}
+
+
+def test_check_throughput_collapse_with_arrival_times_bin_in_which_fewer_users_ask_is_not_low() -> (
+    None
+):
+    # As a file gives it: four users write through each bin but the third, where one does, as fast as before.
+    arrivals = OutputArrivals()
+    rows = []
+    for bin_index, users in enumerate([4, 4, 1, 4]):
+        for _ in range(users):
+            row, gaps = steady_reply(900, start_s=300 * bin_index, end_s=300 * (bin_index + 1))  # fmt: skip
+            arrivals.add(row, gaps)
+            rows.append(row)
+    rows.append(first_measured_reply(0, end_s=1))
+    window = MeasuringWindow(start_ns=0, end_ns=1200 * S, ended_by="time")
+
+    check = check_throughput_collapse(
+        rows, [rows[-1]], window, DEFAULT_LEVELS["throughput_collapse"], arrivals=arrivals
+    )  # fmt: skip
+
     assert status_and_value(check) == (OK, 0)
-    assert "0 of 3 bins" in check.detail
-    assert "1 bin had no request in flight and is not counted." in check.detail
+    assert "The lowest bin read 1.00 of the median" in check.detail
+
+
+def test_check_throughput_collapse_with_arrival_times_request_that_gets_nothing_makes_its_bin_low() -> (
+    None
+):
+    # One user writes through every bin. In the third a second request is in flight and gets nothing in it.
+    arrivals = OutputArrivals()
+    rows = []
+    for bin_index in range(4):
+        row, gaps = steady_reply(900, start_s=300 * bin_index, end_s=300 * (bin_index + 1))  # fmt: skip
+        arrivals.add(row, gaps)
+        rows.append(row)
+    rows.append(reply(start_s=600, end_s=900, measured=False, failed=True))
+    rows.append(first_measured_reply(0, end_s=1))
+    window = MeasuringWindow(start_ns=0, end_ns=1200 * S, ended_by="time")
+
+    check = check_throughput_collapse(
+        rows, [rows[-1]], window, DEFAULT_LEVELS["throughput_collapse"], arrivals=arrivals
+    )  # fmt: skip
+
+    assert status_and_value(check) == (WARN, 1)
+    assert "The lowest bin read 0.50 of the median, from 600 s" in check.detail
 
 
 def test_check_throughput_collapse_slow_bins_before_every_user_has_a_measured_reply_are_not_counted() -> (
@@ -932,7 +999,7 @@ def test_check_throughput_collapse_under_two_bins_left_after_the_settling_time_i
 def test_check_throughput_collapse_run_that_ended_by_slices_bins_between_measured_starts() -> (
     None
 ):
-    # A request in each bin after the first reply has come: a bin with none in flight is not counted.
+    # A request in each bin after the first reply has come, as a run has: it does not wait out idle time.
     replies = [
         reply(start_s=0, end_s=10),
         reply(start_s=100, end_s=110),
