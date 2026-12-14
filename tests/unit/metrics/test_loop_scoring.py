@@ -178,7 +178,10 @@ def test_from_export_failed_request_is_quiet_up_to_its_first_token_or_its_end() 
         param({"code": None, "type": "ClientConnectorError", "message": ""}, False, id="no-connection"),
         param({"code": None, "type": "TimeoutError", "message": ""}, False, id="timeout"),
         param({"code": 499, "type": "RequestCancellationError", "message": ""}, False, id="cancelled-by-the-client"),
-        param({"code": 0, "type": "ClientError", "message": ""}, False, id="no-status"),
+        param({"code": 0, "type": "RequestSendTimeout", "message": ""}, False, id="no-status"),
+        param({"code": 500, "type": "SSEResponseError", "message": ""}, True, id="error-in-the-stream"),
+        param({"code": 500, "type": "CreditProcessingError", "message": ""}, False, id="failed-in-the-client-before-sending"),
+        param({"code": 504, "type": "TimeoutError", "message": ""}, False, id="the-clients-own-timeout"),
     ],
 )  # fmt: skip
 def test_from_export_failed_request_is_answered_when_the_server_sent_a_status(
@@ -818,6 +821,18 @@ def test_server_silence_refusal_with_an_http_status_is_an_answer_and_ends_it() -
     silence = server_silence(rows, measured_for(0, 100))
 
     assert (silence.longest_s, silence.longest_from_s) == (approx(79), approx(21))
+
+
+def test_server_silence_error_in_a_stream_that_began_before_measuring_ends_it() -> None:
+    # Its first token came before measuring, so it is not in flight; the error the server sent later still arrived.
+    failed = dataclasses.replace(
+        row(-20, 40, lane=1, failed=True, first_token_s=-10), answered=True
+    )
+    rows = [quiet(row(0, 100)), failed]
+
+    silence = server_silence(rows, measured_for(0, 100))
+
+    assert (silence.longest_s, silence.longest_from_s) == (approx(60), approx(40))
 
 
 def test_server_silence_failed_request_is_left_out_after_its_first_token() -> None:

@@ -133,9 +133,18 @@ class RequestRow:
         )
 
 
+_CLIENT_MADE_ERRORS = frozenset({
+    "CreditProcessingError", "CreditReturnBacklogDropped", "RequestCancellationError", "RequestSendTimeout",
+    "TimeoutError", "VideoDownloadError", "VideoGenerationError",
+})  # fmt: skip
+"""Failures the client reports itself, some with a code that looks like an HTTP status: the server sent none."""
+
+
 def _is_http_status(error: Any) -> bool:
-    """Whether a failed request's error carries a status the server sent. 499 is the client's own, for a cancel."""
-    code = error.get("code") if isinstance(error, dict) else None
+    """Whether a failed request's error carries a status the server sent: a refusal, or an error in its stream."""
+    if not isinstance(error, dict) or error.get("type") in _CLIENT_MADE_ERRORS:
+        return False
+    code = error.get("code")
     return isinstance(code, int) and 100 <= code <= 599 and code != 499
 
 
@@ -362,14 +371,15 @@ def _silence_events(
     for row in rows:
         got_first_token = row.failed and row.first_token_ns is not None
         last_ns = max(row.first_token_ns, row.start_ns) if got_first_token else row.end_ns  # fmt: skip
+        if row.answered:
+            # The answer came at the request's end, whenever the request left flight.
+            events[row.end_ns][2] |= 1
         if last_ns <= window.start_ns or row.start_ns >= window.end_ns:
             continue
         arrives = int(not row.failed or got_first_token or row.answered)
         events[row.start_ns][0] += 1
         events[last_ns][0] -= 1
         events[last_ns][2] |= arrives
-        if row.answered:
-            events[row.end_ns][2] |= 1
         for from_ns, to_ns in row.quiet_spans:
             # A span is counted only while its request is in flight, whatever the row says.
             from_ns, to_ns = max(from_ns, row.start_ns), min(to_ns, last_ns)
