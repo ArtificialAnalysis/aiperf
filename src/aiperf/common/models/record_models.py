@@ -311,6 +311,12 @@ class MetricRecordMetadata(LoopPlace):
         description="For a failed request, the wall clock timestamp of its first token, measured as time.time_ns(), "
         "if one arrived before it failed. A successful request's is in its time_to_first_token metric.",
     )
+    last_content_ns: int | None = Field(
+        default=None,
+        ge=0,
+        description="For a failed request, the wall clock timestamp of the last message with content it received, "
+        "measured as time.time_ns(), if any arrived before it failed. A successful request's is its request_latency.",
+    )
     worker_id: str = Field(
         ..., description="The ID of the AIPerf worker that processed the request."
     )

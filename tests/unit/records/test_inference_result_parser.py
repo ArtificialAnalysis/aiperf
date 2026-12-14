@@ -1070,6 +1070,54 @@ class TestFirstContentPerfNs:
             is None
         )
 
+    def test_last_message_with_content_gives_the_time(self):
+        parser = self.parser_reading(
+            {
+                10: ParsedResponse(perf_ns=10, data=TextResponseData(text="Hi")),
+                20: ParsedResponse(perf_ns=20, data=TextResponseData(text=" there")),
+                30: ParsedResponse(perf_ns=30, data=None),
+                40: ValueError("cut off mid-message"),
+            }
+        )
+
+        last = InferenceResultParser.last_content_perf_ns(
+            parser, self.record_with_messages_at(10, 20, 30, 40)
+        )
+
+        assert last == 20
+
+    def test_request_that_received_no_content_has_no_last_content(self):
+        parser = self.parser_reading({10: ParsedResponse(perf_ns=10, data=None)})
+
+        assert (
+            InferenceResultParser.last_content_perf_ns(
+                parser, self.record_with_messages_at(10)
+            )
+            is None
+        )
+        assert (
+            InferenceResultParser.last_content_perf_ns(
+                parser, SimpleNamespace(responses=None)
+            )
+            is None
+        )
+
+    def test_reply_read_in_full_and_then_found_at_fault_keeps_its_last_content(self):
+        record = SimpleNamespace(
+            responses=None,
+            _parsed_responses_cache=[
+                ParsedResponse(perf_ns=10, data=TextResponseData(text="Hi")),
+                ParsedResponse(perf_ns=20, data=TextResponseData(text=" there")),
+                ParsedResponse(perf_ns=30, data=None),
+            ],
+        )
+
+        last = InferenceResultParser.last_content_perf_ns(
+            self.parser_reading({}), record
+        )
+
+        assert last == 20
+
     def test_reply_read_in_full_and_then_found_at_fault_keeps_its_first_content(self):
         # Its raw messages are freed once it is read; a fault found after that must not lose the token it had.
         record = SimpleNamespace(

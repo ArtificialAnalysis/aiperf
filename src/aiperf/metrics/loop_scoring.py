@@ -52,7 +52,7 @@ class RequestRow:
     replied: bool = True
     """Succeeded and reported its output tokens: a reply the checks can count."""
     content_end_ns: int | None = None
-    """When the last chunk with content arrived."""
+    """When the last chunk with content arrived. None for a failed request in a file that does not give it."""
     prompt_tokens: float | None = None
     """Prompt tokens the server reported."""
     reasoning_tokens: float | None = None
@@ -111,7 +111,9 @@ class RequestRow:
             output_tokens=float(output) if output else 0.0,
             failed=failed,
             replied=output is not None,
-            content_end_ns=at_ns("request_latency"),
+            content_end_ns=metadata.get("last_content_ns")
+            if failed
+            else at_ns("request_latency"),
             prompt_tokens=value("usage_prompt_tokens"),
             reasoning_tokens=value("usage_reasoning_tokens"),
             max_tokens=reply_end.get("max_tokens"),
@@ -121,14 +123,19 @@ class RequestRow:
             compression_pct=value("capped_reply_compression"),
             context_overflow=bool(metadata.get("context_overflow_skip")),
             request_id=metadata.get("x_request_id"),
-            quiet_spans=_quiet_spans(
+            quiet_spans=_quiet_spans_of_a_failure(
                 start_ns,
                 max(metadata["request_end_ns"], start_ns),
-                None if failed else at_ns("request_latency"),
-                None if failed else metrics.get("inter_chunk_latency"),
+                metadata.get("first_token_ns"),
+                metadata.get("last_content_ns"),
             )
-            if not failed or metadata.get("first_token_ns") is None
-            else _quiet_spans(start_ns, metadata["first_token_ns"], None, None),
+            if failed
+            else _quiet_spans(
+                start_ns,
+                max(metadata["request_end_ns"], start_ns),
+                at_ns("request_latency"),
+                metrics.get("inter_chunk_latency"),
+            ),
             answered=failed and _is_http_status(row["error"]),
         )
 
@@ -146,6 +153,22 @@ def _is_http_status(error: Any) -> bool:
         return False
     code = error.get("code")
     return isinstance(code, int) and 100 <= code <= 599 and code != 499
+
+
+def _quiet_spans_of_a_failure(
+    start_ns: int, end_ns: int, first_chunk_ns: int | None, last_chunk_ns: int | None
+) -> tuple[tuple[int, int], ...]:
+    """When nothing of a failed request arrived: before its first chunk, and after its last where the file has it.
+
+    The file holds no other chunk of a failed request. Between its first and its last it is taken to be arriving.
+    """
+    if first_chunk_ns is None:
+        return ((start_ns, end_ns),) if end_ns > start_ns else ()
+    first_chunk_ns = min(max(first_chunk_ns, start_ns), end_ns)
+    spans = [(start_ns, first_chunk_ns)]
+    if last_chunk_ns is not None:
+        spans.append((min(max(last_chunk_ns, first_chunk_ns), end_ns), end_ns))
+    return tuple(span for span in spans if span[1] > span[0])
 
 
 def _quiet_spans(
@@ -328,8 +351,8 @@ def server_silence(
 
     None when measuring never started. Sending a request does not end a silence, and neither does a request that
     fails with no answer, as on a timeout or a broken connection: the server sent nothing. A refusal with an HTTP
-    status is an answer, and ends one. A failed request is in flight up to its first token only, as the file holds
-    no later chunk of it. A silence still going when measuring stops ends there.
+    status is an answer, and ends one. A failed reply is taken to be arriving from its first chunk to its last,
+    the two the file keeps of it. A silence still going when measuring stops ends there.
     """
     window = loop_run.window if loop_run else None
     if window is None:
@@ -369,14 +392,12 @@ def _silence_events(
     something arrived then."""
     events: dict[int, list[int]] = defaultdict(lambda: [0, 0, 0])
     for row in rows:
-        got_first_token = row.failed and row.first_token_ns is not None
-        last_ns = max(row.first_token_ns, row.start_ns) if got_first_token else row.end_ns  # fmt: skip
+        last_ns, arrives = _flight(row)
         if row.answered:
             # The answer came at the request's end, whenever the request left flight.
             events[row.end_ns][2] |= 1
         if last_ns <= window.start_ns or row.start_ns >= window.end_ns:
             continue
-        arrives = int(not row.failed or got_first_token or row.answered)
         events[row.start_ns][0] += 1
         events[last_ns][0] -= 1
         events[last_ns][2] |= arrives
@@ -386,10 +407,21 @@ def _silence_events(
             if to_ns > from_ns:
                 events[from_ns][1] += 1
                 events[to_ns][1] -= 1
-                events[to_ns][2] |= arrives
+                # A span that ends before its request does ends with a chunk.
+                events[to_ns][2] |= int(to_ns < last_ns) | arrives
     # Measuring stopping ends a silence, so that what is counted in flight is what was in flight then.
     events[window.end_ns][2] |= 1
     return events
+
+
+def _flight(row: RequestRow) -> tuple[int, int]:
+    """Until when a request counts as in flight, and whether something arrived from the server then."""
+    if not row.failed:
+        return row.end_ns, 1
+    if row.first_token_ns is None or row.content_end_ns is not None:
+        return row.end_ns, int(row.answered)
+    # A file from before a failed reply's last chunk was kept: what came after its first is not known.
+    return max(row.first_token_ns, row.start_ns), 1
 
 
 WAIT_LEVELS = CheckLevels(flag_above=300, invalid_above=600)

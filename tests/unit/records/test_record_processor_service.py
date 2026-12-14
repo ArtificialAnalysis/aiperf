@@ -241,6 +241,27 @@ class TestRecordProcessorCreateMetricRecordMetadata:
         assert metadata.request_end_ns - metadata.request_start_ns == 600_000
         assert metadata.first_token_ns - metadata.request_start_ns == 2_000
 
+    def test_create_metadata_failed_request_keeps_when_its_last_content_arrived(
+        self, mock_record_processor, sample_request_record
+    ):
+        """Its row holds no chunk times, so the first and the last bound when the reply was arriving."""
+        start_perf_ns = sample_request_record.start_perf_ns
+        sample_request_record.end_perf_ns = start_perf_ns + 600_000
+        sample_request_record.error = ErrorDetails(
+            type="TimeoutError", message="timed out", code=0
+        )
+
+        metadata = RecordProcessor._create_metric_record_metadata(
+            mock_record_processor,
+            sample_request_record,
+            "worker-1",
+            last_response_perf_ns=start_perf_ns + 90_000,
+            first_token_perf_ns=start_perf_ns + 2_000,
+            last_content_perf_ns=start_perf_ns + 80_000,
+        )
+
+        assert metadata.last_content_ns - metadata.request_start_ns == 80_000
+
     def test_create_metadata_successful_request_has_no_first_token_time(
         self, mock_record_processor, sample_request_record
     ):
@@ -250,6 +271,7 @@ class TestRecordProcessorCreateMetricRecordMetadata:
         )
 
         assert metadata.first_token_ns is None
+        assert metadata.last_content_ns is None
 
     def test_create_metadata_with_cancellation(
         self, mock_record_processor, sample_request_record
