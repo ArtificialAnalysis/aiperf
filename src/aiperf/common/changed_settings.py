@@ -47,7 +47,10 @@ def changed_settings(
                 }
     loop = getattr(scenario, "loop", None)
     if _START_LIMIT in changed and loop is not None:
-        changed[_START_LIMIT]["default"] = loop.measure_wait_cap_seconds
+        if changed[_START_LIMIT]["value"] == loop.measure_wait_cap_seconds:
+            del changed[_START_LIMIT]
+        else:
+            changed[_START_LIMIT]["default"] = loop.measure_wait_cap_seconds
     return dict(sorted(changed.items()))
 
 
