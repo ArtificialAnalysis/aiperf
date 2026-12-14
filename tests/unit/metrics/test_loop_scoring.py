@@ -1058,6 +1058,93 @@ def test_output_arrivals_reply_of_one_chunk_arrives_with_it() -> None:
     assert arrivals.rate_over([(14 * S, 15 * S)]) * S == approx(100)
 
 
+def test_output_arrivals_span_that_cuts_through_a_reply_holds_only_the_chunks_inside_it() -> (
+    None
+):
+    arrivals = arrivals_of(chunked_reply())
+
+    # The reply runs from 10.5 to 14.5 s. A span that ends at 12 s holds its first two chunks, one that begins
+    # there its last two.
+    assert arrivals.rate_over([(0, 12 * S)]) * 12 * S == approx(50)
+    assert arrivals.rate_over([(12 * S, 60 * S)]) * 48 * S == approx(50)
+
+
+def test_output_arrivals_chunk_that_the_gaps_put_before_the_sending_counts_at_the_sending() -> (
+    None
+):
+    # Gaps that add up to more than the reply lasted, as a clock's drift can make them: two chunks fall before the
+    # request was sent, at 10 s.
+    drifted = chunked_reply()
+    drifted["metrics"]["inter_chunk_latency"] = {"value": [3000.0, 3000.0, 2000.0], "unit": "ms"}  # fmt: skip
+
+    arrivals = arrivals_of(drifted)
+
+    assert arrivals.rate_over([(0, 10 * S)]) == 0
+    assert arrivals.rate_over([(10 * S, 11 * S)]) * S == approx(50)
+
+
+def test_output_arrivals_keep_their_place_at_wall_clock_times() -> None:
+    # Times as a real file has them, 1.8e18 ns: a float would be out by hundreds of nanoseconds there.
+    at = 1_800_000_000 * S
+    reply = chunked_reply()
+    reply["metadata"]["request_start_ns"] = at + 10 * S
+    reply["metadata"]["request_end_ns"] = at + 15 * S
+
+    arrivals = arrivals_of(reply)
+
+    assert arrivals.rate_over([(at + 10 * S, at + 11 * S)]) * S == approx(25)
+    assert arrivals.rate_over([(at + 13 * S, at + 14 * S)]) == 0
+    assert arrivals.rate_over([(at + 14 * S, at + 15 * S)]) * S == approx(25)
+
+
+@pytest.mark.parametrize(
+    "gaps",
+    [
+        param(None, id="no-metric"),
+        param({"value": [], "unit": "ms"}, id="empty-list"),
+        param({"value": None, "unit": "ms"}, id="null"),
+    ],
+)  # fmt: skip
+def test_output_arrivals_reply_with_no_gaps_arrives_whole_with_its_last_chunk(
+    gaps: dict[str, Any] | None,
+) -> None:
+    exported = chunked_reply()
+    arrivals = OutputArrivals()
+
+    arrivals.add(RequestRow.from_export(exported), gaps)
+
+    assert arrivals.rate_over([(10 * S, 14 * S)]) == 0
+    assert arrivals.rate_over([(14 * S, 15 * S)]) * S == approx(100)
+
+
+@pytest.mark.parametrize(
+    ("values", "unit"),
+    [
+        param([1.0, 1.0, 2.0], "sec", id="seconds"),
+        param([1e9, 1e9, 2e9], "ns", id="nanoseconds"),
+    ],
+)  # fmt: skip
+def test_output_arrivals_read_the_gaps_in_their_unit(
+    values: list[float], unit: str
+) -> None:
+    exported = chunked_reply()
+    exported["metrics"]["inter_chunk_latency"] = {"value": values, "unit": unit}
+
+    arrivals = arrivals_of(exported)
+
+    assert arrivals.rate_over([(10 * S, 11 * S)]) * S == approx(25)
+    assert arrivals.rate_over([(13 * S, 14 * S)]) == 0
+
+
+def test_output_arrivals_reply_added_after_a_reading_is_counted_in_the_next() -> None:
+    arrivals = arrivals_of(chunked_reply())
+    assert arrivals.rate_over([(10 * S, 15 * S)]) * S == approx(20)
+
+    arrivals.add(RequestRow.from_export(chunked_reply()), chunked_reply()["metrics"]["inter_chunk_latency"])  # fmt: skip
+
+    assert arrivals.rate_over([(10 * S, 15 * S)]) * S == approx(40)
+
+
 def test_output_arrivals_failed_request_adds_nothing() -> None:
     failed = export_row(error={"code": 500, "type": "Internal Server Error", "message": ""}, metrics={})  # fmt: skip
 
