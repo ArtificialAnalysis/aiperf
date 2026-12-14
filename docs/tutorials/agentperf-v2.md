@@ -461,7 +461,10 @@ A reply ran until its cap when the server reports `finish_reason` `length`, or w
 with its request. The first catches a server that applies a lower cap of its own.
 
 `throughput_collapse` compares each bin with the run's own median bin. It sees a fall during a run, and not a run
-that is slow from its start to its end: that run has no low bin.
+that is slow from its start to its end: that run has no low bin. Its detail gives the lowest bin as a share of the
+median and when it began, whether or not it is under the line. On 124 healthy real runs the lowest bin was 0.62 of
+the median or more, except on a server that writes nothing while it reads a long prompt, at 32 users. A fault that
+the line does not catch can show there: real servers starved to a third for 4 minutes read 0.53 to 0.63.
 
 Each check's levels come from the model's settings file, under `checks`. The table gives the levels in the three
 files. A model with no settings file is graded with the table's levels, without Kimi's and without a level for

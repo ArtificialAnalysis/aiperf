@@ -409,6 +409,23 @@ def _output_rates(requests: list[RequestRow], bins: list[list[tuple[int, int]]])
     return np.array([over(spans) for spans in bins])
 
 
+def _lowest_bin(bin_rates: np.ndarray, counted: list[list[tuple[int, int]]], start_ns: int) -> str:  # fmt: skip
+    """Which counted bin had the least output, how it stands to the median, and when it began.
+
+    The count of low bins says nothing of a bin that fell to 0.55 of the median: a fault that the line does not
+    catch still shows here.
+    """
+    median = float(np.median(bin_rates))
+    if median <= 0:
+        return ""
+    lowest = int(np.argmin(bin_rates))
+    began_s = (counted[lowest][0][0] - start_ns) / NANOS_PER_SECOND
+    return (
+        f" The lowest bin read {bin_rates[lowest] / median:.2f} of the median, from {began_s:,.0f} s into "
+        "measuring."
+    )
+
+
 def check_throughput_collapse(
     requests: list[RequestRow],
     replies: list[RequestRow],
@@ -445,6 +462,7 @@ def check_throughput_collapse(
             detail = (
                 f"{low_bins} of {len(counted)} bins under half the median of "
                 f"{median * NANOS_PER_SECOND:,.0f} output tokens/s."
+                + _lowest_bin(bin_rates, counted, start_ns)
             )
         detail += _left_out(settling, no_reply=no_reply, bins=(bin_count - len(counted), bin_count))  # fmt: skip
     return _graded("throughput_collapse", low_bins, levels, unit=" bins", detail=detail)  # fmt: skip

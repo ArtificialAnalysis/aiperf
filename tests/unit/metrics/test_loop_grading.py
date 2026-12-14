@@ -509,6 +509,28 @@ def test_check_throughput_collapse_counts_bins_under_half_the_median() -> None:
     assert "1 of 4 bins" in check.detail
 
 
+@pytest.mark.parametrize(
+    ("third_bin", "status", "low", "said"),
+    [
+        param(1800, OK, 0, "The lowest bin read 0.60 of the median, from 600 s", id="low-and-over-the-line"),
+        param(300, WARN, 1, "The lowest bin read 0.10 of the median, from 600 s", id="under-the-line"),
+    ],
+)  # fmt: skip
+def test_check_throughput_collapse_names_its_lowest_bin_and_when_it_began(
+    third_bin: float, status: RunCheckStatus, low: int, said: str
+) -> None:
+    # A fault that takes a bin to 0.60 of the median raises no flag: the detail still shows it.
+    rows = [
+        *output_per_bin([3000, 3000, third_bin, 3000]),
+        first_measured_reply(0, end_s=1),
+    ]
+
+    check = collapse_check(rows, window_s=1200)
+
+    assert status_and_value(check) == (status, low)
+    assert said in check.detail
+
+
 def test_check_throughput_collapse_slow_bins_before_every_user_has_a_measured_reply_are_not_counted() -> (
     None
 ):
