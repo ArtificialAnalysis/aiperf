@@ -473,7 +473,7 @@ real runs the lowest bin was 0.73 or more at 16 users, 0.77 or more at 64 and 0.
 ordinary at 16 users: two more runs read it in a bin where nothing was wrong with the server. A low bin can be the
 recording and not the server: in DeepSeek's 16-user rung four users sit in long recorded pauses at once, about 40
 minutes into measuring on a fast server, so fewer ask and output falls though each reply runs faster. With 4 or 8
-users 0.60 to 0.85 is ordinary, as a few users' output comes in lumps; and a server that writes nothing while it
+users 0.57 to 0.85 is ordinary, as a few users' output comes in lumps; and a server that writes nothing while it
 reads a long prompt read 0.64 to 0.84 at 32 users. A fault that the line does not catch can show there: most real
 servers starved to a third for 4 minutes read 0.53 to 0.66 at 16 to 128 users and passed with no flag; one that
 writes nothing while it reads, at 32 users, read 0.36 and was flagged. It covers only the bins the check counts: a
