@@ -44,6 +44,7 @@ from aiperf.common.models.model_endpoint_info import ModelEndpointInfo
 from aiperf.common.models.pooled_speed_models import (
     FirstTokenWaits,
     PooledSpeed,
+    ServerSilence,
     WindowThroughput,
 )
 from aiperf.common.models.run_check_models import (
@@ -622,6 +623,11 @@ class ProfileResults(AIPerfBaseModel):
         default=None,
         description="For a loop scenario, the server's rate over the measuring window on all traffic: input and "
         "output tokens per second. None when measuring never started.",
+    )
+    server_silence: ServerSilence | None = Field(
+        default=None,
+        description="For a loop scenario, the longest time inside the measuring window with a request in flight "
+        "and nothing arriving on any request. Reported, not graded. None when measuring never started.",
     )
     request_rows: NonNegativeInt | None = Field(
         default=None,

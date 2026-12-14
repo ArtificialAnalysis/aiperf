@@ -23,12 +23,16 @@ from aiperf.common.models.pooled_speed_models import (
     AgentSpeed,
     FirstTokenWaits,
     PooledSpeed,
+    ServerSilence,
     SpeedCount,
     WindowThroughput,
 )
 from aiperf.common.models.run_check_models import CheckLevels
 
 _NANOS_PER_UNIT = {"ns": 1, "us": 1_000, "ms": 1_000_000, "s": NANOS_PER_SECOND, "sec": NANOS_PER_SECOND}  # fmt: skip
+
+QUIET_GAP_FLOOR_NS = NANOS_PER_SECOND
+"""A gap between two chunks of one reply is kept from this length up: a reply has too many chunks to keep each."""
 
 
 @dataclass(slots=True, frozen=True)
@@ -65,6 +69,8 @@ class RequestRow:
     context_overflow: bool = False
     request_id: str | None = None
     """The request's own id, which no two rows share."""
+    quiet_spans: tuple[tuple[int, int], ...] = ()
+    """When nothing of the request arrived: up to its first chunk, after its last, and each long gap between."""
 
     @classmethod
     def from_export(cls, row: dict[str, Any]) -> RequestRow | None:
@@ -113,7 +119,35 @@ class RequestRow:
             compression_pct=value("capped_reply_compression"),
             context_overflow=bool(metadata.get("context_overflow_skip")),
             request_id=metadata.get("x_request_id"),
+            quiet_spans=_quiet_spans(
+                start_ns,
+                max(metadata["request_end_ns"], start_ns),
+                None if failed else at_ns("request_latency"),
+                None if failed else metrics.get("inter_chunk_latency"),
+            )
+            if not failed or metadata.get("first_token_ns") is None
+            else ((start_ns, max(metadata["first_token_ns"], start_ns)),),
         )
+
+
+def _quiet_spans(
+    start_ns: int, end_ns: int, last_chunk_ns: int | None, gaps: dict[str, Any] | None
+) -> tuple[tuple[int, int], ...]:
+    """When nothing of a request arrived, from the gaps between its chunks, which end at its last chunk."""
+    values = (gaps or {}).get("value") or []
+    if last_chunk_ns is None:
+        return ((start_ns, end_ns),)
+    per = _NANOS_PER_UNIT[gaps["unit"]] if values else 1
+    first_chunk_ns = max(start_ns, last_chunk_ns - round(sum(values) * per))
+    spans = [(start_ns, first_chunk_ns)]
+    if values and max(values) * per >= QUIET_GAP_FLOOR_NS:
+        at_ns = float(first_chunk_ns)
+        for gap in values:
+            if gap * per >= QUIET_GAP_FLOOR_NS:
+                spans.append((round(at_ns), round(at_ns + gap * per)))
+            at_ns += gap * per
+    spans.append((last_chunk_ns, end_ns))
+    return tuple(span for span in spans if span[1] > span[0])
 
 
 def read_request_rows(path: Path) -> Iterator[RequestRow]:
@@ -258,6 +292,58 @@ def window_throughput(
         idle_skipped_s=idle_skipped_s,
         requests=requests,
         requests_without_recorded_input=without_recorded_input,
+    )
+
+
+def server_silence(
+    rows: Iterable[RequestRow], loop_run: LoopRun | None
+) -> ServerSilence | None:
+    """The longest time inside the measuring window with a request in flight and nothing arriving on any request.
+
+    None when measuring never started. Sending a request does not end a silence, and neither does a request that
+    fails with no first token: the server sent nothing. A failed request is in flight up to its first token only,
+    as the file holds no later chunk of it.
+    """
+    window = loop_run.window if loop_run else None
+    if window is None:
+        return None
+    # Per time: the change in requests in flight, the change in those with nothing arriving, and whether something arrived.
+    events: dict[int, list[int]] = defaultdict(lambda: [0, 0, 0])
+    for row in rows:
+        got_first_token = row.failed and row.first_token_ns is not None
+        last_ns = row.first_token_ns if got_first_token else row.end_ns
+        if last_ns <= window.start_ns or row.start_ns >= window.end_ns:
+            continue
+        arrives = int(not row.failed or got_first_token)
+        events[row.start_ns][0] += 1
+        events[last_ns][0] -= 1
+        events[last_ns][2] |= arrives
+        for from_ns, to_ns in row.quiet_spans:
+            events[from_ns][1] += 1
+            events[to_ns][1] -= 1
+            events[to_ns][2] |= arrives
+    longest_ns, from_ns, in_flight_then = 0, None, None
+    in_flight = quiet = 0
+    began_ns: int | None = None
+    for at_ns in sorted(events):
+        flight_change, quiet_change, arrived = events[at_ns]
+        before = in_flight
+        in_flight += flight_change
+        quiet += quiet_change
+        silent = in_flight > 0 and quiet == in_flight
+        if began_ns is not None and (arrived or not silent):
+            lasted_ns = min(at_ns, window.end_ns) - max(began_ns, window.start_ns)
+            if lasted_ns > longest_ns:
+                longest_ns, from_ns, in_flight_then = lasted_ns, max(began_ns, window.start_ns), before  # fmt: skip
+            began_ns = None
+        if began_ns is None and silent:
+            began_ns = at_ns
+    return ServerSilence(
+        longest_s=longest_ns / NANOS_PER_SECOND,
+        longest_from_s=None
+        if from_ns is None
+        else (from_ns - window.start_ns) / NANOS_PER_SECOND,
+        requests_in_flight=in_flight_then,
     )
 
 

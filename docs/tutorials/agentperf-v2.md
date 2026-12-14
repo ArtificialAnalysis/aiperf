@@ -304,8 +304,19 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   past the check's two levels. `longest_after_first_reply_tokens` and `longest_after_first_reply_s` give the output
   tokens of the reply that ended the longest of those waits, and the time from its first token to its end. Neither
   is given when that request got no first token, or no token count.
+- `server_silence` in `profile_export_aiperf.json` is the longest time inside the measuring window in which a request
+  was in flight and nothing arrived on any request: no chunk of any reply, and no reply ending. `longest_s` is its
+  length, `longest_from_s` the seconds into measuring at which it began, and `requests_in_flight` the requests that
+  were waiting as it ended. aiperf prints it under the Run Checks table.
+  - It is reported and not graded. A server that stops for a few minutes can pass every check: `throughput_collapse`
+    needs a 5-minute bin under half the median, and `first_token_wait` flags from 300 seconds. This figure shows
+    such a stop, to the second.
+  - It does not show a server that slows down while some chunks still arrive.
+  - With 1 user, the time the server takes to read a long prompt is silence too.
+  - Sending a request does not end a silence, and neither does a request that fails with no first token. A failed
+    request counts up to its first token only, as `profile_export.jsonl` holds no later chunk of it.
 - `aiperf grade <artifact dir>` grades a run again from `profile_export.jsonl` and `profile_export_aiperf.json`. It
-  prints pooled speed, the waits, the run checks and whether the run is a valid submission. The run grades itself
+  prints pooled speed, the waits, the longest silence, the run checks and whether the run is a valid submission. The run grades itself
   the same way, from the same file, so the two agree.
   - It takes these from the results file as the run left them: the measuring window and idle skips in `loop_run`,
     `acceptance_length`, and any reason that is not a failed check or a stop. A stop is read from `run_stop`.

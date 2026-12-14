@@ -11,11 +11,13 @@ from aiperf.metrics.loop_scoring import (
     RequestRow,
     first_token_waits,
     pooled_speed,
+    server_silence,
     tokens_inside,
     window_throughput,
 )
 
 S = 1_000_000_000
+MS = 1_000_000
 
 
 def row(
@@ -80,7 +82,53 @@ def test_from_export_reads_times_tokens_and_lane() -> None:
         first_token_ns=10 * S + S // 2,
         output_tokens=100.0,
         failed=False,
+        # A row that gives no time for its chunks had nothing arrive until its end.
+        quiet_spans=((10 * S, 12 * S),),
     )
+
+
+def test_from_export_reads_when_nothing_of_the_reply_arrived() -> None:
+    # The first chunk comes 500 ms in, the last 1,900 ms in, and the reply ends at 2 s. One gap is over a second.
+    metrics = {
+        "time_to_first_token": {"value": 500.0, "unit": "ms"},
+        "output_sequence_length": {"value": 100, "unit": "tokens"},
+        "request_latency": {"value": 1900.0, "unit": "ms"},
+        "inter_chunk_latency": {"value": [100.0, 1200.0, 100.0], "unit": "ms"},
+    }
+
+    request = RequestRow.from_export(export_row(metrics=metrics))
+
+    assert request.quiet_spans == (
+        (10 * S, 10 * S + 500 * MS),
+        (10 * S + 600 * MS, 10 * S + 1800 * MS),
+        (10 * S + 1900 * MS, 12 * S),
+    )
+
+
+def test_from_export_reply_of_one_chunk_is_quiet_before_it_and_after() -> None:
+    metrics = {
+        "output_sequence_length": {"value": 100, "unit": "tokens"},
+        "request_latency": {"value": 1500.0, "unit": "ms"},
+    }
+
+    request = RequestRow.from_export(export_row(metrics=metrics))
+
+    assert request.quiet_spans == (
+        (10 * S, 10 * S + 1500 * MS),
+        (10 * S + 1500 * MS, 12 * S),
+    )
+
+
+def test_from_export_failed_request_is_quiet_up_to_its_first_token_or_its_end() -> None:
+    error = {"code": 500, "type": "InternalServerError", "message": "boom"}
+
+    none = RequestRow.from_export(export_row(error=error, metrics={}))
+    one = RequestRow.from_export(
+        export_row(error=error, metrics={}, first_token_ns=11 * S)
+    )
+
+    assert none.quiet_spans == ((10 * S, 12 * S),)
+    assert one.quiet_spans == ((10 * S, 11 * S),)
 
 
 def test_from_export_reads_what_the_checks_grade() -> None:
@@ -617,3 +665,103 @@ def test_window_throughput_reply_with_no_token_count_adds_nothing() -> None:
 def test_window_throughput_run_that_never_measured_has_none() -> None:
     assert window_throughput([row(0, 10)], LoopRun(lanes=1)) is None
     assert window_throughput([row(0, 10)], None) is None
+
+
+def quiet(request: RequestRow, *spans_s: tuple[float, float]) -> RequestRow:
+    """The request with nothing arriving in the given stretches; with none given, from its sending to its end."""
+    spans = spans_s or ((request.start_ns / S, request.end_ns / S),)
+    return dataclasses.replace(
+        request,
+        quiet_spans=tuple((round(a * S), round(b * S)) for a, b in spans),
+    )
+
+
+def test_server_silence_is_the_longest_time_nothing_arrived_on_any_request_in_flight() -> (
+    None
+):
+    rows = [
+        quiet(row(0, 100), (0, 10), (40, 70)),
+        quiet(row(0, 100, lane=1), (0, 5), (30, 80)),
+    ]
+
+    silence = server_silence(rows, measured_for(0, 100))
+
+    assert silence.longest_s == approx(30)
+    assert silence.longest_from_s == approx(40)
+    assert silence.requests_in_flight == 2
+
+
+def test_server_silence_chunk_between_two_long_gaps_ends_it() -> None:
+    rows = [quiet(row(0, 25), (0, 10), (10, 25))]
+
+    silence = server_silence(rows, measured_for(0, 100))
+
+    assert (silence.longest_s, silence.longest_from_s) == (approx(15), approx(10))
+
+
+def test_server_silence_reply_ending_ends_it() -> None:
+    rows = [quiet(row(0, 50), (20, 50)), quiet(row(0, 100, lane=1), (20, 100))]
+
+    silence = server_silence(rows, measured_for(0, 100))
+
+    assert (silence.longest_s, silence.longest_from_s) == (approx(50), approx(50))
+    assert silence.requests_in_flight == 1
+
+
+def test_server_silence_time_with_no_request_in_flight_does_not_count() -> None:
+    rows = [quiet(row(0, 10)), quiet(row(50, 60))]
+
+    silence = server_silence(rows, measured_for(0, 100))
+
+    assert silence.longest_s == approx(10)
+
+
+def test_server_silence_sending_a_request_does_not_end_it() -> None:
+    rows = [quiet(row(0, 100)), quiet(row(30, 100, lane=1))]
+
+    silence = server_silence(rows, measured_for(0, 100))
+
+    assert (silence.longest_s, silence.longest_from_s) == (approx(100), approx(0))
+    assert silence.requests_in_flight == 2
+
+
+def test_server_silence_request_that_fails_with_no_first_token_does_not_end_it() -> (
+    None
+):
+    rows = [quiet(row(0, 100)), quiet(row(20, 21, lane=1, failed=True))]
+
+    silence = server_silence(rows, measured_for(0, 100))
+
+    assert silence.longest_s == approx(100)
+
+
+def test_server_silence_failed_request_is_left_out_after_its_first_token() -> None:
+    # The file holds no chunk of a failed request after its first: it can neither show a silence nor end one.
+    failed = quiet(row(0, 100, lane=1, failed=True, first_token_s=10), (0, 10))
+    rows = [quiet(row(0, 100)), failed]
+
+    silence = server_silence(rows, measured_for(0, 100))
+
+    assert (silence.longest_s, silence.longest_from_s) == (approx(90), approx(10))
+    assert silence.requests_in_flight == 1
+
+
+def test_server_silence_counts_only_the_time_inside_the_window() -> None:
+    rows = [quiet(row(-50, 200))]
+
+    silence = server_silence(rows, measured_for(0, 100))
+
+    assert (silence.longest_s, silence.longest_from_s) == (approx(100), approx(0))
+
+
+def test_server_silence_with_something_always_arriving_is_zero() -> None:
+    silence = server_silence([row(0, 100)], measured_for(0, 100))
+
+    assert silence.longest_s == 0
+    assert silence.longest_from_s is None
+    assert silence.requests_in_flight is None
+
+
+def test_server_silence_run_that_never_measured_has_none() -> None:
+    assert server_silence([quiet(row(0, 100))], None) is None
+    assert server_silence([quiet(row(0, 100))], LoopRun(lanes=1)) is None

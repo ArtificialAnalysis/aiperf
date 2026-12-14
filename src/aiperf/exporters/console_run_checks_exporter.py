@@ -63,6 +63,7 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         self.first_token_waits = getattr(
             exporter_config.results, "first_token_waits", None
         )
+        self.server_silence = getattr(exporter_config.results, "server_silence", None)
 
     async def export(self, console: Console) -> None:
         console.print()
@@ -128,5 +129,12 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
                 f"Throughput: {throughput.tokens_per_second:,.0f} tokens/s on all traffic over the measuring "
                 f"window ({throughput.input_tokens:,.0f} input and {throughput.output_tokens:,.0f} output tokens "
                 f"in {throughput.window_s + throughput.idle_skipped_s:,.0f} s)."
+            )
+        silence = self.server_silence
+        if silence is not None and silence.longest_from_s is not None:
+            lines.append(
+                f"Longest time with requests in flight and nothing arriving: {silence.longest_s:,.1f} s, from "
+                f"{silence.longest_from_s:,.0f} s into measuring, with {silence.requests_in_flight:,} in flight. "
+                "Reported, not graded."
             )
         return lines

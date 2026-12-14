@@ -129,6 +129,29 @@ class FirstTokenWaits(AIPerfBaseModel):
     )
 
 
+class ServerSilence(AIPerfBaseModel):
+    """The longest time inside the measuring window in which a request was in flight and nothing arrived on any
+    request: no chunk of a reply, and no reply ending.
+
+    Reported and not graded. A gap between two chunks of one reply is looked at from one second up, so a time of a
+    second or more is exact and a shorter one is the least it can have been. A failed request counts up to its
+    first token: the per-request file holds no later chunk of it.
+    """
+
+    longest_s: NonNegativeFloat = Field(
+        description="The longest such time. 0 when there was none."
+    )
+    longest_from_s: NonNegativeFloat | None = Field(
+        default=None,
+        description="Seconds after measuring started at which it began. None when there was none.",
+    )
+    requests_in_flight: NonNegativeInt | None = Field(
+        default=None,
+        description="Requests in flight as it ended, all of them with nothing arriving. A user can have more than "
+        "one. None when there was none.",
+    )
+
+
 class LoopScore(AIPerfBaseModel):
     """What a loop run's exported records give: its figures, and the checks graded from them."""
 
@@ -143,6 +166,11 @@ class LoopScore(AIPerfBaseModel):
     window_throughput: WindowThroughput | None = Field(
         default=None,
         description="The server's rate over the measuring window. None when measuring never started.",
+    )
+    server_silence: ServerSilence | None = Field(
+        default=None,
+        description="The longest time inside the measuring window with a request in flight and nothing arriving. "
+        "None when measuring never started.",
     )
     checks: list[RunCheck] = Field(
         default_factory=list,

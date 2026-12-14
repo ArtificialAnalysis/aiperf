@@ -28,6 +28,7 @@ from aiperf.metrics.loop_scoring import (
     first_token_waits,
     pooled_speed,
     read_request_rows,
+    server_silence,
     waiting_inside,
     window_throughput,
 )
@@ -898,6 +899,7 @@ def score_export(
         pooled_speed=pooled_speed(rows, window),
         first_token_waits=waits,
         window_throughput=window_throughput(rows, loop_run),
+        server_silence=server_silence(rows, loop_run),
         checks=request_checks(rows, loop_run, levels, waits=waits)
         + ([unsound] if unsound else []),
         checks_all_traffic=all_traffic_checks(rows, loop_run, levels),

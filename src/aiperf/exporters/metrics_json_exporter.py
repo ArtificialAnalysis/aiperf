@@ -293,6 +293,7 @@ class MetricsJsonExporter(MetricsBaseExporter):
         export_data.window_throughput = getattr(
             self._results, "window_throughput", None
         )
+        export_data.server_silence = getattr(self._results, "server_silence", None)
         export_data.request_rows = getattr(self._results, "request_rows", None)
         export_data.first_token_waits = getattr(
             self._results, "first_token_waits", None
