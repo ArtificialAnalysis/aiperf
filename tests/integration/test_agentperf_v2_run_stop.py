@@ -83,9 +83,9 @@ async def test_first_reply_cap_writes_invalid_result_with_reason(
     # The limit was set through the environment, which the command does not show: the results name it.
     assert result.json.metadata["changed_settings"][
         "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS"
-    ] == {"value": 2.0, "default": None}
+    ] == {"value": 2.0, "default": 1800}
     printed = " ".join(result.stdout.split())
-    assert "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS=2.0 (default not set)" in printed
+    assert "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS=2.0 (default 1800.0)" in printed
 
 
 @pytest.mark.integration

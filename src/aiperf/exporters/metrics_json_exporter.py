@@ -234,9 +234,12 @@ class MetricsJsonExporter(MetricsBaseExporter):
                 )
             )
             from aiperf.common.changed_settings import changed_settings
+            from aiperf.common.scenario.registry import SCENARIOS
 
             # Always written for a scenario run: an empty one says nothing was changed.
-            run_metadata["changed_settings"] = changed_settings()
+            run_metadata["changed_settings"] = changed_settings(
+                scenario=SCENARIOS.get(scenario_name)
+            )
 
         run_metadata.update(self._model_settings_metadata())
 

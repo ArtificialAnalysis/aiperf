@@ -10,6 +10,7 @@ from aiperf.common.enums import RunCheckStatus
 from aiperf.common.exceptions import ConsoleExporterDisabled
 from aiperf.common.mixins import AIPerfLoggerMixin
 from aiperf.common.models.run_check_models import RunCheck
+from aiperf.common.scenario.registry import SCENARIOS
 from aiperf.exporters.exporter_config import ExporterConfig
 
 STATUS_STYLES = {
@@ -63,13 +64,14 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         self.first_token_waits = getattr(
             exporter_config.results, "first_token_waits", None
         )
+        self.scenario = SCENARIOS.get(getattr(exporter_config.cfg, "scenario", None))
 
     async def export(self, console: Console) -> None:
         console.print()
         console.print(self._checks_table())
         for line in self._figures():
             console.print(line)
-        if changed := changed_settings_line(changed_settings()):
+        if changed := changed_settings_line(changed_settings(scenario=self.scenario)):
             # A value may hold square brackets, which are not markup.
             console.print(changed, markup=False)
         if self.run_stop is not None:
