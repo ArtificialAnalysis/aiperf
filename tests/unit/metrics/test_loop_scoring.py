@@ -105,6 +105,45 @@ def test_from_export_reads_when_nothing_of_the_reply_arrived() -> None:
     )
 
 
+def test_from_export_gaps_longer_than_the_reply_took_stay_inside_the_request() -> None:
+    # The last chunk comes 2 s in, and the gaps before it add up to 2.4 s: they are counted back from it.
+    metrics = {
+        "output_sequence_length": {"value": 100, "unit": "tokens"},
+        "request_latency": {"value": 2000.0, "unit": "ms"},
+        "inter_chunk_latency": {"value": [1200.0, 1200.0], "unit": "ms"},
+    }
+
+    request = RequestRow.from_export(export_row(metrics=metrics))
+
+    assert request.quiet_spans == (
+        (10 * S, 10 * S + 800 * MS),
+        (10 * S + 800 * MS, 12 * S),
+    )
+
+
+def test_from_export_many_gaps_keep_a_long_one_at_its_own_time() -> None:
+    # 50,000 gaps of a third of a millisecond, then one of 2 s, at a wall-clock time a float cannot hold exactly.
+    start_ns = 1_800_000_000_000_000_123
+    gaps = [1 / 3] * 50_000 + [2000.0]
+    took_ms = 100.0 + sum(gaps)
+    metrics = {
+        "output_sequence_length": {"value": 100, "unit": "tokens"},
+        "request_latency": {"value": took_ms, "unit": "ms"},
+        "inter_chunk_latency": {"value": gaps, "unit": "ms"},
+    }
+    exported = export_row(
+        metrics=metrics,
+        request_start_ns=start_ns,
+        request_end_ns=start_ns + round(took_ms * MS),
+    )
+
+    request = RequestRow.from_export(exported)
+
+    last_chunk_ns = start_ns + round(took_ms * MS)
+    assert request.quiet_spans[-1] == (last_chunk_ns - 2000 * MS, last_chunk_ns)
+    assert request.quiet_spans[0] == (start_ns, approx(start_ns + 100 * MS, abs=1000))
+
+
 def test_from_export_reply_of_one_chunk_is_quiet_before_it_and_after() -> None:
     metrics = {
         "output_sequence_length": {"value": 100, "unit": "tokens"},
@@ -129,6 +168,18 @@ def test_from_export_failed_request_is_quiet_up_to_its_first_token_or_its_end() 
 
     assert none.quiet_spans == ((10 * S, 12 * S),)
     assert one.quiet_spans == ((10 * S, 11 * S),)
+
+
+def test_from_export_failed_request_with_a_first_token_before_it_was_sent_is_never_quiet() -> (
+    None
+):
+    error = {"code": 500, "type": "InternalServerError", "message": "boom"}
+
+    failed = RequestRow.from_export(
+        export_row(error=error, metrics={}, first_token_ns=9 * S)
+    )
+
+    assert failed.quiet_spans == ()
 
 
 def test_from_export_reads_what_the_checks_grade() -> None:
@@ -744,6 +795,45 @@ def test_server_silence_failed_request_is_left_out_after_its_first_token() -> No
 
     assert (silence.longest_s, silence.longest_from_s) == (approx(90), approx(10))
     assert silence.requests_in_flight == 1
+
+
+def test_server_silence_span_that_reaches_past_its_request_counts_only_while_it_is_in_flight() -> (
+    None
+):
+    # Another request has chunks arriving throughout, so nothing here is a silence.
+    rows = [quiet(row(0, 10), (0, 5), (5, 12)), row(0, 20, lane=1)]
+
+    silence = server_silence(rows, measured_for(0, 20))
+
+    assert silence.longest_s == 0
+
+
+def test_server_silence_first_token_timed_before_its_request_was_sent_arrives_as_it_is_sent() -> (
+    None
+):
+    # A clock's slip, not a reply from the future: the token ends a silence when its request goes out, not before.
+    failed = row(20, 25, lane=1, failed=True, first_token_s=10)
+    rows = [quiet(row(0, 50)), failed]
+
+    silence = server_silence(rows, measured_for(0, 100))
+
+    assert (silence.longest_s, silence.longest_from_s) == (approx(30), approx(20))
+    assert silence.requests_in_flight == 1
+
+
+def test_server_silence_still_going_when_measuring_stops_counts_what_was_in_flight_then() -> (
+    None
+):
+    # One request fails after measuring has stopped, and the other gets its first chunk later still.
+    rows = [
+        quiet(row(50, 110, failed=True)),
+        quiet(row(60, 150, lane=1), (60, 150)),
+    ]
+
+    silence = server_silence(rows, measured_for(0, 100))
+
+    assert (silence.longest_s, silence.longest_from_s) == (approx(50), approx(50))
+    assert silence.requests_in_flight == 2
 
 
 def test_server_silence_counts_only_the_time_inside_the_window() -> None:
