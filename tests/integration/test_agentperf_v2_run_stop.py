@@ -80,6 +80,8 @@ async def test_first_reply_cap_writes_invalid_result_with_reason(
     assert "run_stopped:first_reply_cap" in reasons
     # A file of the user's own has no model settings, which is a reason too.
     assert "model_settings_missing" in reasons
+    # And so is the limit on the start, changed from the scenario's.
+    assert "changed_setting:AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS" in reasons
     # The limit was set through the environment, which the command does not show: the results name it.
     assert result.json.metadata["changed_settings"][
         "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS"

@@ -14,6 +14,14 @@ AGENTPERF_V2 = ScenarioSpec(
     # The loop replays each recorded pause as it was, up to 30 minutes, and a run sets no cap of its own.
     forbid_inter_turn_delay_cap=True,
     inter_turn_delay_cap_seconds=1800,
+    # Each moves a limit the run is held to, or changes what is sent after a failure or in a message.
+    invalidating_settings=(
+        "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS",
+        "AIPERF_AGENTX_CONTEXT_OVERFLOW_RATE_LIMIT",
+        "AIPERF_AGENTX_CONTEXT_OVERFLOW_SUBSTRINGS",
+        "AIPERF_ENDPOINT_FORCE_CONTENT_PARTS",
+        "AIPERF_DAG_FAIL_FAST",
+    ),
     require_loader=("agentperf_v2", "dag_jsonl"),
     min_benchmark_duration_seconds=1,
     default_benchmark_duration_seconds=43200,

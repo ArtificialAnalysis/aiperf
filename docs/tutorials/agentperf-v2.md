@@ -241,8 +241,8 @@ they all go on replaying until the 60 minutes are up: the figures on slice reque
 all-traffic figures and the throughput cover the whole 60 minutes.
 Below 16 users there is no 60-minute stop: every user replays its whole slice, so the run measures the whole rung. If
 some user has still not had a successful first reply 30 minutes into the run, the run stops: its results are written as
-an invalid submission, and aiperf exits with code 1. `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` raises that limit. A run
-that raised it says so in `metadata.changed_settings`.
+an invalid submission, and aiperf exits with code 1. `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` raises that limit, to
+study a server that starts slowly. A run that changed it is not a valid submission, however it ends.
 
 A run also stops, in the same way, when failed requests show the server is dead: more than 20 requests fail in a row,
 or more than 2 × `N` if that is larger; or more than half of the requests that ended in any 2 minutes failed, with at
@@ -404,6 +404,13 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   default, with the value and the default: the command does not show these. It is empty when none was changed, and the
   end of the run prints the same list. A secret's value is masked. `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` has no
   default of its own, so the scenario's limit, which it replaces, is given as its default.
+  - Five of these settings shape the run, and a run that changes one is not a valid submission. It still runs, with
+    `changed_setting:<name>` in `metadata.submission_invalid_reasons`. They are the limit on the start
+    (`AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS`); which errors count as a request too long for the context, and how
+    many a run may have (`AIPERF_AGENTX_CONTEXT_OVERFLOW_SUBSTRINGS`, `AIPERF_AGENTX_CONTEXT_OVERFLOW_RATE_LIMIT`);
+    the form of each message's content (`AIPERF_ENDPOINT_FORCE_CONTENT_PARTS`); and what a failed subagent request
+    stops (`AIPERF_DAG_FAIL_FAST`). The others, such as the connection, session cache and session header settings
+    on this page, leave a run valid.
 
 The log, `logs/aiperf.log` in the artifact directory, shows how a run ended. `Loop: measured for 3600 s` means measuring stopped at 60 minutes; the warning
 `Loop: stopped with ... slices unfinished` that follows it is expected. `Loop: lane ... passed its slice, 0 left` means

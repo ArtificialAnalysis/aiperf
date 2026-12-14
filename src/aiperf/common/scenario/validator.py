@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 import orjson
 
 from aiperf.common.aiperf_logger import AIPerfLogger
+from aiperf.common.changed_settings import changed_settings
 from aiperf.common.enums import ExportLevel
 from aiperf.common.scenario.base import (
     ScenarioLockError,
@@ -110,6 +111,7 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
     _apply_model_settings(
         run, spec, violations, applied, invalid_reasons=invalid_reasons
     )
+    _apply_invalidating_settings(spec, applied, invalid_reasons=invalid_reasons)
     _apply_allowed_extra_inputs(run, spec, violations, applied)
     _apply_allowed_endpoint_types(run, spec, violations, applied)
     _apply_require_request_records(run, spec, violations, applied)
@@ -868,6 +870,27 @@ def _apply_model_settings(
     # Assigned, not only filled in place, so that the results file's copy of the config shows what was sent.
     run.cfg.endpoint.extra = dict(extra)
     applied.append("model_settings")
+
+
+def _apply_invalidating_settings(
+    spec: ScenarioSpec, applied: list[str], *, invalid_reasons: list[str]
+) -> None:
+    """Make the run an invalid submission when it changes an environment setting that shapes the run.
+
+    The run is not refused: such a setting is how a limit is moved to study a server, and its results say so.
+    """
+    if not spec.invalidating_settings:
+        return
+    changed = changed_settings(scenario=spec)
+    for name in spec.invalidating_settings:
+        if name in changed:
+            _logger.warning(
+                "Scenario %r: %s is changed from its default, so the run is not a valid submission.",
+                spec.name,
+                name,
+            )
+            invalid_reasons.append(f"changed_setting:{name}")
+    applied.append("invalidating_settings")
 
 
 def _apply_require_request_records(

@@ -8,6 +8,7 @@ import orjson
 import pytest
 from pytest import param
 
+from aiperf.common.environment import Environment
 from aiperf.common.scenario import ScenarioLockError, apply_scenario, model_settings
 from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
 from aiperf.common.scenario.model_settings import (
@@ -503,3 +504,45 @@ def test_model_settings_record_run_with_no_settings_file_has_none() -> None:
     apply_scenario(run)
 
     assert model_settings_record(run) is None
+
+
+@pytest.mark.parametrize(
+    "group,setting,value",
+    [
+        param("LOOP", "MEASURE_WAIT_CAP_SECONDS", 7200.0, id="a-longer-limit-on-the-start"),
+        param("LOOP", "MEASURE_WAIT_CAP_SECONDS", 600.0, id="a-shorter-limit-on-the-start"),
+        param("AGENTX", "CONTEXT_OVERFLOW_RATE_LIMIT", 0.5, id="more-requests-refused-as-too-long"),
+        param("AGENTX", "CONTEXT_OVERFLOW_SUBSTRINGS", ["no such error"], id="what-counts-as-too-long"),
+        param("ENDPOINT", "FORCE_CONTENT_PARTS", True, id="the-form-of-a-message"),
+        param("DAG", "FAIL_FAST", True, id="what-a-failed-subagent-stops"),
+    ],
+)  # fmt: skip
+def test_apply_scenario_changed_setting_that_shapes_the_run_makes_it_invalid(
+    monkeypatch: pytest.MonkeyPatch, group: str, setting: str, value: Any
+) -> None:
+    monkeypatch.setattr(getattr(Environment, group), setting, value)
+    run = build_run()
+
+    outcome = apply_scenario(run)
+
+    assert outcome.submission_valid is False
+    assert outcome.submission_invalid_reasons == [f"changed_setting:AIPERF_{group}_{setting}"]  # fmt: skip
+
+
+def test_apply_scenario_limit_on_the_start_set_to_the_scenarios_own_leaves_the_run_valid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(Environment.LOOP, "MEASURE_WAIT_CAP_SECONDS", 1800.0)
+
+    assert apply_scenario(build_run()).submission_valid is True
+
+
+def test_apply_scenario_changed_setting_that_does_not_shape_the_run_leaves_it_valid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The tutorial's own settings: a longer TCP timeout, a session cache cap and a routing header.
+    monkeypatch.setattr(Environment.HTTP, "TCP_USER_TIMEOUT", 900_000)
+    monkeypatch.setattr(Environment.WORKER, "SESSION_CACHE_MAX_ENTRIES", 64)
+    monkeypatch.setattr(Environment.HTTP, "X_SMG_ROUTING_KEY_FROM_CORRELATION_ID", True)
+
+    assert apply_scenario(build_run()).submission_valid is True

@@ -288,6 +288,11 @@ class ScenarioSpec(AIPerfBaseModel):
             "each trace's original inter-turn timing."
         ),
     )
+    invalidating_settings: tuple[str, ...] = Field(
+        default=(),
+        description="Environment settings that shape the run: when it stops, what it sends, or how it is graded. "
+        "A run that changes one from its default still runs, as an invalid submission.",
+    )
     fixed_run_shape: bool = Field(
         default=False,
         description="Refuse settings that change what the scenario sends or when: a system prompt, request "
