@@ -320,8 +320,9 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
     valid runs from 4 to 64 users, each time one prompt of 370,000 to 490,000 tokens. A server that mixes reading and
     writing read under 2 seconds. With 1 user, any long read is silence.
   - Sending a request does not end a silence, and neither does a request that fails with no answer, as on a timeout
-    or a broken connection. A refusal with an HTTP status is an answer, and ends one. A failed request counts up to
-    its first token only, as `profile_export.jsonl` holds no later chunk of it.
+    or a broken connection. A refusal with an HTTP status is an answer, and ends one.
+  - Of a reply that failed part-way, `profile_export.jsonl` keeps when its first chunk and its last arrived
+    (`first_token_ns` and `last_content_ns` in the row's metadata). Between the two it is taken to be arriving.
   - Its length alone does not tell a stall from a long read: on one system a 50-second freeze through which some
     chunks came read 19.5 seconds, and a healthy server reading long prompts read 22 to 28.
   - It covers the measuring window only. A freeze before measuring starts is not in it.

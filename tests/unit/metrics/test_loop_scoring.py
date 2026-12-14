@@ -196,6 +196,24 @@ def test_from_export_reply_that_succeeded_is_not_a_failure_that_was_answered() -
     assert RequestRow.from_export(export_row()).answered is False
 
 
+def test_from_export_failed_reply_is_quiet_before_its_first_chunk_and_after_its_last() -> (
+    None
+):
+    error = {"code": None, "type": "TimeoutError", "message": "timed out"}
+
+    failed = RequestRow.from_export(
+        export_row(
+            error=error,
+            metrics={},
+            first_token_ns=11 * S,
+            last_content_ns=11 * S + 500 * MS,
+        )
+    )
+
+    assert failed.quiet_spans == ((10 * S, 11 * S), (11 * S + 500 * MS, 12 * S))
+    assert failed.content_end_ns == 11 * S + 500 * MS
+
+
 def test_from_export_failed_request_with_a_first_token_before_it_was_sent_is_never_quiet() -> (
     None
 ):
@@ -835,8 +853,26 @@ def test_server_silence_error_in_a_stream_that_began_before_measuring_ends_it() 
     assert (silence.longest_s, silence.longest_from_s) == (approx(60), approx(40))
 
 
+def test_server_silence_reply_that_fails_later_was_arriving_until_its_last_chunk() -> (
+    None
+):
+    # The server stops at 300 s. One reply was being written until then and fails at its timeout, at 900 s; the
+    # other had its last chunk at 287 s and goes on when the server is back, at 1,022 s.
+    failed = dataclasses.replace(
+        quiet(row(250, 900, lane=1, failed=True, first_token_s=278), (250, 278), (300, 900)),
+        content_end_ns=300 * S,
+    )  # fmt: skip
+    rows = [quiet(row(0, 1100), (287, 1022)), failed]
+
+    silence = server_silence(rows, measured_for(0, 3600))
+
+    assert (silence.longest_s, silence.longest_from_s) == (approx(722), approx(300))
+    assert silence.requests_in_flight == 1
+
+
 def test_server_silence_failed_request_is_left_out_after_its_first_token() -> None:
-    # The file holds no chunk of a failed request after its first: it can neither show a silence nor end one.
+    # A file from an earlier client holds no chunk of a failed request after its first: it can neither show a
+    # silence nor end one.
     failed = quiet(row(0, 100, lane=1, failed=True, first_token_s=10), (0, 10))
     rows = [quiet(row(0, 100)), failed]
 

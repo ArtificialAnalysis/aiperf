@@ -134,8 +134,9 @@ class ServerSilence(AIPerfBaseModel):
     request: no chunk of a reply, and no reply ending.
 
     Reported and not graded. A gap between two chunks of one reply is looked at from one second up, so a time of a
-    second or more is exact and a shorter one is the least it can have been. A failed request counts up to its
-    first token: the per-request file holds no later chunk of it. A refusal with an HTTP status is an answer and
+    second or more is exact and a shorter one is the least it can have been. A failed reply is taken to be
+    arriving from its first chunk to its last, the two the per-request file keeps of it; a file from an earlier
+    client keeps only the first, and the request then counts up to it. A refusal with an HTTP status is an answer and
     ends a silence; a timeout or a broken connection is none. A server that refuses connections is not a silence,
     since such a request is in flight for no time: the failed requests show that. Only the measuring window counts.
     """
