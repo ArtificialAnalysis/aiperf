@@ -176,22 +176,24 @@ def _cut_by_the_server(capped: list[RequestRow]) -> str:
     if not below:
         return ""
     said = f" {len(below):,.0f} stopped below the cap their request asked for"
-    tokens, count = Counter(row.output_tokens for row in below).most_common(1)[0]
-    if count > 1:
-        return (
-            f"{said}, {count:,.0f} of them at exactly {tokens:,.0f} tokens: the server cut them, with an output "
-            "limit of its own."
-        )
+    tokens, same_length = Counter(row.output_tokens for row in below).most_common(1)[0]
     totals = Counter(
         row.prompt_tokens + row.output_tokens
         for row in below
         if row.prompt_tokens is not None
     )
-    total, count = totals.most_common(1)[0] if totals else (0, 0)
-    if count > 1:
+    total, same_total = totals.most_common(1)[0] if totals else (0, 0)
+    # Two replies of one length can meet by chance on a server that cuts at its context's end, and the other way
+    # round: the sign that more replies share is the one to name, and neither when they share both alike.
+    if same_length > max(same_total, 1):
         return (
-            f"{said}, {count:,.0f} of them where prompt and reply together came to exactly {total:,.0f} tokens: "
-            "the server cut them at the end of its context."
+            f"{said}, {same_length:,.0f} of them at exactly {tokens:,.0f} tokens: the server cut them, with an "
+            "output limit of its own."
+        )
+    if same_total > max(same_length, 1):
+        return (
+            f"{said}, {same_total:,.0f} of them where prompt and reply together came to exactly {total:,.0f} "
+            "tokens: the server cut them at the end of its context."
         )
     return f"{said}: the server cut them, with an output limit of its own or at the end of its context."
 

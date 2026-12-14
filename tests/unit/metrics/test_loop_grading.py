@@ -184,6 +184,39 @@ def test_check_replies_at_cap_replies_cut_at_the_end_of_the_context_name_the_tot
     )
 
 
+def test_check_replies_at_cap_two_replies_of_one_length_do_not_hide_a_context_limit() -> (
+    None
+):
+    # Five replies end where prompt and reply reach 262,144; two of them happen to be of one length.
+    cut = [
+        reply(tokens, max_tokens=32768, finish_reason="length", prompt_tokens=262144 - tokens)
+        for tokens in (1144, 1144, 953, 999, 1812)
+    ]  # fmt: skip
+    replies = cut + [reply(10, max_tokens=32768, prompt_tokens=1000) for _ in range(95)]
+
+    check = check_replies_at_cap(replies, DEFAULT_LEVELS["replies_at_cap"])
+
+    assert (
+        "5 of them where prompt and reply together came to exactly 262,144 tokens"
+        in check.detail
+    )
+    assert "output limit of its own" not in check.detail
+
+
+def test_check_replies_at_cap_replies_alike_in_length_and_total_are_not_told_apart() -> (
+    None
+):
+    # Three replies with the same prompt and the same length: an output limit and a context limit look the same.
+    cut = [reply(2144, max_tokens=32768, finish_reason="length", prompt_tokens=260000) for _ in range(3)]  # fmt: skip
+    replies = cut + [reply(10, max_tokens=32768, prompt_tokens=1000) for _ in range(97)]
+
+    check = check_replies_at_cap(replies, DEFAULT_LEVELS["replies_at_cap"])
+
+    assert (
+        "with an output limit of its own or at the end of its context" in check.detail
+    )
+
+
 def test_check_replies_at_cap_reply_cut_with_no_cap_sent_is_not_called_below_its_cap() -> (
     None
 ):
