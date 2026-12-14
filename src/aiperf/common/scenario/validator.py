@@ -856,14 +856,15 @@ def _apply_model_settings(
                     message=f"scenario {spec.name!r} sends {field}={pinned} for {model}{accepted}",
                 )
             )
-    given = extra.get("chat_template_kwargs")
-    if given is not None and given not in settings.chat_template_kwargs_accepted:
-        accepted = settings.chat_template_kwargs_accepted
+    accepted = settings.chat_template_kwargs_accepted
+    if "chat_template_kwargs" in extra and _as_sent(
+        extra["chat_template_kwargs"]
+    ) not in {_as_sent(value) for value in accepted}:
         listed = "; ".join(orjson.dumps(value).decode() for value in accepted)
         violations.append(
             ScenarioViolation(
                 flag="extra_inputs.chat_template_kwargs",
-                current_value=given,
+                current_value=extra["chat_template_kwargs"],
                 required_value=accepted[0] if accepted else "unset",
                 message=f"scenario {spec.name!r} takes these chat_template_kwargs for {model}: "
                 f"{listed or 'none'}",
@@ -872,6 +873,17 @@ def _apply_model_settings(
     # Assigned, not only filled in place, so that the results file's copy of the config shows what was sent.
     run.cfg.endpoint.extra = dict(extra)
     applied.append("model_settings")
+
+
+def _as_sent(value: Any) -> bytes | None:
+    """A request field's value as JSON with its keys in order, to compare two values as a server reads them.
+
+    Python holds True equal to 1 and 1.0, and a server does not. None for a value that cannot be sent.
+    """
+    try:
+        return orjson.dumps(value, option=orjson.OPT_SORT_KEYS)
+    except TypeError:
+        return None
 
 
 def _apply_require_request_records(
