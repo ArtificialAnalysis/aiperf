@@ -687,6 +687,10 @@ def _apply_inter_turn_delay_cap(
             )
         )
         return
+    if spec.forbid_inter_turn_delay_cap:
+        # The loader takes the scenario's own cap. Writing it into the run's config would make it a cap the run
+        # set, which the scenario refuses when the config is read again.
+        return
     if spec.inter_turn_delay_cap_seconds is None:
         return
     explicit = "inter_turn_delay_cap_seconds" in getattr(
