@@ -417,7 +417,7 @@ def _lowest_bin(bin_rates: np.ndarray, counted: list[list[tuple[int, int]]], sta
     catch still shows here.
     """
     median = float(np.median(bin_rates))
-    if median <= 0:
+    if not median > 0:
         return ""
     lowest = int(np.argmin(bin_rates))
     began_s = (counted[lowest][0][0] - start_ns) / NANOS_PER_SECOND

@@ -136,7 +136,7 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         if silence is not None and silence.longest_from_s is not None:
             lines.append(
                 f"Longest time with requests in flight and nothing arriving: {silence.longest_s:,.1f} s, from "
-                f"{silence.longest_from_s:,.0f} s into measuring, with {silence.requests_in_flight:,} in flight. "
+                f"{silence.longest_from_s:,.0f} s into measuring, with up to {silence.requests_in_flight:,} in flight. "
                 "Reported, not graded."
             )
         return lines
