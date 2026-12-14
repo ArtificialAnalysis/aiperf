@@ -43,9 +43,9 @@ uv run aiperf profile \
     --endpoint-type chat \
     --tokenizer builtin \
     --use-server-token-count \
-    --request-timeout-seconds 3600 \
+    --request-timeout-seconds 7200 \
     --concurrency $users \
-    --benchmark-duration 7200 \
+    --benchmark-duration 10800 \
     --artifact-dir results/$model-c$users
 ```
 
@@ -92,7 +92,7 @@ With `--local-dir`, the same command fetches a file to read, and does not fill t
 
 A point is one number of users, `N`. It must be one of the `points` in `rungs.json`: 1, 4, 8, 16, 32, 64, 128, 256, 512
 or 1024. Run `aiperf profile` as in the quick start, with `--concurrency N`. Below 16 users, pass
-`--benchmark-duration 43200` in place of 7200.
+`--benchmark-duration 43200` in place of 10800.
 
 aiperf reads `rungs.json` itself. It finds the rung whose `points` contains `N` and replays that rung, and it refuses an
 `N` that is in no rung. For Kimi K3.1 Pro at 16 users, the rung is 21.339 hours. The rung's hours and request count are
@@ -104,9 +104,13 @@ no `rungs.json`.
 
 The other settings:
 
-- `--benchmark-duration 7200` stops the run after 2 hours at most. It is a time limit, not the length of the run. Below
-  16 users, pass `--benchmark-duration 43200`, 12 hours, in its place: a run that replays the whole rung can take more
-  than 2 hours. Without the flag, the limit is 12 hours.
+- `--benchmark-duration 10800` stops the run after 3 hours at most. It is a time limit, not the length of the run: it
+  leaves room for the start, the 60 minutes of measuring, and the replies still coming when measuring stops. Below 16
+  users, pass `--benchmark-duration 43200`, 12 hours, in its place: a run that replays the whole rung can take more
+  than 3 hours. Without the flag, the limit is 12 hours.
+- `--request-timeout-seconds 7200` fails a request that has run for 2 hours. That is longer than the 60 minutes of
+  measuring on purpose: a request sent as measuring begins and still running when it stops is left to finish, and
+  counts. With 3,600, such a request fails as a timeout at that moment. Without the flag, the limit is 6 hours.
 - On Linux, aiperf drops a connection when the server has not acknowledged data it sent within 30 seconds.
   `AIPERF_HTTP_TCP_USER_TIMEOUT=900000` raises that to 15 minutes, as prompts reach about a million tokens.
 - From 128 users, cap aiperf's session cache so finished sessions cannot use up the client's memory: set
@@ -217,8 +221,8 @@ whose first request fails sends its next request in its place, and measuring wai
 server refuses as too long for its context is not sent again in that way: the refusal counts as that user's first
 reply, and its later turns are measured. From 16 users,
 measuring stops 60 minutes later. No new requests go out after that, and the requests in flight finish and count,
-unless one reaches `--request-timeout-seconds` first: with the quick start's 3,600, a request sent as measuring
-begins and still running at its end fails as a timeout. If
+unless one reaches `--request-timeout-seconds` first. The quick start's 7,200 is longer than the measuring time, so a
+request sent as measuring begins can finish after it stops; with 3,600 it would fail as a timeout at that moment. If
 a slice is longer than the measuring time, only its first part is measured. If every user finishes its slice sooner,
 they all go on replaying until the 60 minutes are up: the figures on slice requests do not change after that, and the
 all-traffic figures and the throughput cover the whole 60 minutes.
