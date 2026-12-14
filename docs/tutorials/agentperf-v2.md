@@ -194,7 +194,9 @@ With a router or proxy in front of the server, give aiperf the router's address 
 server's metrics from that address. A router that serves none, as SGLang's does not, leaves the run without them:
 the log says `Server metrics disabled`, and `acceptance_length` reads not reported. Pass
 `--server-metrics <the server's own address>` to read them from the server. A router also has its own time limit for
-a request, 1,800 seconds by default on vllm-router: raise it above `--request-timeout-seconds`.
+a request, 1,800 seconds by default on vllm-router: raise it above `--request-timeout-seconds`. A router that
+sends a failed request again hides the failure: the client then has a success with a long wait for its first token,
+and the server counts more errors than the client has failed requests.
 
 Your server must reason as the recording did, or replies come out much shorter: if it needs another switch to think,
 pass it with `--extra-inputs`. For DeepSeek V4.1 Flash on SGLang that is
