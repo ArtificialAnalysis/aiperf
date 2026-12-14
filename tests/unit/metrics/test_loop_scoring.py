@@ -870,6 +870,36 @@ def test_server_silence_reply_that_fails_later_was_arriving_until_its_last_chunk
     assert silence.requests_in_flight == 1
 
 
+@pytest.mark.parametrize(
+    ("sent_s", "chunk_s", "failed_s", "silences"),
+    [
+        param(0, 50, 50, (50, 0), id="its-only-chunk-came-as-it-failed"),
+        param(10, 10, 50, (90, 10), id="its-only-chunk-came-as-it-was-sent"),
+        param(10, 5, 50, (90, 10), id="its-only-chunk-is-timed-before-it-was-sent"),
+    ],
+)
+def test_server_silence_single_chunk_of_a_reply_that_failed_ends_it(
+    sent_s: float, chunk_s: float, failed_s: float, silences: tuple[float, float]
+) -> None:
+    failed = RequestRow.from_export(
+        export_row(
+            error={"code": None, "type": "ClientPayloadError", "message": "cut"},
+            metrics={},
+            lane=1,
+            request_start_ns=sent_s * S,
+            request_end_ns=failed_s * S,
+            first_token_ns=chunk_s * S,
+            last_content_ns=chunk_s * S,
+        )
+    )
+    rows = [quiet(row(0, 100)), failed]
+
+    silence = server_silence(rows, measured_for(0, 100))
+
+    longest_s, from_s = silences
+    assert (silence.longest_s, silence.longest_from_s) == (approx(longest_s), approx(from_s))  # fmt: skip
+
+
 def test_server_silence_failed_request_is_left_out_after_its_first_token() -> None:
     # A file from an earlier client holds no chunk of a failed request after its first: it can neither show a
     # silence nor end one.

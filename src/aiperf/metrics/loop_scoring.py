@@ -401,6 +401,9 @@ def _silence_events(
         events[row.start_ns][0] += 1
         events[last_ns][0] -= 1
         events[last_ns][2] |= arrives
+        if row.failed and row.first_token_ns is not None:
+            # Its first chunk arrived, also when it came as the request was sent or as it failed.
+            events[min(max(row.first_token_ns, row.start_ns), last_ns)][2] |= 1
         for from_ns, to_ns in row.quiet_spans:
             # A span is counted only while its request is in flight, whatever the row says.
             from_ns, to_ns = max(from_ns, row.start_ns), min(to_ns, last_ns)
