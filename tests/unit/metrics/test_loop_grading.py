@@ -649,6 +649,25 @@ def test_check_throughput_collapse_flags_under_six_tenths_and_is_invalid_by_bins
     assert check.limits == "warn > 0 bins under 0.6 of the median, fail > 2 bins under half the median"  # fmt: skip
 
 
+def test_check_throughput_collapse_settings_with_no_flag_level_do_not_flag_by_the_invalid_level() -> (
+    None
+):
+    # Three bins between half and the flag line, and a settings file that states only when a run is invalid: the
+    # invalid level counts bins under half, so it must not turn these three into a flag.
+    rows = [
+        *output_per_bin([1000] * 6 + [550] * 3 + [1000] * 3),
+        first_measured_reply(0, end_s=1),
+    ]
+    window = MeasuringWindow(start_ns=0, end_ns=3600 * S, ended_by="time")
+
+    check = check_throughput_collapse(
+        rows, [rows[-1]], window, CheckLevels(invalid_above=2)
+    )
+
+    assert status_and_value(check) == (OK, 3)
+    assert check.limits == "fail > 2 bins under half the median"
+
+
 def test_check_throughput_collapse_bin_with_no_request_in_flight_is_not_counted() -> (
     None
 ):

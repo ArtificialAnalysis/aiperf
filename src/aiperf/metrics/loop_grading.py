@@ -470,12 +470,11 @@ def _collapse_not_counted(levels: CheckLevels, detail: str) -> RunCheck:
 
 def _collapse_graded(low_bins: int, under_half: int, levels: CheckLevels, detail: str) -> RunCheck:  # fmt: skip
     """Grade the bins: a flag by the low bins, invalid by the bins under half the median."""
+    flag_levels = CheckLevels(flag_below=levels.flag_below, flag_above=levels.flag_above)  # fmt: skip
     if levels.status(under_half) is RunCheckStatus.FAIL:
         status = RunCheckStatus.FAIL
-    elif levels.status(low_bins) is RunCheckStatus.OK:
-        status = RunCheckStatus.OK
     else:
-        status = RunCheckStatus.WARN
+        status = flag_levels.status(low_bins)
     return RunCheck(
         name="throughput_collapse",
         status=status,
