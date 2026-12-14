@@ -319,8 +319,12 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
     time, for every user at once, at any number of users: SGLang as its cookbook starts it read 43 to 71 seconds on
     valid runs from 4 to 64 users, each time one prompt of 370,000 to 490,000 tokens. A server that mixes reading and
     writing read under 2 seconds. With 1 user, any long read is silence.
-  - Sending a request does not end a silence, and neither does a request that fails with no first token. A failed
-    request counts up to its first token only, as `profile_export.jsonl` holds no later chunk of it.
+  - Sending a request does not end a silence, and neither does a request that fails with no answer, as on a timeout
+    or a broken connection. A refusal with an HTTP status is an answer, and ends one. A failed request counts up to
+    its first token only, as `profile_export.jsonl` holds no later chunk of it.
+  - Its length alone does not tell a stall from a long read: on one system a 50-second freeze through which some
+    chunks came read 19.5 seconds, and a healthy server reading long prompts read 22 to 28.
+  - It covers the measuring window only. A freeze before measuring starts is not in it.
 - `aiperf grade <artifact dir>` grades a run again from `profile_export.jsonl` and `profile_export_aiperf.json`. It
   prints pooled speed, the waits, the longest silence, the run checks and whether the run is a valid submission. The run grades itself
   the same way, from the same file, so the two agree.

@@ -71,6 +71,8 @@ class RequestRow:
     """The request's own id, which no two rows share."""
     quiet_spans: tuple[tuple[int, int], ...] = ()
     """When nothing of the request arrived: up to its first chunk, after its last, and each long gap between."""
+    answered: bool = False
+    """A failed request the server answered with an HTTP status: a refusal, where a broken connection is none."""
 
     @classmethod
     def from_export(cls, row: dict[str, Any]) -> RequestRow | None:
@@ -127,7 +129,14 @@ class RequestRow:
             )
             if not failed or metadata.get("first_token_ns") is None
             else _quiet_spans(start_ns, metadata["first_token_ns"], None, None),
+            answered=failed and _is_http_status(row["error"]),
         )
+
+
+def _is_http_status(error: Any) -> bool:
+    """Whether a failed request's error carries a status the server sent. 499 is the client's own, for a cancel."""
+    code = error.get("code") if isinstance(error, dict) else None
+    return isinstance(code, int) and 100 <= code <= 599 and code != 499
 
 
 def _quiet_spans(
@@ -309,8 +318,9 @@ def server_silence(
     """The longest time inside the measuring window with a request in flight and nothing arriving on any request.
 
     None when measuring never started. Sending a request does not end a silence, and neither does a request that
-    fails with no first token: the server sent nothing. A failed request is in flight up to its first token only,
-    as the file holds no later chunk of it. A silence still going when measuring stops ends there.
+    fails with no answer, as on a timeout or a broken connection: the server sent nothing. A refusal with an HTTP
+    status is an answer, and ends one. A failed request is in flight up to its first token only, as the file holds
+    no later chunk of it. A silence still going when measuring stops ends there.
     """
     window = loop_run.window if loop_run else None
     if window is None:
@@ -354,10 +364,12 @@ def _silence_events(
         last_ns = max(row.first_token_ns, row.start_ns) if got_first_token else row.end_ns  # fmt: skip
         if last_ns <= window.start_ns or row.start_ns >= window.end_ns:
             continue
-        arrives = int(not row.failed or got_first_token)
+        arrives = int(not row.failed or got_first_token or row.answered)
         events[row.start_ns][0] += 1
         events[last_ns][0] -= 1
         events[last_ns][2] |= arrives
+        if row.answered:
+            events[row.end_ns][2] |= 1
         for from_ns, to_ns in row.quiet_spans:
             # A span is counted only while its request is in flight, whatever the row says.
             from_ns, to_ns = max(from_ns, row.start_ns), min(to_ns, last_ns)

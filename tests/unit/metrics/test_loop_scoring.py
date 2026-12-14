@@ -170,6 +170,29 @@ def test_from_export_failed_request_is_quiet_up_to_its_first_token_or_its_end() 
     assert one.quiet_spans == ((10 * S, 11 * S),)
 
 
+@pytest.mark.parametrize(
+    ("error", "answered"),
+    [
+        param({"code": 400, "type": "Bad Request", "message": "too long"}, True, id="refused"),
+        param({"code": 503, "type": "Service Unavailable", "message": ""}, True, id="unavailable"),
+        param({"code": None, "type": "ClientConnectorError", "message": ""}, False, id="no-connection"),
+        param({"code": None, "type": "TimeoutError", "message": ""}, False, id="timeout"),
+        param({"code": 499, "type": "RequestCancellationError", "message": ""}, False, id="cancelled-by-the-client"),
+        param({"code": 0, "type": "ClientError", "message": ""}, False, id="no-status"),
+    ],
+)  # fmt: skip
+def test_from_export_failed_request_is_answered_when_the_server_sent_a_status(
+    error: dict[str, Any], answered: bool
+) -> None:
+    failed = RequestRow.from_export(export_row(error=error, metrics={}))
+
+    assert failed.answered is answered
+
+
+def test_from_export_reply_that_succeeded_is_not_a_failure_that_was_answered() -> None:
+    assert RequestRow.from_export(export_row()).answered is False
+
+
 def test_from_export_failed_request_with_a_first_token_before_it_was_sent_is_never_quiet() -> (
     None
 ):
@@ -784,6 +807,17 @@ def test_server_silence_request_that_fails_with_no_first_token_does_not_end_it()
     silence = server_silence(rows, measured_for(0, 100))
 
     assert silence.longest_s == approx(100)
+
+
+def test_server_silence_refusal_with_an_http_status_is_an_answer_and_ends_it() -> None:
+    refused = dataclasses.replace(
+        quiet(row(20, 21, lane=1, failed=True)), answered=True
+    )
+    rows = [quiet(row(0, 100)), refused]
+
+    silence = server_silence(rows, measured_for(0, 100))
+
+    assert (silence.longest_s, silence.longest_from_s) == (approx(79), approx(21))
 
 
 def test_server_silence_failed_request_is_left_out_after_its_first_token() -> None:

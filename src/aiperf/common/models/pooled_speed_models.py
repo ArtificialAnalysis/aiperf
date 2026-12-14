@@ -135,8 +135,9 @@ class ServerSilence(AIPerfBaseModel):
 
     Reported and not graded. A gap between two chunks of one reply is looked at from one second up, so a time of a
     second or more is exact and a shorter one is the least it can have been. A failed request counts up to its
-    first token: the per-request file holds no later chunk of it. A server that refuses connections is not a
-    silence, since a refused request is in flight for no time: the failed requests show that.
+    first token: the per-request file holds no later chunk of it. A refusal with an HTTP status is an answer and
+    ends a silence; a timeout or a broken connection is none. A server that refuses connections is not a silence,
+    since such a request is in flight for no time: the failed requests show that. Only the measuring window counts.
     """
 
     longest_s: NonNegativeFloat = Field(
