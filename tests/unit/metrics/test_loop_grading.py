@@ -36,7 +36,7 @@ from aiperf.metrics.loop_grading import (
     request_checks,
     score_export,
 )
-from aiperf.metrics.loop_scoring import RequestRow
+from aiperf.metrics.loop_scoring import OutputArrivals, RequestRow
 
 S = 1_000_000_000
 NEUTRAL_SAMPLING = {
@@ -507,6 +507,41 @@ def test_check_throughput_collapse_counts_bins_under_half_the_median() -> None:
 
     assert status_and_value(check) == (WARN, 1)
     assert "1 of 4 bins" in check.detail
+
+
+def reply_through_a_stall() -> tuple[RequestRow, dict[str, object]]:
+    """One reply sent for load, 900 tokens over 20 minutes with nothing in the third 5 minutes: a chunk every
+    second up to 600 s, then none until 901 s. With it, the gaps between its chunks as the file gives them."""
+    gaps = [1000.0] * 599 + [301_000.0] + [1000.0] * 299
+    return reply(900, start_s=0, end_s=1200, measured=False), {"value": gaps, "unit": "ms"}  # fmt: skip
+
+
+def test_check_throughput_collapse_long_reply_does_not_lend_its_tokens_to_a_stall() -> (
+    None
+):
+    long_reply, gaps = reply_through_a_stall()
+    arrivals = OutputArrivals()
+    arrivals.add(long_reply, gaps)
+    rows = [long_reply, first_measured_reply(0, end_s=1)]
+    window = MeasuringWindow(start_ns=0, end_ns=1200 * S, ended_by="time")
+
+    check = check_throughput_collapse(
+        rows, [rows[1]], window, DEFAULT_LEVELS["throughput_collapse"], arrivals=arrivals
+    )  # fmt: skip
+
+    assert status_and_value(check) == (WARN, 1)
+    assert "1 of 4 bins" in check.detail
+
+
+def test_check_throughput_collapse_without_arrival_times_spreads_a_reply_over_its_length() -> (
+    None
+):
+    # Rows that come from no file: the stall inside the long reply cannot be seen.
+    long_reply, _ = reply_through_a_stall()
+
+    check = collapse_check([long_reply, first_measured_reply(0, end_s=1)], window_s=1200)  # fmt: skip
+
+    assert status_and_value(check) == (OK, 0)
 
 
 def test_check_throughput_collapse_slow_bins_before_every_user_has_a_measured_reply_are_not_counted() -> (
@@ -1125,6 +1160,39 @@ def test_score_export_run_that_wrote_no_requests_file_is_graded_on_no_requests(
     assert score.window_throughput is None
     assert {check.status for check in score.checks} == {NOT_APPLICABLE}
     assert score.checks_all_traffic == []
+
+
+def test_score_export_counts_output_in_the_bin_in_which_it_arrived(
+    tmp_path: Path,
+) -> None:
+    # A reply sent for load, 900 tokens over 20 minutes with no chunk from 600 s to 901 s: a server that stood
+    # still. The user's own first measured reply is back within a second.
+    _, gaps = reply_through_a_stall()
+
+    def exported(end_s: int, tokens: int, **fields: object) -> dict[str, object]:
+        metadata = {"benchmark_phase": "profiling", "lane": 0, "request_start_ns": 0, "request_end_ns": end_s * S}  # fmt: skip
+        metrics = {
+            "time_to_first_token": {"value": 1000.0, "unit": "ms"},
+            "request_latency": {"value": end_s * 1000.0, "unit": "ms"},
+            "output_sequence_length": {"value": tokens, "unit": "tokens"},
+        }
+        return {"metadata": metadata | fields.pop("metadata", {}), "metrics": metrics | fields}  # fmt: skip
+
+    lines = [
+        exported(1, 1, metadata={"outside_slice": False}),
+        exported(1200, 900, metadata={"outside_slice": True}, inter_chunk_latency=gaps),
+    ]
+    requests_file = tmp_path / "profile_export.jsonl"
+    requests_file.write_bytes(b"".join(orjson.dumps(line) + b"\n" for line in lines))
+    loop_run = LoopRun(
+        lanes=1,
+        window=MeasuringWindow(start_ns=0, end_ns=1200 * S, ended_by="time"),
+    )
+
+    score = score_export(requests_file, loop_run)
+
+    collapse = {check.name: check for check in score.checks}["throughput_collapse"]
+    assert status_and_value(collapse) == (WARN, 1)
 
 
 def test_score_export_reads_the_requests_file(tmp_path: Path) -> None:

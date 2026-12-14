@@ -24,6 +24,7 @@ from aiperf.common.models.record_models import reply_capped
 from aiperf.common.models.run_check_models import CheckLevels, RunCheck
 from aiperf.metrics.loop_scoring import (
     WAIT_LEVELS,
+    OutputArrivals,
     RequestRow,
     first_token_waits,
     pooled_speed,
@@ -414,11 +415,16 @@ def check_throughput_collapse(
     replies: list[RequestRow],
     window: MeasuringWindow | None,
     levels: CheckLevels,
+    *,
+    arrivals: OutputArrivals | None = None,
 ) -> RunCheck:
     """Count 5-minute bins of output throughput under half the median bin.
 
     The bins count every reply in flight, measured or not. They cover the measuring window when the measuring time
     or a cancel ended it; otherwise they run from the first measured request's start to the last one's.
+
+    Output is counted in the bin in which it arrived, from ``arrivals``. Without them, as for rows that come from
+    no file, a reply's tokens are spread evenly from its first token to its end.
 
     The settling time is left out: in the first 15 minutes, the time in which some user's first measured reply was
     on its way, or fewer than half the users had sent a measured request. A user that lost its cached history
@@ -439,7 +445,10 @@ def check_throughput_collapse(
         counted = _counted_bins(start_ns, bin_count, settling)
         detail = "Under two 5-minute bins were left to count."
         if len(counted) >= 2:
-            bin_rates = _output_rates(requests, counted)
+            if arrivals is None:
+                bin_rates = _output_rates(requests, counted)
+            else:
+                bin_rates = np.array([arrivals.rate_over(spans) for spans in counted])  # fmt: skip
             median = float(np.median(bin_rates))
             low_bins = int((bin_rates < 0.5 * median).sum())
             detail = (
@@ -763,6 +772,7 @@ def request_checks(
     levels: dict[str, CheckLevels],
     *,
     waits: FirstTokenWaits | None,
+    arrivals: OutputArrivals | None = None,
 ) -> list[RunCheck]:
     """The checks that make the run's verdict, in the order they are shown.
 
@@ -773,7 +783,9 @@ def request_checks(
     successes = [row for row in rows if row.measured and not row.failed]
     replies = [row for row in successes if row.replied]
     checks = reply_checks(successes, levels, SLICE_REPLIES)
-    collapse = check_throughput_collapse(rows, replies, window, levels["throughput_collapse"])  # fmt: skip
+    collapse = check_throughput_collapse(
+        rows, replies, window, levels["throughput_collapse"], arrivals=arrivals
+    )
     # The bins count every request, so they can fail on requests sent for load: a failure stands.
     graded_low = collapse.status in (RunCheckStatus.WARN, RunCheckStatus.FAIL)
     if successes and not replies and not graded_low:
@@ -887,7 +899,12 @@ def score_export(
     """
     levels = levels or DEFAULT_LEVELS
     window = loop_run.window if loop_run else None
-    rows = list(read_request_rows(requests_file)) if requests_file.is_file() else []
+    arrivals = OutputArrivals()
+    rows = (
+        list(read_request_rows(requests_file, arrivals))
+        if requests_file.is_file()
+        else []
+    )
     # A file that comes with a loop_run was written by a client that names the lane on every row.
     named = loop_run is not None
     waits = first_token_waits(
@@ -900,7 +917,7 @@ def score_export(
         first_token_waits=waits,
         window_throughput=window_throughput(rows, loop_run),
         server_silence=server_silence(rows, loop_run),
-        checks=request_checks(rows, loop_run, levels, waits=waits)
+        checks=request_checks(rows, loop_run, levels, waits=waits, arrivals=arrivals)
         + ([unsound] if unsound else []),
         checks_all_traffic=all_traffic_checks(rows, loop_run, levels),
     )

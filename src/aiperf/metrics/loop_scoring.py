@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import orjson
 
 from aiperf.common.constants import NANOS_PER_SECOND
@@ -199,12 +200,75 @@ def _quiet_spans(
     return tuple(sorted(span for span in inside if span[1] > span[0]))
 
 
-def read_request_rows(path: Path) -> Iterator[RequestRow]:
-    """Every profiling request in a profile_export.jsonl file."""
+def read_request_rows(
+    path: Path, arrivals: OutputArrivals | None = None
+) -> Iterator[RequestRow]:
+    """Every profiling request in a profile_export.jsonl file.
+
+    ``arrivals``, when given, is told when each reply's output arrived: a row keeps too little to say it later.
+    """
     with path.open("rb") as file:
         for line in file:
-            if line.strip() and (row := RequestRow.from_export(orjson.loads(line))):
-                yield row
+            if not line.strip():
+                continue
+            exported = orjson.loads(line)
+            row = RequestRow.from_export(exported)
+            if row is None:
+                continue
+            if arrivals is not None:
+                arrivals.add(row, (exported.get("metrics") or {}).get("inter_chunk_latency"))  # fmt: skip
+            yield row
+
+
+class OutputArrivals:
+    """Output tokens by the second in which they arrived, over the replies of a per-request file.
+
+    A reply's tokens are shared equally over its chunks, whose times the file gives. Spread evenly from its first
+    token to its end instead, a long reply puts tokens into a stall it ran through, and hides the stall.
+    """
+
+    def __init__(self) -> None:
+        self._by_second: dict[int, float] = defaultdict(float)
+        self._seconds = self._tokens = self._before = None
+
+    def add(self, reply: RequestRow, gaps: dict[str, Any] | None) -> None:
+        """Count a reply's output where its chunks arrived. ``gaps`` is its inter_chunk_latency metric."""
+        if not reply.replied or reply.first_token_ns is None or not reply.output_tokens:
+            return
+        last_ns = reply.end_ns if reply.content_end_ns is None else reply.content_end_ns
+        last_ns = min(max(last_ns, reply.start_ns), reply.end_ns)
+        values = (gaps or {}).get("value") or []
+        self._seconds = None
+        if not values:
+            self._by_second[last_ns // NANOS_PER_SECOND] += reply.output_tokens
+            return
+        # Each chunk's time, counted back from the last chunk, whose time the file gives.
+        back = np.cumsum(np.asarray(values, dtype=np.float64)[::-1])[::-1] * _NANOS_PER_UNIT[gaps["unit"]]  # fmt: skip
+        times = last_ns - np.rint(np.append(back, 0.0)).astype(np.int64)
+        seconds, chunks = np.unique(
+            np.maximum(times, reply.start_ns) // NANOS_PER_SECOND, return_counts=True
+        )
+        share = reply.output_tokens / (len(values) + 1)
+        for second, count in zip(seconds.tolist(), chunks.tolist(), strict=True):
+            self._by_second[second] += share * count
+
+    def rate_over(self, spans: list[tuple[int, int]]) -> float:
+        """Output tokens per nanosecond over the spans together."""
+        tokens = sum(self._until(to_ns) - self._until(from_ns) for from_ns, to_ns in spans)  # fmt: skip
+        return tokens / sum(to_ns - from_ns for from_ns, to_ns in spans)
+
+    def _until(self, at_ns: int) -> float:
+        """Output that arrived before ``at_ns``; within a second it is taken to arrive evenly."""
+        if self._seconds is None:
+            self._seconds = np.array(sorted(self._by_second), dtype=np.int64)
+            self._tokens = np.array([self._by_second[s] for s in self._seconds.tolist()])  # fmt: skip
+            self._before = np.concatenate(([0.0], np.cumsum(self._tokens)))
+        second, part_ns = divmod(at_ns, NANOS_PER_SECOND)
+        at = int(np.searchsorted(self._seconds, second))
+        total = float(self._before[at])
+        if at < len(self._seconds) and self._seconds[at] == second:
+            total += float(self._tokens[at]) * part_ns / NANOS_PER_SECOND
+        return total
 
 
 class _Tally:

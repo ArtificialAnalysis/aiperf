@@ -1,16 +1,20 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import dataclasses
+from pathlib import Path
 from typing import Any
 
+import orjson
 import pytest
 from pytest import approx, param
 
 from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
 from aiperf.metrics.loop_scoring import (
+    OutputArrivals,
     RequestRow,
     first_token_waits,
     pooled_speed,
+    read_request_rows,
     server_silence,
     tokens_inside,
     window_throughput,
@@ -970,3 +974,87 @@ def test_server_silence_with_something_always_arriving_is_zero() -> None:
 def test_server_silence_run_that_never_measured_has_none() -> None:
     assert server_silence([quiet(row(0, 100))], None) is None
     assert server_silence([quiet(row(0, 100))], LoopRun(lanes=1)) is None
+
+
+def chunked_reply() -> dict[str, Any]:
+    """An exported reply of 100 tokens sent at 10 s, with chunks at 10.5, 11.5, 12.5 and 14.5 s, ended at 15 s."""
+    return export_row(
+        request_end_ns=15 * S,
+        metrics={
+            "time_to_first_token": {"value": 500.0, "unit": "ms"},
+            "output_sequence_length": {"value": 100, "unit": "tokens"},
+            "request_latency": {"value": 4500.0, "unit": "ms"},
+            "inter_chunk_latency": {"value": [1000.0, 1000.0, 2000.0], "unit": "ms"},
+        },
+    )
+
+
+def arrivals_of(*exported: dict[str, Any]) -> OutputArrivals:
+    arrivals = OutputArrivals()
+    for row in exported:
+        arrivals.add(RequestRow.from_export(row), row["metrics"].get("inter_chunk_latency"))  # fmt: skip
+    return arrivals
+
+
+def test_output_arrivals_share_a_replys_tokens_equally_over_its_chunks() -> None:
+    arrivals = arrivals_of(chunked_reply())
+
+    # 25 tokens with each of the four chunks: none in the second from 13 s, where no chunk came.
+    assert arrivals.rate_over([(10 * S, 11 * S)]) * S == approx(25)
+    assert arrivals.rate_over([(12 * S, 14 * S)]) * S == approx(12.5)
+    assert arrivals.rate_over([(13 * S, 14 * S)]) == 0
+    assert arrivals.rate_over([(10 * S, 15 * S)]) * S == approx(20)
+
+
+def test_output_arrivals_rate_is_taken_over_the_spans_together() -> None:
+    arrivals = arrivals_of(chunked_reply())
+
+    # 50 tokens in the two seconds that hold the first and the last chunk.
+    assert arrivals.rate_over([(10 * S, 11 * S), (14 * S, 15 * S)]) * S == approx(25)
+
+
+def test_output_arrivals_within_a_second_output_is_taken_to_arrive_evenly() -> None:
+    arrivals = arrivals_of(chunked_reply())
+
+    assert arrivals.rate_over([(10 * S, 10 * S + S // 2)]) * S == approx(25)
+
+
+def test_output_arrivals_reply_of_one_chunk_arrives_with_it() -> None:
+    whole = export_row(
+        request_end_ns=15 * S,
+        metrics={
+            "time_to_first_token": {"value": 4500.0, "unit": "ms"},
+            "output_sequence_length": {"value": 100, "unit": "tokens"},
+            "request_latency": {"value": 4500.0, "unit": "ms"},
+        },
+    )
+
+    arrivals = arrivals_of(whole)
+
+    assert arrivals.rate_over([(10 * S, 14 * S)]) == 0
+    assert arrivals.rate_over([(14 * S, 15 * S)]) * S == approx(100)
+
+
+def test_output_arrivals_failed_request_adds_nothing() -> None:
+    failed = export_row(error={"code": 500, "type": "Internal Server Error", "message": ""}, metrics={})  # fmt: skip
+
+    arrivals = arrivals_of(failed)
+
+    assert arrivals.rate_over([(0, 100 * S)]) == 0
+
+
+def test_read_request_rows_tells_the_arrivals_of_each_profiling_reply(
+    tmp_path: Path,
+) -> None:
+    warmup = chunked_reply()
+    warmup["metadata"]["benchmark_phase"] = "warmup"
+    requests_file = tmp_path / "profile_export.jsonl"
+    requests_file.write_bytes(
+        orjson.dumps(chunked_reply()) + b"\n" + orjson.dumps(warmup) + b"\n"
+    )
+    arrivals = OutputArrivals()
+
+    rows = list(read_request_rows(requests_file, arrivals))
+
+    assert len(rows) == 1
+    assert arrivals.rate_over([(10 * S, 15 * S)]) * S == approx(20)
