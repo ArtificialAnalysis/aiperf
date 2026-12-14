@@ -174,17 +174,20 @@ def test_from_export_failed_request_is_quiet_up_to_its_first_token_or_its_end() 
     ("error", "answered"),
     [
         param({"code": 400, "type": "Bad Request", "message": "too long"}, True, id="refused"),
-        param({"code": 503, "type": "Service Unavailable", "message": ""}, True, id="unavailable"),
+        param({"code": 422, "type": "Unprocessable Entity", "message": ""}, True, id="another-refusal"),
+        param({"code": 503, "type": "Service Unavailable", "message": "No available workers"}, False, id="a-routers-word-for-a-stopped-server"),
+        param({"code": 500, "type": "Internal Server Error", "message": "error sending request"}, False, id="server-error"),
         param({"code": None, "type": "ClientConnectorError", "message": ""}, False, id="no-connection"),
         param({"code": None, "type": "TimeoutError", "message": ""}, False, id="timeout"),
         param({"code": 499, "type": "RequestCancellationError", "message": ""}, False, id="cancelled-by-the-client"),
         param({"code": 0, "type": "RequestSendTimeout", "message": ""}, False, id="no-status"),
-        param({"code": 500, "type": "SSEResponseError", "message": ""}, True, id="error-in-the-stream"),
+        param({"code": 400, "type": "SSEResponseError", "message": ""}, True, id="refusal-in-the-stream"),
+        param({"code": 500, "type": "SSEResponseError", "message": ""}, False, id="server-error-in-the-stream"),
         param({"code": 500, "type": "CreditProcessingError", "message": ""}, False, id="failed-in-the-client-before-sending"),
         param({"code": 504, "type": "TimeoutError", "message": ""}, False, id="the-clients-own-timeout"),
     ],
 )  # fmt: skip
-def test_from_export_failed_request_is_answered_when_the_server_sent_a_status(
+def test_from_export_failed_request_is_answered_when_the_server_refused_it(
     error: dict[str, Any], answered: bool
 ) -> None:
     failed = RequestRow.from_export(export_row(error=error, metrics={}))
