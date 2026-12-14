@@ -861,8 +861,10 @@ def test_server_silence_refusal_with_an_http_status_is_an_answer_and_ends_it() -
     assert (silence.longest_s, silence.longest_from_s) == (approx(79), approx(21))
 
 
-def test_server_silence_error_in_a_stream_that_began_before_measuring_ends_it() -> None:
-    # Its first token came before measuring, so it is not in flight; the error the server sent later still arrived.
+def test_server_silence_refusal_in_a_stream_that_began_before_measuring_ends_it() -> (
+    None
+):
+    # Its first token came before measuring, so it is not in flight; the refusal the server sent later still arrived.
     failed = dataclasses.replace(
         row(-20, 40, lane=1, failed=True, first_token_s=-10), answered=True
     )
