@@ -16,8 +16,16 @@ _SECRET_ENDINGS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 _URL_LOGIN = re.compile(r"://[^/@\s]+@")
 
 
-def changed_settings(environment: BaseSettings = Environment) -> dict[str, dict[str, Any]]:  # fmt: skip
+_START_LIMIT = "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS"
+
+
+def changed_settings(
+    environment: BaseSettings = Environment, scenario: Any = None
+) -> dict[str, dict[str, Any]]:
     """Every setting whose value is not its default, by the name of its environment variable.
+
+    The limit on the start has no default of its own: it replaces the scenario's, so the scenario's is given as
+    its default. Without that a run that tripled the limit would read as one that brought a limit in.
 
     A run reads these from the environment and its command does not show them, so its results name them. The
     default is the value the setting has with nothing set, after its validators: one of them may set it by the
@@ -37,6 +45,9 @@ def changed_settings(environment: BaseSettings = Environment) -> dict[str, dict[
                     "value": _shown(name, value),
                     "default": _shown(name, default),
                 }
+    loop = getattr(scenario, "loop", None)
+    if _START_LIMIT in changed and loop is not None:
+        changed[_START_LIMIT]["default"] = loop.measure_wait_cap_seconds
     return dict(sorted(changed.items()))
 
 
