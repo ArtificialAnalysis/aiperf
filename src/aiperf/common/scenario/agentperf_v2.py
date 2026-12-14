@@ -11,8 +11,9 @@ AGENTPERF_V2 = ScenarioSpec(
     require_streaming=True,
     forbid_ignore_trace_delays=True,
     forbid_input_truncation=True,
-    # The loop replays each recorded pause as it was.
+    # The loop replays each recorded pause as it was, up to 30 minutes, and a run sets no cap of its own.
     forbid_inter_turn_delay_cap=True,
+    inter_turn_delay_cap_seconds=1800,
     require_loader=("agentperf_v2", "dag_jsonl"),
     min_benchmark_duration_seconds=1,
     default_benchmark_duration_seconds=43200,

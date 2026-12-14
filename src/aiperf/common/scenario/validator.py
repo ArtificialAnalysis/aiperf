@@ -678,6 +678,9 @@ def _apply_inter_turn_delay_cap(
                 message=(
                     f"scenario {spec.name!r} preserves original inter-turn "
                     "timing and forbids a per-turn delay cap"
+                    if spec.inter_turn_delay_cap_seconds is None
+                    else f"scenario {spec.name!r} cuts a recorded pause to "
+                    f"{spec.inter_turn_delay_cap_seconds:g} s and takes no other cap"
                 ),
             )
         )

@@ -144,7 +144,8 @@ turns it into 0 for the engine.
 did, and the sampling fields above: with the pinned values, or by hand for a model that has no settings file yet.
 Every other request field comes from the dataset, such as each turn's `max_tokens`, or from the scenario, such as
 streaming. Any other field is refused in the same way, unless `--unsafe-override`. So is an endpoint type other than
-`chat`, and so is `--inter-turn-delay-cap-seconds`: the recorded pauses are replayed as they were.
+`chat`, and so is `--inter-turn-delay-cap-seconds`: a recorded pause is replayed as it was, up to 30 minutes, which
+is the scenario's own cap. A few recorded pauses are longer, up to 193 minutes in Kimi's sessions, and are cut to it.
 
 The recording also sets what is sent and when. These are refused in the same way, because each changes one or the
 other: `--system-prompt`, `--request-cancellation-rate`, the flags that start a warmup (`--warmup-request-count`,

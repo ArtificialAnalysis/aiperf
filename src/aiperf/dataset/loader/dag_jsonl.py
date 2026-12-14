@@ -147,6 +147,9 @@ class DagJsonlLoader(BaseFileLoader):
         scenario = SCENARIOS.get(
             getattr(self.run and self.run.cfg, "scenario", None) or ""
         )
+        if cap_seconds is None and scenario is not None:
+            # The scenario's own cap: a published dataset's config carries none for the loader to read.
+            cap_seconds = scenario.inter_turn_delay_cap_seconds
         self._delay_cap_tracker = DelayCapTracker(
             cap_seconds=cap_seconds,
             cap_forbidden=bool(scenario and scenario.forbid_inter_turn_delay_cap),

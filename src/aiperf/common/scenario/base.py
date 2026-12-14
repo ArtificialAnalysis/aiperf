@@ -253,7 +253,8 @@ class ScenarioSpec(AIPerfBaseModel):
     inter_turn_delay_cap_seconds: float | None = Field(
         default=None,
         ge=0,
-        description="Hard ceiling for trace inter-turn delays in seconds. None disables.",
+        description="Hard ceiling for trace inter-turn delays in seconds. None disables. With "
+        "forbid_inter_turn_delay_cap, it is the scenario's own and a run may set no other.",
     )
     trace_idle_gap_cap_seconds: float | None = Field(
         default=None,
