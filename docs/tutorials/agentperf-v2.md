@@ -129,8 +129,10 @@ The other settings:
   (the sum over its processes); with Kimi's, whose prompts are over twice as large as text, 31 GB at 16 users and
   58 GB at 64. It needed one to three processor cores. On disk, a run writes `inputs.json` (585 MB for DeepSeek,
   1,335 MB for Kimi), the per-request file, and a copy of the dataset in the temporary folder while it runs.
-- aiperf marks each run's prompts with the run's own id, so a run does not find an earlier run's prompts in the
-  server's cache. You need not restart the server or clear its cache between runs.
+- Start a point you will submit on a freshly started server. aiperf marks each run's prompts with the run's own id,
+  so a run does not find an earlier run's prompts in the server's cache, and between trial runs that is enough:
+  you need not restart the server or clear its cache. A server keeps more than its prompt cache from one run to the
+  next, so a submitted point does not follow another run on the same server.
 
 aiperf sends the model's sampling settings on every request: the `temperature` and `top_p` its sessions were recorded
 with, and neutral values for `top_k`, `min_p` and the three penalties, so that no server default applies. They are in
