@@ -316,8 +316,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
     those requests none is in flight. `failed_requests` shows that.
   - A time under a second is the least it can have been: gaps between a reply's chunks are kept from one second up.
   - A silence is not always a fault. A server that writes nothing while it reads a long prompt is silent for that
-    time, for every user at once, at any number of users: SGLang as its cookbook starts it read 43 to 71 seconds on
-    valid runs from 4 to 64 users, each time one prompt of 370,000 to 490,000 tokens. A server that mixes reading and
+    time, for every user at once, at any number of users: SGLang as its cookbook starts it read 43 to 79 seconds on
+    valid runs from 4 to 64 users, each time one prompt of 370,000 to 505,000 tokens. A server that mixes reading and
     writing read under 2 seconds. With 1 user, any long read is silence.
   - Sending a request does not end a silence, and neither does a request that fails with no answer, as on a timeout
     or a broken connection. A refusal with an HTTP status is an answer, and ends one.
