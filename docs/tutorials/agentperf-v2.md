@@ -312,6 +312,9 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
     needs a 5-minute bin under half the median, and `first_token_wait` flags from 300 seconds. This figure shows
     such a stop, to the second.
   - It does not show a server that slows down while some chunks still arrive.
+  - It does not show a server that is gone and refuses connections: each request then fails at once, and between
+    those requests none is in flight. `failed_requests` shows that.
+  - A time under a second is the least it can have been: gaps between a reply's chunks are kept from one second up.
   - With 1 user, the time the server takes to read a long prompt is silence too.
   - Sending a request does not end a silence, and neither does a request that fails with no first token. A failed
     request counts up to its first token only, as `profile_export.jsonl` holds no later chunk of it.
