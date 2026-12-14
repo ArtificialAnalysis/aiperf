@@ -326,7 +326,11 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
     valid runs from 4 to 64 users, each time one prompt of 370,000 to 505,000 tokens. A server that mixes reading and
     writing read under 2 seconds. With 1 user, any long read is silence.
   - Sending a request does not end a silence, and neither does a request that fails with no answer, as on a timeout
-    or a broken connection. A refusal with an HTTP status is an answer, and ends one.
+    or a broken connection. A refusal with an HTTP 4xx status is an answer, and ends one. A 5xx status is not: a
+    router gives 500 or 503 for a server behind it that has stopped.
+  - Behind a router the figure can still read short of a stop. SGLang's router failed each request to a stopped
+    server after about 30 seconds and then refused new ones at once, so few requests were in flight, and the run
+    ended as `dead_server` before the 4-minute stop was over. The client's own timeouts do not reach past a router.
   - Of a reply that failed part-way, `profile_export.jsonl` keeps when its first chunk and its last arrived
     (`first_token_ns` and `last_content_ns` in the row's metadata). Between the two it is taken to be arriving.
   - Its length alone does not tell a stall from a long read: on one system a 50-second freeze through which some
