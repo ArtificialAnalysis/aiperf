@@ -468,17 +468,18 @@ with its request. The first catches a server that applies a lower cap of its own
 
 `throughput_collapse` compares each bin with the run's own median bin. It sees a fall during a run, and not a run
 that is slow from its start to its end: that run has no low bin. Its detail gives the lowest bin as a share of the
-median and when it began, whether or not it is under the line. Read it against the number of users. On 148 healthy
-real runs the lowest bin was 0.73 or more at 16 users, 0.77 or more at 64 and 0.91 or more from 128. Take 0.70 as
-ordinary at 16 users: two more runs read it in a bin where nothing was wrong with the server. A low bin can be the
-recording and not the server: in DeepSeek's 16-user rung four users sit in long recorded pauses at once, about 40
-minutes into measuring on a fast server, so fewer ask and output falls though each reply runs faster. With 4 or 8
+median and when it began, whether or not it is under the line. Read it against the number of users. On healthy
+real runs the lowest bin was 0.65 or more at 16 users, 0.77 or more at 64 and 0.91 or more from 128. With 4 or 8
 users 0.57 to 0.85 is ordinary, as a few users' output comes in lumps; and a server that writes nothing while it
-reads a long prompt read 0.64 to 0.84 at 32 users. A fault that the line does not catch can show there: most real
-servers starved to a third for 4 minutes read 0.53 to 0.66 at 16 to 128 users and passed with no flag; one that
-writes nothing while it reads, at 32 users, read 0.36 and was flagged. It covers only the bins the check counts: a
-fault inside the settling time does not show in it, and a server that froze for 105 seconds as measuring began read
-0.92. Nor does a stop that ends the run: the bins reach only to the last measured reply.
+reads a long prompt read 0.64 to 0.84 at 32 users. A low bin can be the recording and not the server: in DeepSeek's
+16-user rung four to six users sit in long recorded pauses at once, about 40 minutes into measuring on a fast
+server, so fewer ask and output falls though each reply runs faster. So at 16 users the figure does not tell a
+fault from the recording: a healthy run read 0.65 there, and the same server starved to a third for 4 minutes read
+0.63 and passed with no flag. Most real servers starved so read 0.53 to 0.66 at 16 to 128 users and passed; one that
+writes nothing while it reads, at 32 users, read 0.36 and was flagged. From 64 users a figure in that range has no
+healthy run beside it. It covers only the bins the check counts: a fault inside the settling time does not show in
+it, and a server that froze for 105 seconds as measuring began read 0.92. Nor does a stop that ends the run: the
+bins reach only to the last measured reply.
 
 Each check's levels come from the model's settings file, under `checks`. The table gives the levels in the three
 files. A model with no settings file is graded with the table's levels, without Kimi's and without a level for
