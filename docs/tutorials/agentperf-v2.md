@@ -271,6 +271,10 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   rate. Both are described below. The older rates in the same file, such as `total_token_throughput`, are over another
   set of requests and another time base. They read the same at 1 and 16 users and lower as users grow, by 14% at 512
   on one set of real runs: do not plot them against these.
+- `Benchmark Duration`, printed at the end of a run and given as `benchmark_duration` in the same file, is not the
+  measuring time. It runs from the first measured request to the last measured reply, and so ends when the last user is
+  past its slice: 2,889 seconds on a real run that measured for its full 3,600. It does not mean the run was cut short.
+  The measuring time is `window_s` in `window_throughput`, and the `Throughput` line gives it.
 - Latency and token figures count measured requests only.
 - Rates, such as output tokens per second, divide by the average wall time over which a user was measured, because slices
   overlap without lining up exactly. For a user that finished its slice, that is the time from its first measured request
