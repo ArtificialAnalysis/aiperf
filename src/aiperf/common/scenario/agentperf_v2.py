@@ -11,6 +11,17 @@ AGENTPERF_V2 = ScenarioSpec(
     require_streaming=True,
     forbid_ignore_trace_delays=True,
     forbid_input_truncation=True,
+    # The loop replays each recorded pause as it was, up to 30 minutes, and a run sets no cap of its own.
+    forbid_inter_turn_delay_cap=True,
+    inter_turn_delay_cap_seconds=1800,
+    # Each moves a limit the run is held to, or changes what is sent after a failure or in a message.
+    invalidating_settings=(
+        "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS",
+        "AIPERF_AGENTX_CONTEXT_OVERFLOW_RATE_LIMIT",
+        "AIPERF_AGENTX_CONTEXT_OVERFLOW_SUBSTRINGS",
+        "AIPERF_ENDPOINT_FORCE_CONTENT_PARTS",
+        "AIPERF_DAG_FAIL_FAST",
+    ),
     require_loader=("agentperf_v2", "dag_jsonl"),
     min_benchmark_duration_seconds=1,
     default_benchmark_duration_seconds=43200,
@@ -18,6 +29,15 @@ AGENTPERF_V2 = ScenarioSpec(
     default_trajectory_start_max_ratio=1.0,
     require_cache_bust=CacheBustTarget.FIRST_TURN_PREFIX,
     run_checks=True,
+    model_settings_dir="agentperf_v2_models",
+    # The recording sets what is sent and when; the submitter sets the user count and where to send it.
+    fixed_run_shape=True,
+    # Reply length and the cap checks compare with the recording's counts, which a server made.
+    require_server_token_count=True,
+    # The recorded requests are chat requests.
+    allowed_endpoint_types=("chat",),
+    # A server may need a switch to reason as the recording did; every other field is the dataset's or pinned.
+    allowed_extra_inputs=("chat_template_kwargs",),
     system_idle_gap_cap_seconds=0.0,
     loop=LoopRules(
         burn_in_seconds=0,

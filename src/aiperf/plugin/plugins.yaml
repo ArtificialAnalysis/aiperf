@@ -2241,7 +2241,7 @@ public_dataset_loader:
       AgentPerf v2 coding agent sessions, hosted on HuggingFace as
       ArtificialAnalysis/agentperf-v2, one file per model and side.
       Usage: --scenario agentperf-v2 --public-dataset agentperf_v2
-      --hf-subset glm-5.3-flash/public
+      --hf-subset kimi-k3.1-pro/sets
     metadata:
       hf_dataset_name: ArtificialAnalysis/agentperf-v2
 

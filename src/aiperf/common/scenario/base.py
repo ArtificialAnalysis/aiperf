@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from pydantic import ConfigDict, Field, PositiveFloat
@@ -50,6 +51,57 @@ class LoopRules(AIPerfBaseModel):
     longest_pass_seconds: float = Field(
         gt=0, description="Longest loop time one lane may have to replay."
     )
+
+    rung_hours: float | None = Field(
+        default=None,
+        gt=0,
+        description="When set, the loop is the dataset's rung of this length: the set whose end is nearest it. "
+        "set_hours and longest_pass_seconds then play no part.",
+    )
+
+    def for_run(
+        self,
+        *,
+        users: int,
+        rung_hours: float | None,
+        set_hours: float | None,
+        longest_pass_seconds: float | None,
+        measure_wait_cap_seconds: float | None,
+    ) -> LoopRules:
+        """The rules for one run.
+
+        The dataset's rung for this user count is the loop, where the dataset names one. The two loop settings
+        (AIPERF_LOOP_SET_HOURS, AIPERF_LOOP_LONGEST_PASS_SECONDS) decide it for a dataset that names none.
+
+        Raises:
+            ValueError: a loop setting differs from the dataset's rung, which earlier asked for another rung.
+        """
+        updates: dict[str, Any] = {}
+        if measure_wait_cap_seconds is not None:
+            updates["measure_wait_cap_seconds"] = measure_wait_cap_seconds
+        if rung_hours is None:
+            if set_hours is not None:
+                updates["set_hours"] = (set_hours,)
+            if longest_pass_seconds is not None:
+                updates["longest_pass_seconds"] = longest_pass_seconds
+            return self.model_copy(update=updates)
+
+        # What the two settings had to be, worked out by hand, before the rung was read from the dataset.
+        rung_pass_seconds = math.ceil(rung_hours * 3600 / users) + 1
+        for name, given, derived in (
+            ("AIPERF_LOOP_SET_HOURS", set_hours, rung_hours),
+            (
+                "AIPERF_LOOP_LONGEST_PASS_SECONDS",
+                longest_pass_seconds,
+                rung_pass_seconds,
+            ),
+        ):
+            if given is not None and not math.isclose(given, derived, rel_tol=1e-6):
+                raise ValueError(
+                    f"{name}={given} differs from the {derived} the dataset's rungs.json gives for {users} "
+                    f"users. Remove the setting: the rung is now read from the dataset."
+                )
+        return self.model_copy(update=updates | {"rung_hours": rung_hours})
 
 
 class ScenarioSpec(AIPerfBaseModel):
@@ -137,7 +189,8 @@ class ScenarioSpec(AIPerfBaseModel):
     inter_turn_delay_cap_seconds: float | None = Field(
         default=None,
         ge=0,
-        description="Hard ceiling for trace inter-turn delays in seconds. None disables.",
+        description="Hard ceiling for trace inter-turn delays in seconds. None disables. With "
+        "forbid_inter_turn_delay_cap, it is the scenario's own and a run may set no other.",
     )
     trace_idle_gap_cap_seconds: float | None = Field(
         default=None,
@@ -171,6 +224,21 @@ class ScenarioSpec(AIPerfBaseModel):
             "each trace's original inter-turn timing."
         ),
     )
+    invalidating_settings: tuple[str, ...] = Field(
+        default=(),
+        description="Environment settings that shape the run: when it stops, what it sends, or how it is graded. "
+        "A run that changes one from its default still runs, as an invalid submission.",
+    )
+    fixed_run_shape: bool = Field(
+        default=False,
+        description="Refuse settings that change what the scenario sends or when: a system prompt, request "
+        "cancellation, a warmup phase, a concurrency ramp, and a request or session count.",
+    )
+    require_server_token_count: bool = Field(
+        default=False,
+        description="Require --use-server-token-count: the scenario's figures and checks compare replies with token "
+        "counts a server recorded, so a count by the client's own tokenizer does not fit them.",
+    )
     loop: LoopRules | None = Field(
         default=None,
         description="Space lanes evenly on one loop of the dataset's sessions, and "
@@ -188,6 +256,22 @@ class ScenarioSpec(AIPerfBaseModel):
         default=False,
         description="Run the end-of-run checks; a failed check stamps "
         "submission_valid=false.",
+    )
+    allowed_extra_inputs: tuple[str, ...] | None = Field(
+        default=None,
+        description="When set, the only request fields --extra-inputs may hold, besides the model's pinned sampling "
+        "fields. The scenario and its dataset set every other field, such as how long each reply may run. None "
+        "allows any field.",
+    )
+    allowed_endpoint_types: tuple[str, ...] = Field(
+        default=(),
+        description="When not empty, the only endpoint types the scenario runs on. Another type names its request "
+        "fields differently, which the rules on extra inputs would not cover.",
+    )
+    model_settings_dir: str | None = Field(
+        default=None,
+        description="Folder, beside the scenario modules, of one settings file per model. When set, a model's "
+        "sampling fields are sent on every request, and a run of a model with no file is not a valid submission.",
     )
 
 

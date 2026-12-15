@@ -178,6 +178,11 @@ class OSLMismatchCountMetric(BaseAggregateCounterMetric[int]):
         Returns:
             1 if token diff > min(requested * pct_threshold, max_token_threshold), 0 otherwise
         """
+        info = record.request.request_info
+        if info is not None and info.lane is not None:
+            # A loop scenario replays recorded turns: max_tokens caps a reply, and no reply is meant to reach it.
+            raise NoMetricValue("max_tokens is a cap here, not a length to reach.")
+
         pct_threshold = Environment.METRICS.OSL_MISMATCH_PCT_THRESHOLD
         max_token_threshold = Environment.METRICS.OSL_MISMATCH_MAX_TOKEN_THRESHOLD
 

@@ -22,6 +22,11 @@ from aiperf.common.models.dataset_models import (
     ThinkTimeSpec,
     Turn,
 )
+from aiperf.common.scenario.model_settings import (
+    differs_from_pinned,
+    run_model_settings,
+)
+from aiperf.common.scenario.registry import SCENARIOS
 from aiperf.common.validators.orchestrator_v1 import validate_for_orchestrator_v1
 from aiperf.dataset.loader._dag_jsonl_helpers import (
     DagLoadError,
@@ -65,6 +70,10 @@ def _resolve_delay_cap_seconds(run: BenchmarkRun | None) -> float | None:
         if isinstance(ds, FileDataset) and ds.inter_turn_delay_cap_seconds is not None:
             return ds.inter_turn_delay_cap_seconds
     return None
+
+
+_CAP_FIELDS = frozenset({"max_tokens", "max_completion_tokens"})
+"""Request fields that cap a reply's length, by either name."""
 
 
 class DagJsonlLoader(BaseFileLoader):
@@ -135,7 +144,30 @@ class DagJsonlLoader(BaseFileLoader):
             self.filename = str(filename)
             cap_seconds = None
         self._path = Path(filename)
-        self._delay_cap_tracker = DelayCapTracker(cap_seconds=cap_seconds)
+        scenario = SCENARIOS.get(
+            getattr(self.run and self.run.cfg, "scenario", None) or ""
+        )
+        if cap_seconds is None and scenario is not None:
+            # The scenario's own cap: a published dataset's config carries none for the loader to read.
+            cap_seconds = scenario.inter_turn_delay_cap_seconds
+        self._delay_cap_tracker = DelayCapTracker(
+            cap_seconds=cap_seconds,
+            cap_forbidden=bool(scenario and scenario.forbid_inter_turn_delay_cap),
+        )
+        settings = run_model_settings(self.run)
+        self._pinned_fields: dict[str, Any] = (
+            dict(settings.sampling) if settings else {}
+        )
+        # What --extra-inputs holds besides the pinned fields, such as chat_template_kwargs.
+        run_extra = getattr(getattr(self.run and self.run.cfg, "endpoint", None), "extra", None)  # fmt: skip
+        self._run_extra_fields: set[str] = (
+            set(run_extra) - set(self._pinned_fields)
+            if isinstance(run_extra, dict)
+            else set()
+        )
+        self._warned_fields: set[str] = set()
+        self._max_output_tokens = settings.max_output_tokens if settings else None
+        self._warned_of_cap = False
         self._conversations: dict[str, Conversation] = {}
         # Per-session, per-turn list of normalized DagFork objects. Bare-string
         # entries normalize to DagFork(child=s, background=False) at parse time.
@@ -398,17 +430,82 @@ class DagJsonlLoader(BaseFileLoader):
             seen.add(child)
         return list(children)
 
+    def _turn_extra(self, t: DagTurn) -> dict[str, Any] | None:
+        """A turn's extra request fields, less any the run pins.
+
+        A turn's fields are merged over the run's on the wire, so a pinned field left on a turn would replace the
+        pinned value on every such request.
+        """
+        if t.extra is None:
+            return None
+        extra = dict(t.extra)
+        for field in self._pinned_fields.keys() & extra.keys():
+            given = extra.pop(field)
+            pinned = self._pinned_fields[field]
+            if differs_from_pinned(given, pinned) and field not in self._warned_fields:
+                self._warned_fields.add(field)
+                self.warning(
+                    f"The dataset sets {field}={given!r} on a turn, but the model's settings pin {pinned!r}; "
+                    f"the turn's value is dropped."
+                )
+        # A turn's field replaces the run's whole value for it, so a switch passed with --extra-inputs is not sent.
+        for field in self._run_extra_fields & extra.keys():
+            if field not in self._warned_fields:
+                self._warned_fields.add(field)
+                self.warning(
+                    f"The dataset sets {field} on its turns, so the value passed with --extra-inputs is not "
+                    f"sent on them: the recording's {field}={extra[field]!r} is."
+                )
+        if self._max_output_tokens is not None:
+            # A cap among a turn's extra fields would replace the turn's own on the wire, unheld and unrecorded.
+            for field in _CAP_FIELDS & extra.keys():
+                given = extra.pop(field)
+                if field not in self._warned_fields:
+                    self._warned_fields.add(field)
+                    self.warning(
+                        f"The dataset sets {field}={given!r} among a turn's extra fields; the turn's max_tokens "
+                        "is its cap, so the field is dropped."
+                    )
+        return extra
+
+    def _capped(self, max_tokens: int | None) -> int | None:
+        """A turn's output cap, held to the most the model's settings allow.
+
+        The dataset sets each turn's cap. A turn that asks for more than the top of the cap formula is sent with
+        the settings' cap.
+
+        Raises:
+            DagLoadError: a turn names no cap. The largest cap is four times the usual one, so sending it for
+                every such turn would change the run's replies; a dataset for a model with pinned settings states
+                each turn's cap.
+        """
+        cap = self._max_output_tokens
+        if cap is None or (max_tokens is not None and max_tokens <= cap):
+            return max_tokens
+        if max_tokens is None:
+            raise DagLoadError(
+                f"The dataset has a turn with no max_tokens, and the model's settings pin the most a turn may ask "
+                f"for ({cap}). State each turn's max_tokens in the dataset."
+            )
+        if not self._warned_of_cap:
+            self._warned_of_cap = True
+            self.warning(
+                f"The dataset has a turn with max_tokens {max_tokens}, but the model's settings allow at most "
+                f"{cap}; such turns are sent with {cap}."
+            )
+        return cap
+
     def _build_turn(self, t: DagTurn) -> Turn:
         has_recorded_tokens = t.input_tokens is not None or t.output_tokens is not None
         return Turn(
             raw_messages=list(t.messages),
             raw_tools=list(t.tools) if t.tools is not None else None,
             model=t.model,
-            max_tokens=t.max_tokens,
+            max_tokens=self._capped(t.max_tokens),
             recorded_tokens=RecordedTokens(input=t.input_tokens, output=t.output_tokens)
             if has_recorded_tokens
             else None,
-            extra_body=dict(t.extra) if t.extra is not None else None,
+            extra_body=self._turn_extra(t),
             delay=self._delay_cap_tracker.clamp(t.delay),
             timestamp=t.timestamp,
         )

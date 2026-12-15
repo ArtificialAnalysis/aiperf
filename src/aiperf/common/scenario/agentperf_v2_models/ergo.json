@@ -1,0 +1,23 @@
+{
+  "model": "ergo",
+  "max_output_tokens": 131072,
+  "sampling": {
+    "temperature": 1.0,
+    "top_p": 0.99,
+    "top_k": -1,
+    "min_p": 0.0,
+    "presence_penalty": 0.0,
+    "frequency_penalty": 0.0,
+    "repetition_penalty": 1.0
+  },
+  "sampling_also_accepted": {
+    "top_k": [
+      0
+    ]
+  },
+  "chat_template_kwargs_accepted": [
+    {
+      "enable_thinking": true
+    }
+  ]
+}
