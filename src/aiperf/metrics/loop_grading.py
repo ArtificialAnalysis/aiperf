@@ -692,7 +692,9 @@ def check_cache_misses(
     """
     sent: dict[tuple[int | None, str | None, int], int] = {}
     follow_ons = misses = 0
-    reported = replies = False
+    replies = False
+    # Some SGLang builds leave the count out when it is zero: once a reply has carried one, none means zero.
+    reported = any(row.cached_tokens is not None for row in rows if not row.failed)
     for row in sorted(rows, key=lambda row: (row.start_ns, row.end_ns)):
         if row.failed or row.turn_index is None:
             continue
@@ -703,12 +705,9 @@ def check_cache_misses(
         if not counted:
             continue
         replies = True
-        if row.cached_tokens is None:
-            continue
-        reported = True
         if previous and row.recorded_input and row.recorded_input >= previous:
             follow_ons += 1
-            misses += row.cached_tokens < previous / 2
+            misses += (row.cached_tokens or 0) < previous / 2
     if replies and not reported:
         detail = "The server reported no cached tokens, so its cache cannot be checked."
         return _graded("cache_misses", None, levels, unit="%", detail=detail, missing=NOT_REPORTED)  # fmt: skip

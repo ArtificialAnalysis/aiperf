@@ -1377,6 +1377,18 @@ def test_check_cache_misses_turn_after_a_failed_one_is_no_follow_on_turn() -> No
     assert check.status == NOT_APPLICABLE
 
 
+def test_check_cache_misses_count_left_out_by_a_server_that_gives_it_is_a_count_of_zero() -> (
+    None
+):
+    # As an SGLang build does: the turn that found nothing in the cache carries no count at all.
+    cached = [None, 10_000, None, 30_000]
+    rows = [turn(i, cached=c, prompt=10_000 * (i + 1)) for i, c in enumerate(cached)]
+
+    check = check_cache_misses(rows, None, CACHE_LEVELS)
+
+    assert status_and_value(check) == (WARN, approx(100 / 3))
+
+
 def test_check_cache_misses_server_that_reports_no_cached_tokens_is_not_reported() -> (
     None
 ):
