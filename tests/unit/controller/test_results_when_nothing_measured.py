@@ -8,6 +8,7 @@ import pytest
 from pytest import param
 
 from aiperf.common.models import ProcessRecordsResult
+from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
 from aiperf.common.models.record_models import MetricResult, ProfileResults
 from aiperf.common.models.run_check_models import RunStop
 from aiperf.controller.system_controller import SystemController
@@ -21,6 +22,7 @@ def results(
     stopped_by: str | None = None,
     cancelled: bool = False,
     failed: int = 0,
+    window: bool = False,
 ) -> ProcessRecordsResult:
     """What the records manager hands the controller at the end of a run."""
     return ProcessRecordsResult(
@@ -32,6 +34,12 @@ def results(
             was_cancelled=cancelled,
             error_request_count=failed,
             run_stop=RunStop(reason=stopped_by, detail="Why.") if stopped_by else None,
+            loop_run=LoopRun(
+                lanes=16,
+                window=MeasuringWindow(start_ns=0, end_ns=1_000_000, ended_by="time"),
+            )
+            if window
+            else None,
         )
     )
 
@@ -53,6 +61,8 @@ FAILED_TO_PROCESS = ProcessRecordsResult(
         # The controller cancels a run when a service it needs fails: that error is the outcome.
         param(results(cancelled=True), False, False, id="cancelled-for-a-failure-before-any-request-was-measured"),
         param(results(), False, False, id="ended-with-nothing-measured-and-no-stop"),
+        # Every user passed its slice before measuring started: the hour's figures are on all traffic.
+        param(results(window=True), False, True, id="measured-an-hour-with-no-request-in-a-slice"),
         param(None, True, False, id="interrupted-and-the-records-manager-sent-no-results"),
         param(FAILED_TO_PROCESS, True, False, id="interrupted-and-the-records-could-not-be-processed"),
     ],

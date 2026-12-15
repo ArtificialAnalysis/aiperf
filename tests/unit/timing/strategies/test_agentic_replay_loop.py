@@ -811,6 +811,41 @@ async def test_finish_lane_if_done_every_slice_finished_in_the_margin_stops_a_ru
     assert strategy.loop_slice_times().loop_run.window is None
 
 
+@pytest.mark.asyncio
+async def test_finish_lane_if_done_slices_all_sent_before_measuring_stop_a_run_that_measures_slices() -> (
+    None
+):
+    # The last slice turn went out in the margin and came back after it: measuring had started, with nothing left
+    # to measure. Ended by its slices, such a run would read as valid on a window of seconds.
+    rules = HELD_START.model_copy(update={"measure_margin_seconds": 600.0})
+    strategy = with_first_replies_back(rules)
+    assert strategy._measuring() is False
+    strategy.early_slice_turns = 8
+    strategy._end_margin()
+    strategy.lanes_scheduled_past.update({0, 1})
+
+    strategy.finish_lane_if_done(0)
+    strategy.finish_lane_if_done(1)
+
+    assert strategy.run_stop.reason == "nothing_measured"
+
+
+@pytest.mark.asyncio
+async def test_finish_lane_if_done_every_slice_finished_before_the_first_replies_keeps_a_set_time_run_sending() -> (
+    None
+):
+    rules = HELD_START.model_copy(update={"measure_for_seconds": 3600.0})
+    strategy = make_loop_strategy(lanes=2, rules=rules)
+    strategy.phase_started_at = time.monotonic()
+    strategy.lanes_scheduled_past.update({0, 1})
+
+    strategy.finish_lane_if_done(0)
+    strategy.finish_lane_if_done(1)
+
+    assert strategy.measuring_ended is None
+    strategy.lifecycle.finish_loop.assert_not_called()
+
+
 def test_finish_lane_if_done_every_slice_finished_with_no_margin_ends_the_run_by_its_slices() -> (
     None
 ):
