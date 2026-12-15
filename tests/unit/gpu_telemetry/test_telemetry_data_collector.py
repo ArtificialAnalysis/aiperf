@@ -669,3 +669,30 @@ class TestDataProcessingEdgeCases:
         assert scaled["unscaled_metric"] == 999.0
         # Scaled metric should remain unchanged (power has factor 1.0)
         assert scaled["nvidia_power_usage"] == 100.0
+
+
+class TestExporterWithoutModelOrUuidLabels:
+    """An exporter may write DCGM metric names with only some of DCGM's labels."""
+
+    def test_reading_with_no_model_name_label_is_kept(self) -> None:
+        # What AA's exporter writes on an AMD box: the labels are gpu and UUID.
+        data = (
+            'DCGM_FI_DEV_POWER_USAGE{gpu="0",UUID="GPU-aaaa"} 412.5\n'
+            'DCGM_FI_DEV_GPU_UTIL{gpu="0",UUID="GPU-aaaa"} 97\n'
+            'DCGM_FI_DEV_POWER_USAGE{gpu="1",UUID="GPU-bbbb"} 398.0\n'
+        )
+        collector = DCGMTelemetryCollector("http://localhost:9401/metrics")
+
+        records = collector._parse_metrics_to_records(data)
+
+        assert [r.gpu_model_name for r in records] == ["unknown", "unknown"]
+        assert [r.gpu_uuid for r in records] == ["GPU-aaaa", "GPU-bbbb"]
+        assert records[0].telemetry_data.nvidia_power_usage == 412.5
+
+    def test_reading_with_no_uuid_label_gets_one_from_the_gpus_index(self) -> None:
+        data = 'DCGM_FI_DEV_POWER_USAGE{gpu="3",modelName="B200"} 400.0\n'
+        collector = DCGMTelemetryCollector("http://localhost:9401/metrics")
+
+        records = collector._parse_metrics_to_records(data)
+
+        assert [(r.gpu_uuid, r.gpu_model_name) for r in records] == [("gpu-3", "B200")]

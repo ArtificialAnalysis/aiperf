@@ -150,8 +150,10 @@ class DCGMTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
                     if gpu_index not in gpu_metadata:
                         gpu_metadata[gpu_index] = GpuMetadata(
                             gpu_index=gpu_index,
-                            gpu_model_name=labels.get("modelName"),
-                            gpu_uuid=labels.get("UUID"),
+                            # Not every exporter writes these two labels. Without a stand-in the reading
+                            # is refused, and with it every GPU's power and utilisation.
+                            gpu_model_name=labels.get("modelName") or "unknown",
+                            gpu_uuid=labels.get("UUID") or f"gpu-{gpu_index}",
                             pci_bus_id=labels.get("pci_bus_id"),
                             device=labels.get("device"),
                             hostname=labels.get("Hostname"),

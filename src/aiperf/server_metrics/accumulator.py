@@ -524,6 +524,7 @@ class ServerMetricsAccumulator(BaseMetricsProcessor):
                     time_filter,
                     labels=metric_key.labels_dict,
                     slice_duration=slice_duration,
+                    metric_name=metric_key.name,
                 )
 
                 if series_stats is None:
@@ -706,6 +707,7 @@ class ServerMetricsAccumulator(BaseMetricsProcessor):
                     time_filter,
                     labels=metric_key.labels_dict,
                     slice_duration=slice_duration,
+                    metric_name=metric_key.name,
                 )
                 if series_stats is None:
                     continue

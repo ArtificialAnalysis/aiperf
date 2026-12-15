@@ -33,6 +33,9 @@ dependencies = [
   # --input-file datasets (incl. SPEED-Bench) don't need it.
   "datasets>=3.0; platform_system != 'Windows' or platform_machine != 'ARM64'",
   "huggingface-hub>=0.34.0,<2.0",
+  # huggingface-hub 1.x builds its `hf` command on typer and click together. typer 0.26 dropped click, and with it
+  # every `hf` command ends in a traceback and exit code 1 after doing its work.
+  "typer>=0.20.0,<0.26",
   "jinja2~=3.1.5", # NOTE: Versions prior to 3.1.5 have vuln exploits
   "jmespath~=1.0.1",
   "kaleido~=1.2.0",

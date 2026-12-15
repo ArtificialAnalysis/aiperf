@@ -98,10 +98,27 @@ if TYPE_CHECKING:
     from aiperf.config.resolution.plan import BenchmarkRun
 
 
+# An interrupt that comes again this soon is the first one arriving twice, not a second request.
+_SAME_INTERRUPT_SECONDS = 1.0
+
 _PRE_BENCHMARK_STATES = frozenset(
     {SystemState.INITIALIZING, SystemState.CONFIGURING, SystemState.READY}
 )
 """States in which no benchmark result can legitimately have been produced yet."""
+
+
+def _still_closing(service_id: str) -> str:
+    """What to say of a peer that has not answered PROFILE_COMPLETE in the time a command may take.
+
+    A peer answers once it has closed its part of the run. After a long run, or on a server with many metric
+    series, that takes longer than a command may: it is slow, not lost, and the run waits for its results.
+    """
+    return (
+        f"PROFILE_COMPLETE relay to '{service_id}': no answer in "
+        f"{Environment.SERVICE.COMMAND_RESPONSE_TIMEOUT:g} s. The service is still closing its part of the run, "
+        "which takes longer after a long run or with many metric series. The run waits for its results: do not "
+        "stop the client."
+    )
 
 
 class SystemController(
@@ -162,6 +179,7 @@ class SystemController(
             warn_accuracy_temperature()
 
         self._was_cancelled = False
+        self._interrupted_at: float | None = None
         # List of required service types, in no particular order
         # These are services that must be running before the system controller can start profiling
         self.required_services: dict[ServiceTypeT, int] = {
@@ -1191,6 +1209,9 @@ class SystemController(
         ``command_error_details``) rather than on message text, which is not
         stable across pyzmq and libzmq versions.
         """
+        if cmd == CommandType.PROFILE_COMPLETE and error.type == "TimeoutError":
+            self.warning(_still_closing(service_id))
+            return
         info = self.service_manager.service_id_map.get(service_id)
         is_optional = (
             info is not None
@@ -1655,6 +1676,16 @@ class SystemController(
             sig: The signal number received
         """
         if self._was_cancelled:
+            # A launcher such as `uv run` passes on an interrupt that its child has been sent already, so one
+            # interrupt to the process group arrives twice, a fraction of a second apart. Taken for a second
+            # request, it would kill the run before its results were written.
+            first = self._interrupted_at
+            if first is not None and time.monotonic() - first < _SAME_INTERRUPT_SECONDS:
+                self.warning(
+                    f"Signal {sig} came again within {_SAME_INTERRUPT_SECONDS:g} s of the first and is taken "
+                    f"for the same interrupt. Send it again to force quit."
+                )
+                return
             # SECOND Ctrl+C - Force quit immediately
             self._print_force_quit_warning()
             self.warning(f"Force quit requested (signal {sig})")
@@ -1662,6 +1693,7 @@ class SystemController(
             return
 
         # FIRST Ctrl+C - Graceful cancel with warning
+        self._interrupted_at = time.monotonic()
         self._print_cancel_warning()
         self.warning(f"Graceful shutdown requested (signal {sig})")
         await self._cancel_profiling()
