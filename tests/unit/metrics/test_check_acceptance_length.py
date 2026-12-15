@@ -4,7 +4,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from aiperf.common.constants import NANOS_PER_SECOND
 from aiperf.common.enums import RunCheckStatus
+from aiperf.common.models.server_metrics_models import (
+    CounterMetricData,
+    CounterSeries,
+    CounterStats,
+)
 from aiperf.metrics.run_checks import check_acceptance_length
 
 
@@ -19,9 +25,13 @@ def test_check_acceptance_length_per_request_length_is_ok() -> None:
 URL = "http://server:8000/metrics"
 
 
-def collected(*names: str) -> SimpleNamespace:
-    """What the run gathered from one endpoint: only the names matter here."""
-    return SimpleNamespace(endpoint_summaries={URL: SimpleNamespace(metrics=dict.fromkeys(names))})  # fmt: skip
+END_NS = 4_000 * NANOS_PER_SECOND
+
+
+def collected(*names: str, stopped_s: float = 1) -> SimpleNamespace:
+    """What the run gathered from one endpoint, last read ``stopped_s`` before the run's end."""
+    info = SimpleNamespace(last_fetch_ns=END_NS - stopped_s * NANOS_PER_SECOND)
+    return SimpleNamespace(end_ns=END_NS, endpoint_summaries={URL: SimpleNamespace(metrics=dict.fromkeys(names), info=info)})  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -53,3 +63,41 @@ def test_check_acceptance_length_declared_run_says_so() -> None:
 
     assert check.status == RunCheckStatus.NOT_REPORTED
     assert "Declared with --server-cannot-report." in check.detail
+
+
+def with_drafts(stopped_s: float) -> SimpleNamespace:
+    """vLLM's counters of a run that accepted 1.5 tokens for each draft."""
+    results = collected("vllm:generation_tokens", stopped_s=stopped_s)
+    for name, total in (("accepted_tokens", 30.0), ("drafts", 20.0)):
+        series = CounterSeries(labels={}, stats=CounterStats(total=total))
+        metric = CounterMetricData(description="", series=[series])
+        results.endpoint_summaries[URL].metrics[f"vllm:spec_decode_num_{name}"] = metric
+    return results
+
+
+@pytest.mark.parametrize(("stopped_s", "status"), [(10, RunCheckStatus.OK), (600, RunCheckStatus.NOT_REPORTED)])  # fmt: skip
+def test_check_acceptance_length_from_metrics_that_stopped_is_given_and_flagged(
+    stopped_s: float, status: RunCheckStatus
+) -> None:
+    check = check_acceptance_length(with_drafts(stopped_s), None, endpoints_configured=[URL], endpoints_reachable=[URL])  # fmt: skip
+
+    assert (check.status, check.value) == (status, 2.5)
+    assert ("stopped answering 600 s before the run ended" in check.detail) is (stopped_s == 600)  # fmt: skip
+
+
+def test_check_acceptance_length_metrics_that_stopped_flag_a_server_that_gave_none() -> (
+    None
+):
+    results = collected("vllm:generation_tokens", stopped_s=600)
+
+    check = check_acceptance_length(results, None, endpoints_configured=[URL], endpoints_reachable=[URL])  # fmt: skip
+
+    assert check.status == RunCheckStatus.NOT_REPORTED
+
+
+def test_check_acceptance_length_carried_by_the_replies_needs_no_metrics() -> None:
+    results = collected("vllm:generation_tokens", stopped_s=600)
+
+    check = check_acceptance_length(results, 2.5, endpoints_configured=[URL], endpoints_reachable=[URL])  # fmt: skip
+
+    assert check.status == RunCheckStatus.OK
