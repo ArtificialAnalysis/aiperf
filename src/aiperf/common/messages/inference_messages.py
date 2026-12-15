@@ -9,6 +9,7 @@ from aiperf.common.enums import MessageType, MetricValueTypeT
 from aiperf.common.messages.service_messages import BaseServiceMessage
 from aiperf.common.models import ErrorDetails, RecordData, RequestRecord
 from aiperf.common.models.record_models import MetricRecordMetadata, MetricResult
+from aiperf.common.models.run_check_models import CappedReply
 from aiperf.common.models.spec_decode_models import SpecDecodeAcceptanceRecord
 from aiperf.common.models.trace_models import BaseTraceData
 from aiperf.common.types import MessageTypeT, MetricTagT
@@ -54,6 +55,11 @@ class MetricRecordsData(RecordData):
     )
     error: ErrorDetails | None = Field(
         default=None, description="The error details if the request failed."
+    )
+    capped_reply: CappedReply | None = Field(
+        default=None,
+        description="Set when the reply reached max_tokens in a scenario that runs "
+        "checks, so the records manager can export and count capped replies.",
     )
 
     @field_validator("trace_data", mode="before")

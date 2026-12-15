@@ -18,7 +18,13 @@ from aiperf.common.constants import NANOS_PER_SECOND
 from aiperf.common.enums import CreditPhase, RunCheckStatus
 from aiperf.common.exceptions import PostProcessorDisabled
 from aiperf.common.finite import is_finite_value
-from aiperf.common.models.run_check_models import RunCheck
+from aiperf.common.models.record_models import reply_capped
+from aiperf.common.models.run_check_models import (
+    CutOffIn,
+    LengthSummary,
+    RunCheck,
+    RunDiagnostics,
+)
 from aiperf.common.models.server_metrics_models import (
     CounterMetricData,
     GaugeMetricData,
@@ -28,7 +34,7 @@ from aiperf.post_processors.base_metrics_processor import BaseMetricsProcessor
 
 if TYPE_CHECKING:
     from aiperf.common.messages import MetricRecordsData
-    from aiperf.common.models import DatasetMetadata, MetricResult
+    from aiperf.common.models import MetricResult
     from aiperf.common.models.loop_slice_times import LoopSliceTimes
     from aiperf.common.models.server_metrics_models import ServerMetricsResults
     from aiperf.config.resolution.plan import BenchmarkRun
@@ -73,23 +79,14 @@ class RunChecksAccumulator(BaseMetricsProcessor):
         if scenario is None or not get_scenario(scenario).run_checks:
             raise PostProcessorDisabled("The scenario runs no checks.")
         super().__init__(run=run, **kwargs)
-        self.recorded_tokens: dict[tuple[str, int], tuple[int | None, int | None]] = {}
         self.measured_window_ns: tuple[int, int] | None = None
         self.totals: Counter[str] = Counter()
         self.measured_starts_ns: list[int] = []
         # (first token ns, end ns, output tokens) for every successful reply
         self.decode_spans: list[tuple[float, float, float]] = []
-
-    def on_dataset_configured(self, metadata: DatasetMetadata) -> None:
-        self.recorded_tokens = {
-            (conversation.conversation_id, index): (
-                turn.recorded_tokens.output,
-                turn.recorded_tokens.input,
-            )
-            for conversation in metadata.conversations
-            for index, turn in enumerate(conversation.turns)
-            if turn.recorded_tokens
-        }
+        # (replay, recorded) output tokens for measured replies with a recorded reply
+        self.length_pairs: list[tuple[float, float]] = []
+        self.capped_cut_off_in: Counter[CutOffIn] = Counter()
 
     def set_loop_slice_times(self, times: LoopSliceTimes) -> None:
         self.measured_window_ns = times.measured_window_ns
@@ -119,27 +116,33 @@ class RunChecksAccumulator(BaseMetricsProcessor):
         self.measured_starts_ns.append(metadata.request_start_ns)
         totals["replies"] += 1
         totals["output_tokens"] += output_tokens
-        max_tokens = metrics.get("requested_osl")
-        if max_tokens is not None and output_tokens >= max_tokens:
+        max_tokens = metadata.reply_end.max_tokens
+        recorded = metadata.recorded_tokens
+        recorded_output = recorded and recorded.output
+        if reply_capped(output_tokens, max_tokens, metadata.reply_end.finish_reason):
             totals["capped_replies"] += 1
             totals["capped_tokens"] += output_tokens
             totals["looping_replies"] += metrics.get("capped_reply_compression", 0) > 80
+            totals["capped_where_recording_reached_cap"] += (
+                max_tokens is not None and (recorded_output or 0) >= max_tokens
+            )
+            if record.capped_reply is not None:
+                self.capped_cut_off_in[record.capped_reply.cut_off_in] += 1
         latency_ns = metrics.get("request_latency")
         if latency_ns is not None:
             request_ns = metadata.request_end_ns - metadata.request_start_ns
             totals["request_ns"] += request_ns
             totals["after_last_content_ns"] += max(0, request_ns - latency_ns)
 
-        recorded_output, recorded_input = self.recorded_tokens.get(
-            (metadata.conversation_id, metadata.turn_index), (None, None)
-        )
         if recorded_output:
             totals["compared_output_tokens"] += output_tokens
             # A recorded reply can exceed this turn's max_tokens.
             totals["recorded_output_tokens"] += min(
                 recorded_output, max_tokens or recorded_output
             )
+            self.length_pairs.append((output_tokens, recorded_output))
         prompt_tokens = metrics.get("usage_prompt_tokens")
+        recorded_input = recorded and recorded.input
         if recorded_input and prompt_tokens is not None:
             totals["served_prompt_tokens"] += prompt_tokens
             totals["recorded_prompt_tokens"] += recorded_input
@@ -220,6 +223,32 @@ class RunChecksAccumulator(BaseMetricsProcessor):
         )
         checks.insert(4, throughput_check)
         return checks
+
+    def run_diagnostics(self) -> RunDiagnostics:
+        lengths = np.array(self.length_pairs, dtype=np.float64).reshape(-1, 2)
+        compared = len(lengths)
+        return RunDiagnostics(
+            replies_compared=compared,
+            replay_lengths=summarize_lengths(lengths[:, 0]) if compared else None,
+            recorded_lengths=summarize_lengths(lengths[:, 1]) if compared else None,
+            capped_replies=self.totals["capped_replies"],
+            capped_where_recording_reached_cap=self.totals[
+                "capped_where_recording_reached_cap"
+            ],
+            capped_cut_off_in=dict(self.capped_cut_off_in),
+        )
+
+
+def summarize_lengths(lengths: np.ndarray) -> LengthSummary:
+    """Percentiles of reply lengths and the shares of long replies."""
+    p50, p90, p99 = np.percentile(lengths, [50, 90, 99])
+    return LengthSummary(
+        p50=float(p50),
+        p90=float(p90),
+        p99=float(p99),
+        share_at_least_2048_pct=100 * float(np.mean(lengths >= 2048)),
+        share_at_least_4096_pct=100 * float(np.mean(lengths >= 4096)),
+    )
 
 
 def check_acceptance_length(

@@ -246,8 +246,9 @@ class InferenceClient(AIPerfLifecycleMixin):
     ) -> RequestRecord:
         """Enrich a RequestRecord with the original request info.
 
-        The hoisted metric inputs ``max_tokens``, ``audio_duration_seconds``,
-        and ``scheduled_send_ms`` live only on the originating turn — they are
+        The hoisted metric inputs ``max_tokens``, the recorded token counts,
+        ``audio_duration_seconds``, and ``scheduled_send_ms`` live only on the
+        originating turn — they are
         NOT ``RecordContext`` fields on ``request_info`` and so are not copied
         by the downcast in ``_enrich_request_record``. Populate them explicitly
         so the record processor (``osl_mismatch`` / ``audio_duration`` /
@@ -265,6 +266,9 @@ class InferenceClient(AIPerfLifecycleMixin):
 
         if record.request_info is not None:
             record.request_info.max_tokens = last_turn.max_tokens if last_turn else None
+            record.request_info.recorded_tokens = (
+                last_turn.recorded_tokens if last_turn else None
+            )
             record.request_info.audio_duration_seconds = (
                 first_turn.audio_duration_seconds if first_turn else None
             )
