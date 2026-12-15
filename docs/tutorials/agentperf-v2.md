@@ -187,7 +187,8 @@ reach 866,671 at 512 users. SGLang on a box of eight B200s logged
 `context_len=1048576` and `max_total_num_tokens=369920`, and refused every prompt over 369,913 tokens, which is under
 the longest prompts of the 16-user rung: it needed more room for its cache, not a longer context. A request the
 server refuses as too long is a failed request. Its session goes on, so every later turn that is also too long is
-sent, refused and counted as failed too, and a run with more than 1% of its requests failed is invalid.
+sent, refused and counted as failed too. One such refusal makes the run invalid (`length_refusals`): every request
+of the published datasets fits the model's context, so a refusal means the server cannot hold the workload.
 
 Set the server's HTTP keep-alive above the pauses between a user's turns. aiperf reuses a connection that has been
 idle for up to 300 seconds, and the recorded pauses are often longer than a few seconds. A server that closes idle
@@ -251,7 +252,7 @@ or more than 2 × `N` if that is larger; or more than half of the requests that 
 least 20 ending, or 2 × `N` if that is larger. Either must have held for 10 seconds. Requests that reach
 `--request-timeout-seconds` count as failed. Requests that aiperf cancels when it stops a run are not counted, and
 neither is a request refused as too long for the context once the server has answered any request: that server is
-alive, and the refusal counts against the 1% limit instead.
+alive, and the refusal makes the run invalid by `length_refusals` instead.
 
 A server that is gone for a second or two does not stop a run: the requests it failed count against the 1% limit like
 any others. After a failed request, that user's next request waits until at least 1 second after the failure, and
@@ -385,8 +386,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   means the run reached `--benchmark-duration`, or a request or session count, before measuring was whole; aiperf
   still exits with code 0 for it.
 - `context_overflow_rate_exceeded` in `metadata.submission_invalid_reasons` means the server refused more than 1% of
-  the run's requests as too long for its context. Those are failed requests too, so it usually comes with
-  `run_check_failed:failed_requests`: one fault, named twice.
+  the run's requests as too long for its context. One refusal already fails `length_refusals`, so this reason
+  comes beside `run_check_failed:length_refusals` and, above 1%, `run_check_failed:failed_requests`.
 - `profile_export.jsonl` keeps every request that ended, failed ones included. A request that aiperf cancelled when
   it stopped the run has no row. Requests with `outside_slice: true` were sent for load, or before measuring started:
   they are in the all-traffic speed, the throughput and the run checks, and not in the slice figures. Measured requests carry `slice_lane`. Every request
@@ -476,6 +477,7 @@ its users' own slices well and the rest of the hour differently would otherwise 
 | `reasoning_share` | Reasoning tokens as a share of output tokens, by the server's count, over the replies. A model that reasons, served with reasoning off or not told apart from its answer, reads near 0. | – | < 10% |
 | `tool_call_share` | Replies that ended in a tool call, by the server's `finish_reason`, as a share of all replies. About 97 in 100 do in the published recordings. A server with no parser for the model's tool calls returns them as text and reads 0. | < 90% | < 50% |
 | `failed_requests` | Share of requests that failed, overflowed the context, or succeeded with no token count, measured or not. A request that aiperf cancels when it stops a run writes no row, so it is not in the share. | > 0.5%, or any success with no token count | > 1% |
+| `length_refusals` | Requests the server refused as too long for its context, measured or not. Check the server's context length and the room in its cache (see [Running a point](#running-a-point)). | – | any |
 | `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops, counting only the time that user had a request waiting: the recorded pauses between its requests are left out, so a request the server refuses at once is not a long wait. A request refused as too long for the context counts as a user's first reply. When the longest wait is of a request that got no first token, the detail says how many of that user's requests in a row it runs over: such a wait is their time added up, not one request's. A reply that fails after its first token has waited only until that token. The detail gives the output tokens of the reply after the longest wait, and its time from first token to end. A reply of 256 tokens or more that came faster than 5,000 tokens/s, as in `burst_delivery`, arrived whole: the server had generated it before sending anything. The detail then gives the time it takes to write that reply at the run's own speed. Where that accounts for the wait, an engine build that streams such replies would not show it; where the wait is much longer, writing does not explain the rest. It is graded the same. | > 5 minutes | > 10 minutes |
 | `completion` | Users who completed no request that was in flight inside the measuring window. A reply sent while measuring and still coming when it stops is left to finish, and counts. | – | any |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | not reported | – |

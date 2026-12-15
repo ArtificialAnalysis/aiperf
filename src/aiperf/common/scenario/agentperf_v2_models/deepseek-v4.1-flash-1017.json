@@ -60,6 +60,9 @@
       "flag_above": 0.5,
       "invalid_above": 1
     },
+    "length_refusals": {
+      "invalid_above": 0
+    },
     "first_token_wait": {
       "flag_above": 300,
       "invalid_above": 600

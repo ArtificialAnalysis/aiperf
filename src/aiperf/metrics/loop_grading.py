@@ -63,6 +63,7 @@ DEFAULT_LEVELS: dict[str, CheckLevels] = {
     "time_after_last_content": CheckLevels(flag_above=2, invalid_above=10),
     "prompt_vs_recorded": CheckLevels(flag_below=-1, flag_above=1, invalid_below=-3, invalid_above=3),
     "failed_requests": CheckLevels(flag_above=0.5, invalid_above=1),
+    "length_refusals": CheckLevels(invalid_above=0),
     "first_token_wait": WAIT_LEVELS,
     "burst_delivery": CheckLevels(flag_above=10, invalid_above=50),
     # Only a model known to reason has a floor: its settings file states it.
@@ -634,6 +635,23 @@ def check_failed_requests(requests: list[RequestRow], levels: CheckLevels) -> Ru
     return check
 
 
+def check_length_refusals(requests: list[RequestRow], levels: CheckLevels) -> RunCheck:
+    """Requests the server refused as too long for its context, measured or not.
+
+    Every request of a published dataset fits the model's context, so one refusal means the server cannot hold
+    the workload. Refusing its longest requests also lets a server read faster on the rest.
+    """
+    if not requests:
+        return _graded("length_refusals", None, levels, unit=" requests", detail="No request ended.")  # fmt: skip
+    refused = sum(row.context_overflow for row in requests)
+    detail = (
+        f"{refused:,.0f} of {len(requests):,.0f} requests were refused as too long for the server's context."
+        if refused
+        else "No request was refused as too long for the server's context."
+    )
+    return _graded("length_refusals", refused, levels, unit=" requests", detail=detail)  # fmt: skip
+
+
 def check_burst_delivery(
     replies: list[RequestRow], levels: CheckLevels, noun: str = SLICE_REPLIES
 ) -> RunCheck:
@@ -934,6 +952,7 @@ def request_checks(
     return [
         *checks,
         check_failed_requests(rows, levels["failed_requests"]),
+        check_length_refusals(rows, levels["length_refusals"]),
         check_first_token_wait(
             waits, levels["first_token_wait"], tokens_per_second=_writing_speed(rows)
         ),

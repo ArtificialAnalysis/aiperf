@@ -1262,6 +1262,44 @@ def test_request_checks_requests_sent_for_load_count_only_as_requests() -> None:
     assert checks["failed_requests"].value == approx(100 / 3)
 
 
+def test_request_checks_one_request_refused_as_too_long_makes_the_run_invalid() -> None:
+    # Under the 0.5% at which failed requests flag, and far under the 1% at which they fail.
+    rows = [reply(100, recorded_output=100) for _ in range(999)]
+    rows.append(replace(reply(failed=True), context_overflow=True))
+
+    checks = {
+        check.name: check
+        for check in request_checks(rows, None, DEFAULT_LEVELS, waits=None)
+    }
+
+    assert status_and_value(checks["length_refusals"]) == (FAIL, 1)
+    assert "1 of 1,000 requests were refused" in checks["length_refusals"].detail
+    assert checks["failed_requests"].status == OK
+
+
+def test_request_checks_request_that_failed_another_way_is_no_length_refusal() -> None:
+    rows = [reply(100, recorded_output=100), reply(failed=True)]
+
+    checks = {
+        check.name: check
+        for check in request_checks(rows, None, DEFAULT_LEVELS, waits=None)
+    }
+
+    assert status_and_value(checks["length_refusals"]) == (OK, 0)
+
+
+def test_request_checks_length_refusal_sent_past_a_slice_counts() -> None:
+    window = MeasuringWindow(start_ns=0, end_ns=1000 * S, ended_by="time")
+    rows = [
+        reply(100, start_s=10, end_s=20, recorded_output=100),
+        replace(reply(failed=True, start_s=30, end_s=31, measured=False), context_overflow=True),
+    ]  # fmt: skip
+
+    verdict = {check.name: check for check in request_checks(rows, LoopRun(lanes=1, window=window), DEFAULT_LEVELS, waits=None)}  # fmt: skip
+
+    assert verdict["length_refusals"].status == FAIL
+
+
 def test_request_checks_request_the_client_cancelled_is_a_failed_request() -> None:
     # Only --request-cancellation-rate writes such a row, and its error marks it failed.
     rows = [reply(100, recorded_output=100), reply(failed=True)]
@@ -1507,6 +1545,7 @@ def test_score_export_reads_the_requests_file(tmp_path: Path) -> None:
         "reasoning_share",
         "tool_call_share",
         "failed_requests",
+        "length_refusals",
         "first_token_wait",
         "completion",
     ]
