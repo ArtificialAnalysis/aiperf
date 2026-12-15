@@ -57,6 +57,7 @@ from aiperf.common.enums import (
     VideoFormat,
     VideoSynthType,
 )
+from aiperf.common.server_reports import ServerReport
 from aiperf.config.artifacts import OutputDefaults
 from aiperf.config.base import BaseConfig
 from aiperf.config.cli_parameter import CLIParameter, Groups
@@ -2419,6 +2420,22 @@ class CLIConfig(BaseConfig):
         ),
         CLIParameter(name=("--unsafe-override",), group=Groups.SCENARIO),
     ] = False
+
+    server_cannot_report: Annotated[
+        list[ServerReport] | None,
+        Field(
+            default=None,
+            description="What the server cannot report, of: metrics, cached_tokens, reasoning_tokens, prompt_tokens, "
+            "finish_reasons. A scenario that needs one then starts and stays valid with a flag instead of being "
+            "refused or failed; a submission has to say why. No-op without --scenario.",
+        ),
+        BeforeValidator(parse_str_or_list),
+        CLIParameter(
+            name=("--server-cannot-report",),
+            consume_multiple=True,
+            group=Groups.SCENARIO,
+        ),
+    ] = None
 
     ##############################################################################
     # Warmup

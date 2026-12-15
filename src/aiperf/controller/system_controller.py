@@ -67,6 +67,7 @@ from aiperf.common.results_markers import (
     write_processing_marker,
     write_ready_marker,
 )
+from aiperf.common.server_reports import why_metrics_cannot_be_used
 from aiperf.common.service_registry import ServiceRegistry
 from aiperf.common.types import ServiceTypeT
 from aiperf.config.artifacts import OutputDefaults
@@ -294,6 +295,8 @@ class SystemController(
         self._telemetry_endpoints_reachable: list[str] = []
         self._server_metrics_endpoints_configured: list[str] = []
         self._server_metrics_endpoints_reachable: list[str] = []
+        self._server_metrics_status: ServerMetricsStatusMessage | None = None
+        self._server_metrics_status_arrived = asyncio.Event()
         self._init_control_router()
         self.debug("System Controller created")
 
@@ -570,6 +573,7 @@ class SystemController(
         await self._profile_configure_all_services()
         await self._set_system_state(SystemState.READY)
         self.info("AIPerf System is CONFIGURED")
+        await self._verify_engine_metrics_readable()
         await self._verify_pods_healthy()
         await self._wait_for_dispatchable_worker_pods()
         if isinstance(self.service_manager, KubernetesServiceManagerProtocol):
@@ -584,6 +588,51 @@ class SystemController(
         # the startup states so an earlier, deliberately ignored readiness
         # notification cannot strand the controller.
         await self._check_and_trigger_shutdown()
+
+    async def _verify_engine_metrics_readable(self) -> None:
+        """Refuse to send anything when the scenario needs the serving engine's own metrics and they cannot be read.
+
+        Found out here it costs a minute; found out from the verdict it costs the run. With --unsafe-override the
+        run goes on as an invalid submission. One that declares the server cannot give them goes on and is flagged.
+        """
+        from aiperf.common.scenario.registry import SCENARIOS
+
+        cfg = self.run.cfg
+        scenario = SCENARIOS.get(cfg.scenario or "")
+        if (
+            scenario is None
+            or not scenario.require_engine_metrics
+            or "metrics" in cfg.server_cannot_report
+        ):
+            return
+        # Sent while the services were configured, so it is here or about to be. A message that was lost says
+        # nothing of the server: the run goes on, and is flagged at its end.
+        try:
+            await asyncio.wait_for(self._server_metrics_status_arrived.wait(), 30)
+        except TimeoutError:
+            self.warning("Server metrics: no word on whether they can be read")
+            return
+        status = self._server_metrics_status
+        async with self.try_operation_or_stop("Read the server's metrics"):
+            problem = why_metrics_cannot_be_used(
+                collected=bool(status.endpoints_configured),
+                engine_series_found=status.engine_series_found,
+                given_unreachable=status.given_unreachable,
+            )
+            if problem is None:
+                return
+            message = (
+                f"Scenario {cfg.scenario!r} needs the serving engine's own metrics, and {problem}. Pass "
+                "--server-metrics with the engine's own address, one for each server behind a router. If the engine "
+                "has no metrics to give, pass --server-cannot-report metrics, and say why in the submission."
+            )
+            if not cfg.unsafe_override:
+                raise ValueError(message)
+            self.warning(f"{message} Going on, as --unsafe-override asks.")
+            outcome = self.run.resolved.scenario_outcome
+            if outcome is not None:
+                outcome.submission_valid = False
+                outcome.submission_invalid_reasons.append("engine_metrics_not_read")
 
     async def _verify_pods_healthy(self) -> None:
         """Gate PROFILE_START on worker-pod health.
@@ -1070,6 +1119,8 @@ class SystemController(
 
         self._server_metrics_endpoints_configured = message.endpoints_configured
         self._server_metrics_endpoints_reachable = message.endpoints_reachable
+        self._server_metrics_status = message
+        self._server_metrics_status_arrived.set()
 
         if not message.enabled:
             self._result_join_coordinator.unregister(
@@ -2475,6 +2526,8 @@ class SystemController(
                     per_request and per_request.avg,
                     endpoints_configured=self._server_metrics_endpoints_configured,
                     endpoints_reachable=self._server_metrics_endpoints_reachable,
+                    engine_series_found=self._server_metrics_status is not None
+                    and self._server_metrics_status.engine_series_found,
                 )
             )
 

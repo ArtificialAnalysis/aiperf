@@ -88,6 +88,7 @@ def _unwrap(annotation: Any) -> Any:
 # (the magic-list flags), or types whose contents must parse. Without these
 # the fields would report as undrivable and go untested.
 FIELD_PROBE_VALUES: dict[str, list[Any]] = {
+    "server_cannot_report": [["metrics"], ["cached_tokens"]],
     "request_count": [2, 3],
     "concurrency": [2, 3],
     "num_users": [2, 3],

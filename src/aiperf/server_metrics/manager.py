@@ -40,6 +40,7 @@ from aiperf.common.models import (
     ServerMetricsRecord,
 )
 from aiperf.common.redact import redact_url
+from aiperf.common.server_reports import holds_engine_series
 from aiperf.common.types import PhaseKind
 from aiperf.credit.messages import (
     CreditPhaseCompleteMessage,
@@ -205,10 +206,12 @@ class ServerMetricsManager(BaselineCollectorMixin, BaseComponentService):
         )
 
         # Add user-specified URLs if provided
+        self._given_endpoints: list[str] = []
         user_urls = self.run.cfg.server_metrics.urls
         if user_urls:
             for url in user_urls:
                 normalized_url = normalize_metrics_endpoint_url(url)
+                self._given_endpoints.append(normalized_url)
                 if normalized_url not in self._server_metrics_endpoints:
                     self._server_metrics_endpoints.append(normalized_url)
 
@@ -321,6 +324,9 @@ class ServerMetricsManager(BaselineCollectorMixin, BaseComponentService):
                 self.error(f"Server Metrics: Exception testing {endpoint_url}: {e}")
 
         reachable_endpoints = [redact_url(u) for u in self._collectors]
+        given_unreachable = [
+            redact_url(u) for u in self._given_endpoints if u not in self._collectors
+        ]
 
         if not self._collectors:
             # Server metrics manager shutdown occurs in _on_start_profiling to prevent hang
@@ -331,8 +337,12 @@ class ServerMetricsManager(BaselineCollectorMixin, BaseComponentService):
                     redact_url(u) for u in self._server_metrics_endpoints
                 ],
                 endpoints_reachable=[],
+                given_unreachable=given_unreachable,
             )
             return
+
+        pages = [await c.read_page() for c in self._collectors.values()]
+        engine_series_found = any(holds_engine_series(page or "") for page in pages)
 
         # Capture baseline metrics before profiling starts
         self.info("Server Metrics: Capturing baseline metrics...")
@@ -357,6 +367,8 @@ class ServerMetricsManager(BaselineCollectorMixin, BaseComponentService):
                 redact_url(u) for u in self._server_metrics_endpoints
             ],
             endpoints_reachable=reachable_endpoints,
+            engine_series_found=engine_series_found,
+            given_unreachable=given_unreachable,
         )
 
     async def _merge_discovered_endpoints(self) -> None:
@@ -1064,6 +1076,9 @@ class ServerMetricsManager(BaselineCollectorMixin, BaseComponentService):
         reason: str | None = None,
         endpoints_configured: list[str] | None = None,
         endpoints_reachable: list[str] | None = None,
+        *,
+        engine_series_found: bool = False,
+        given_unreachable: list[str] | None = None,
     ) -> None:
         """Send server metrics status message to SystemController.
 
@@ -1076,6 +1091,8 @@ class ServerMetricsManager(BaselineCollectorMixin, BaseComponentService):
             reason: Optional human-readable reason for status (e.g., "no Prometheus endpoints reachable")
             endpoints_configured: List of Prometheus endpoint URLs configured
             endpoints_reachable: List of Prometheus endpoint URLs that are accessible
+            engine_series_found: Whether one of them gave a series of the serving engine itself
+            given_unreachable: Endpoints the user gave that did not answer
         """
         try:
             status_message = ServerMetricsStatusMessage(
@@ -1084,6 +1101,8 @@ class ServerMetricsManager(BaselineCollectorMixin, BaseComponentService):
                 reason=reason,
                 endpoints_configured=endpoints_configured or [],
                 endpoints_reachable=endpoints_reachable or [],
+                engine_series_found=engine_series_found,
+                given_unreachable=given_unreachable or [],
             )
 
             await self.publish(status_message)

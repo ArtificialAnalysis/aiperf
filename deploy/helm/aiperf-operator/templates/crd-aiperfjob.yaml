@@ -812,6 +812,18 @@ spec:
                     description: Convert scenario lock errors to warnings; stamps submission_valid=false in the resolved scenario
                       outcome. No-op without ``scenario``. Plain data; consumed by the ScenarioResolver.
                     default: false
+                  serverCannotReport:
+                    type: array
+                    description: What the server is declared unable to report. A scenario that needs one flags the run for
+                      it instead of refusing or failing it. No-op without ``scenario``.
+                    items:
+                      type: string
+                      enum:
+                      - metrics
+                      - cached_tokens
+                      - reasoning_tokens
+                      - prompt_tokens
+                      - finish_reasons
                 required:
                 - endpoint
                 x-kubernetes-validations: []

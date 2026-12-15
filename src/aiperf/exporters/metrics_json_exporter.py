@@ -240,6 +240,7 @@ class MetricsJsonExporter(MetricsBaseExporter):
             run_metadata["changed_settings"] = changed_settings(
                 scenario=SCENARIOS.get(scenario_name)
             )
+            run_metadata["server_cannot_report"] = list(self._run.cfg.server_cannot_report)  # fmt: skip
 
         run_metadata.update(self._model_settings_metadata())
 

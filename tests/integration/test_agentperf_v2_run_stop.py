@@ -67,6 +67,7 @@ async def test_first_reply_cap_writes_invalid_result_with_reason(
                 --custom-dataset-type dag_jsonl
                 --model test-model
                 --url {server.url}
+                --server-metrics {server.url}/vllm/metrics
                 --endpoint-type chat
                 --streaming
                 --use-server-token-count
@@ -114,6 +115,7 @@ async def test_dead_server_stops_run_and_writes_invalid_result_with_reason(
                 --custom-dataset-type dag_jsonl
                 --model test-model
                 --url {server.url}
+                --server-metrics {server.url}/vllm/metrics
                 --endpoint-type chat
                 --streaming
                 --use-server-token-count

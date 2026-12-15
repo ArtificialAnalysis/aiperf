@@ -36,3 +36,11 @@ def test_check_acceptance_length_none_is_a_flag_only_when_the_metrics_were_not_r
 
     assert check.status == status
     assert "should report one" in check.detail
+
+
+def test_check_acceptance_length_metrics_that_are_not_the_engines_are_a_flag() -> None:
+    # As behind Dynamo: its own page was read, while the engine used speculative decoding unseen.
+    check = check_acceptance_length(None, None, endpoints_configured=[URL], endpoints_reachable=[URL], engine_series_found=False)  # fmt: skip
+
+    assert check.status == RunCheckStatus.NOT_REPORTED
+    assert "none of the serving engine's own series" in check.detail
