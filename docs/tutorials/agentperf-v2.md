@@ -204,7 +204,7 @@ server that admits fewer passes every check and reads slower, since time in its 
 
 With a router or proxy in front of the server, give aiperf the router's address as `--url`. aiperf also reads the
 server's metrics from that address. A router that serves none, as SGLang's does not, leaves the run without them:
-the log says `Server metrics disabled`, and `acceptance_length` reads not reported. Pass
+the log says `Server metrics disabled`, and `acceptance_length` has no value. Pass
 `--server-metrics <the server's own address>` to read them from the server. A router also has its own time limit for
 a request, 1,800 seconds by default on vllm-router: raise it above `--request-timeout-seconds`. A router that
 sends a failed request again hides the failure: the client then has a success with a long wait for its first token,
@@ -480,7 +480,7 @@ its users' own slices well and the rest of the hour differently would otherwise 
 | `length_refusals` | Requests the server refused as too long for its context, measured or not. Check the server's context length and the room in its cache (see [Running a point](#running-a-point)). | – | any |
 | `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. A request that gets no first token waits until its user's next one, or until sending stops, counting only the time that user had a request waiting: the recorded pauses between its requests are left out, so a request the server refuses at once is not a long wait. A request refused as too long for the context counts as a user's first reply. When the longest wait is of a request that got no first token, the detail says how many of that user's requests in a row it runs over: such a wait is their time added up, not one request's. A reply that fails after its first token has waited only until that token. The detail gives the output tokens of the reply after the longest wait, and its time from first token to end. A reply of 256 tokens or more that came faster than 5,000 tokens/s, as in `burst_delivery`, arrived whole: the server had generated it before sending anything. The detail then gives the time it takes to write that reply at the run's own speed. Where that accounts for the wait, an engine build that streams such replies would not show it; where the wait is much longer, writing does not explain the rest. It is graded the same. | > 5 minutes | > 10 minutes |
 | `completion` | Users who completed no request that was in flight inside the measuring window. A reply sent while measuring and still coming when it stops is left to finish, and counts. | – | any |
-| `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | not reported | – |
+| `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. It has no level: a server with no speculative decoding has none to report, and a submission says whether it uses any. | – | – |
 
 `run_checks_slice_requests` in the same file holds the turn-by-turn checks (`output_vs_recorded`, `replies_at_cap`,
 `output_in_capped_replies`, `looping_replies`, `time_after_last_content`, `prompt_vs_recorded`, `burst_delivery`,
@@ -516,7 +516,7 @@ states every level of a check it names. A settings file is checked when a run st
 sampling fields, and name only checks that exist.
 
 `output_vs_recorded` and `prompt_vs_recorded` need the recorded token counts on each turn (see below). When
-`acceptance_length` is not reported, its detail says whether no server metrics were collected, the metrics URL was
+`acceptance_length` has no value, its detail says whether no server metrics were collected, the metrics URL was
 unreachable, or the metrics had no acceptance-length series.
 
 Two outputs help explain a failed check:

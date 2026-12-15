@@ -73,6 +73,18 @@ def test_grade_healthy_run_is_a_valid_submission(
     assert verdict["pooled_speed"]["slice_requests"]["requests"] == 1
 
 
+def test_grade_run_flagged_for_reporting_no_acceptance_length_loses_that_flag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    checks = [stored_check("acceptance_length", RunCheckStatus.NOT_REPORTED)]
+    write_run(tmp_path, checks, [], rows=orjson.dumps(REPLY) + b"\n")
+
+    grade(tmp_path)
+
+    statuses = {check["name"]: check["status"] for check in graded(capsys)["run_checks"]}  # fmt: skip
+    assert statuses["acceptance_length"] == "not_applicable"
+
+
 def test_grade_carries_over_what_the_per_request_file_cannot_give(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

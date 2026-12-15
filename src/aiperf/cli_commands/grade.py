@@ -65,6 +65,18 @@ def _kept_if_not_graded_again(again: RunCheck, stored: RunCheck | None) -> RunCh
     return stored.model_copy(update={"detail": detail})
 
 
+def _carried_over(check: RunCheck) -> RunCheck:
+    """A check the run stored, by today's rule: a run that reported no acceptance length is not flagged for it."""
+    from aiperf.common.enums import RunCheckStatus
+
+    unreported = check.status == RunCheckStatus.NOT_REPORTED
+    if check.name != "acceptance_length" or not unreported:
+        return check
+    return check.model_copy(
+        update={"status": RunCheckStatus.NOT_APPLICABLE, "limits": "no level"}
+    )
+
+
 def _checks(score: LoopScore, results: JsonExportData) -> list[RunCheck] | None:
     """The run's checks: graded again from the records where the file supports it, else as the run left them. None
     for a run whose scenario runs no checks."""
@@ -84,7 +96,7 @@ def _checks(score: LoopScore, results: JsonExportData) -> list[RunCheck] | None:
     # A stored request_records failure is kept beside one found now: the two are made one check below.
     graded_again = {check.name for check in checks} - {"request_records"}
     checks += [
-        check
+        _carried_over(check)
         for name, check in stored.items()
         if name not in GRADED_FROM_RECORDS and name not in graded_again
     ]
