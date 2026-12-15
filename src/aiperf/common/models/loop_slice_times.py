@@ -13,7 +13,8 @@ class MeasuringWindow(AIPerfBaseModel):
     """When a loop run measured, as wall clock time.time_ns()."""
 
     start_ns: NonNegativeInt = Field(
-        description="When measuring started: every lane had had a successful first reply."
+        description="When measuring started: the scenario's margin after every lane had had a successful first "
+        "reply."
     )
     end_ns: NonNegativeInt = Field(description="When measuring ended.")
     ended_by: Literal["time", "slices", "stop", "cancel", "run_limit"] = Field(
@@ -30,6 +31,12 @@ class LoopRun(AIPerfBaseModel):
     window: MeasuringWindow | None = Field(
         default=None, description="None when measuring never started."
     )
+    first_replies_ns: NonNegativeInt | None = Field(
+        default=None,
+        description="When every lane had had a successful first reply, as wall clock time.time_ns(). Measuring "
+        "starts the scenario's margin after it. None when some lane never had one, and in an export from before "
+        "this was recorded.",
+    )
     idle_skips: list[tuple[NonNegativeInt, NonNegativeFloat]] = Field(
         default_factory=list,
         description="Each idle skip of the phase as (wall clock time.time_ns(), seconds skipped): time with no "
@@ -43,8 +50,8 @@ class LoopRun(AIPerfBaseModel):
     slice_turns_before_measuring: list[NonNegativeInt] | None = Field(
         default=None,
         description="Per lane, how many of its slice's turns went out before measuring started and so were not "
-        "measured: its first request, and any sent again because the first failed. A lane with every slice turn "
-        "among them has nothing left to measure.",
+        "measured: its first request, any sent again because the first failed, and those sent in the margin before "
+        "measuring. A lane with every slice turn among them has nothing left to measure.",
     )
 
 

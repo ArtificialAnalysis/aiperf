@@ -68,6 +68,13 @@ class LoopRules(AIPerfBaseModel):
         "successful first reply, then start measuring, so the uncached first requests have cleared the server before "
         "anything is measured. A lane whose first request fails sends its next request in its place.",
     )
+    measure_margin_seconds: float = Field(
+        default=0,
+        ge=0,
+        description="Wall time between every lane's first reply and the start of measuring. What is sent in it is "
+        "not measured: every lane sends its next request at once then, and a server may still be reading again the "
+        "histories it dropped during the held start. AIPERF_LOOP_MEASURE_MARGIN_SECONDS overrides it.",
+    )
     measure_for_seconds: float | None = Field(
         default=None,
         gt=0,
@@ -126,6 +133,7 @@ class LoopRules(AIPerfBaseModel):
         set_hours: float | None,
         longest_pass_seconds: float | None,
         measure_wait_cap_seconds: float | None,
+        measure_margin_seconds: float | None = None,
     ) -> LoopRules:
         """The rules for one run.
 
@@ -138,6 +146,8 @@ class LoopRules(AIPerfBaseModel):
         updates: dict[str, Any] = {}
         if measure_wait_cap_seconds is not None:
             updates["measure_wait_cap_seconds"] = measure_wait_cap_seconds
+        if measure_margin_seconds is not None:
+            updates["measure_margin_seconds"] = measure_margin_seconds
         if rung_hours is None:
             if set_hours is not None:
                 updates["set_hours"] = (set_hours,)

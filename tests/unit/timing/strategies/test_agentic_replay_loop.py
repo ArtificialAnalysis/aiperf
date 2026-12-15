@@ -720,6 +720,126 @@ def test_loop_slice_times_run_cancelled_after_its_limit_stopped_the_sending_is_e
     assert times.run_stop.reason == "run_limit"
 
 
+def with_first_replies_back(rules: LoopRules) -> AgenticReplayStrategy:
+    """A two-lane strategy whose lanes have both had their first reply."""
+    strategy = make_loop_strategy(lanes=2, rules=rules)
+    strategy.phase_started_at = time.monotonic()
+    strategy.dispatching_first_requests = False
+    return strategy
+
+
+@pytest.mark.asyncio
+async def test_measuring_with_a_margin_starts_by_itself_when_the_margin_has_passed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    timers: list[tuple[float, object]] = []
+    monkeypatch.setattr(
+        asyncio.get_running_loop(),
+        "call_later",
+        lambda delay, callback: timers.append((delay, callback)),
+    )
+    rules = HELD_START.model_copy(update={"measure_margin_seconds": 600.0})
+    strategy = with_first_replies_back(rules)
+
+    assert strategy._measuring() is False
+    first_replies_ns = strategy.loop_slice_times().loop_run.first_replies_ns
+    assert strategy.measuring_started_wall_ns is None
+    [(delay, end_margin)] = timers
+    assert delay == 600.0
+
+    # No turn goes out as the margin ends: its own timer starts the measuring.
+    end_margin()
+
+    assert strategy.measuring_started_wall_ns > first_replies_ns
+    assert strategy._measuring() is True
+
+
+@pytest.mark.asyncio
+async def test_mark_outside_slice_slice_turn_sent_in_the_margin_is_not_measured() -> (
+    None
+):
+    rules = HELD_START.model_copy(update={"measure_margin_seconds": 600.0})
+    strategy = with_first_replies_back(rules)
+    strategy._correlation_to_lane["lane-0-request"] = 0
+    turn = TurnToSend(
+        conversation_id="session-0",
+        x_correlation_id="lane-0-request",
+        turn_index=1,
+        num_turns=4,
+    )
+
+    sent = strategy._mark_outside_slice(turn)
+
+    assert sent.slice_lane is None
+    assert strategy.loop_slice_times().loop_run.slice_turns_before_measuring == [1, 0]
+
+
+@pytest.mark.asyncio
+async def test_finish_lane_if_done_every_slice_finished_in_the_margin_keeps_a_set_time_run_sending() -> (
+    None
+):
+    # Ended there, a run on a fast server would stop before it had measured anything.
+    rules = HELD_START.model_copy(
+        update={"measure_for_seconds": 3600.0, "measure_margin_seconds": 600.0}
+    )
+    strategy = with_first_replies_back(rules)
+    assert strategy._measuring() is False
+    strategy.lanes_scheduled_past.update({0, 1})
+
+    strategy.finish_lane_if_done(0)
+    strategy.finish_lane_if_done(1)
+
+    assert strategy.measuring_ended is None
+    strategy.lifecycle.finish_loop.assert_not_called()
+    strategy.credit_issuer.signal_sending_complete.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_finish_lane_if_done_every_slice_finished_in_the_margin_stops_a_run_that_measures_slices() -> (
+    None
+):
+    # Such a run ends with its slices. With none measured it would write no result, so it is stopped with a reason.
+    rules = HELD_START.model_copy(update={"measure_margin_seconds": 600.0})
+    strategy = with_first_replies_back(rules)
+    assert strategy._measuring() is False
+    strategy.lanes_scheduled_past.update({0, 1})
+
+    strategy.finish_lane_if_done(0)
+    strategy.finish_lane_if_done(1)
+
+    assert strategy.run_stop.reason == "nothing_measured"
+    assert strategy.loop_slice_times().loop_run.window is None
+
+
+def test_finish_lane_if_done_every_slice_finished_with_no_margin_ends_the_run_by_its_slices() -> (
+    None
+):
+    # A loop with no margin has none to wait out: the run measured, and ends as it did before there was one.
+    strategy = with_first_replies_back(HELD_START)
+    assert strategy._measuring() is True
+    strategy.lanes_scheduled_past.update({0, 1})
+
+    strategy.finish_lane_if_done(0)
+    strategy.finish_lane_if_done(1)
+
+    assert strategy.run_stop is None
+    assert strategy.loop_slice_times().loop_run.window.ended_by == "slices"
+
+
+@pytest.mark.asyncio
+async def test_measuring_margin_that_ends_after_sending_stopped_starts_no_measuring() -> (
+    None
+):
+    rules = HELD_START.model_copy(update={"measure_margin_seconds": 600.0})
+    strategy = with_first_replies_back(rules)
+    assert strategy._measuring() is False
+    strategy.lifecycle.is_sending_complete = True
+
+    strategy._end_margin()
+
+    assert strategy.measuring_started_wall_ns is None
+
+
 def test_measuring_first_replies_back_after_a_cancel_start_no_measuring() -> None:
     strategy = make_loop_strategy(lanes=2)
     strategy.loop_slice_times(cancelled=True)

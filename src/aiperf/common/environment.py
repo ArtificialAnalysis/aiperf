@@ -1027,6 +1027,11 @@ class _LoopSettings(BaseSettings):
         description="Longest wait for every lane's first reply before the run is stopped and written as an invalid "
         "submission. Replaces the scenario's.",
     )
+    MEASURE_MARGIN_SECONDS: float | None = Field(
+        default=None,
+        ge=0,
+        description="Wall time between every lane's first reply and the start of measuring. Replaces the scenario's.",
+    )
 
 
 class _MetricsSettings(BaseSettings):

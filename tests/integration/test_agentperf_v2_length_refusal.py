@@ -13,6 +13,13 @@ from aiohttp import web
 from tests.harness.utils import AIPerfCLI
 from tests.integration.test_agentperf_v2_run_stop import write_loop_dataset
 
+
+@pytest.fixture(autouse=True)
+def no_margin_before_measuring(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These runs last seconds: the scenario's 10 minutes before measuring would leave nothing measured."""
+    monkeypatch.setenv("AIPERF_LOOP_MEASURE_MARGIN_SECONDS", "0")
+
+
 # The server holds every prompt but these three, which follow one another in one session.
 TOO_LONG = ("turn 1.1", "turn 1.2", "turn 1.3")
 REFUSAL = {

@@ -41,6 +41,30 @@ def test_changed_settings_names_a_setting_with_its_value_and_default(
     }
 
 
+def test_changed_settings_gives_the_scenarios_margin_as_the_one_that_was_replaced(
+    no_aiperf_settings: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aiperf.common.scenario.registry import SCENARIOS
+
+    monkeypatch.setenv("AIPERF_LOOP_MEASURE_MARGIN_SECONDS", "0")
+
+    changed = changed_settings(_Environment(), SCENARIOS["agentperf-v2"])
+
+    assert changed == {
+        "AIPERF_LOOP_MEASURE_MARGIN_SECONDS": {"value": 0.0, "default": 600}
+    }
+
+
+def test_changed_settings_margin_set_to_the_scenarios_own_is_no_change(
+    no_aiperf_settings: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aiperf.common.scenario.registry import SCENARIOS
+
+    monkeypatch.setenv("AIPERF_LOOP_MEASURE_MARGIN_SECONDS", "600")
+
+    assert changed_settings(_Environment(), SCENARIOS["agentperf-v2"]) == {}
+
+
 def test_changed_settings_gives_the_scenarios_start_limit_as_the_one_that_was_replaced(
     no_aiperf_settings: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

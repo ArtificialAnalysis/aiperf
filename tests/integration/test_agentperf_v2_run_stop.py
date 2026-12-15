@@ -8,6 +8,12 @@ import pytest
 from tests.harness.utils import AIPerfCLI
 
 
+@pytest.fixture(autouse=True)
+def no_margin_before_measuring(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These runs last seconds: the scenario's 10 minutes before measuring would leave nothing measured."""
+    monkeypatch.setenv("AIPERF_LOOP_MEASURE_MARGIN_SECONDS", "0")
+
+
 def write_loop_dataset(
     path: Path, sessions: int = 4, turns: int = 3, first_turns_reach_cap: bool = False
 ) -> None:

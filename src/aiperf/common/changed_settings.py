@@ -16,7 +16,11 @@ _SECRET_ENDINGS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 _URL_LOGIN = re.compile(r"://[^/@\s]+@")
 
 
-_START_LIMIT = "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS"
+_REPLACES_THE_SCENARIOS = {
+    "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS": "measure_wait_cap_seconds",
+    "AIPERF_LOOP_MEASURE_MARGIN_SECONDS": "measure_margin_seconds",
+}
+"""Settings with no default of their own: each replaces this rule of the scenario's loop."""
 
 
 def changed_settings(
@@ -24,8 +28,9 @@ def changed_settings(
 ) -> dict[str, dict[str, Any]]:
     """Every setting whose value is not its default, by the name of its environment variable.
 
-    The limit on the start has no default of its own: it replaces the scenario's, so the scenario's is given as
-    its default. Without that a run that tripled the limit would read as one that brought a limit in.
+    The limit on the start and the margin before measuring have no default of their own: each replaces the
+    scenario's, so the scenario's is given as its default. Without that a run that tripled the limit would read as
+    one that brought a limit in.
 
     A run reads these from the environment and its command does not show them, so its results name them. The
     default is the value the setting has with nothing set, after its validators: one of them may set it by the
@@ -46,11 +51,13 @@ def changed_settings(
                     "default": _shown(name, default),
                 }
     loop = getattr(scenario, "loop", None)
-    if _START_LIMIT in changed and loop is not None:
-        if changed[_START_LIMIT]["value"] == loop.measure_wait_cap_seconds:
-            del changed[_START_LIMIT]
+    for name, rule in _REPLACES_THE_SCENARIOS.items():
+        if name not in changed or loop is None:
+            continue
+        if changed[name]["value"] == getattr(loop, rule):
+            del changed[name]
         else:
-            changed[_START_LIMIT]["default"] = loop.measure_wait_cap_seconds
+            changed[name]["default"] = getattr(loop, rule)
     return dict(sorted(changed.items()))
 
 

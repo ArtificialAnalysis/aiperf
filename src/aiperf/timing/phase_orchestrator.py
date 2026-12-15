@@ -252,6 +252,7 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
                     set_hours=settings.SET_HOURS,
                     longest_pass_seconds=settings.LONGEST_PASS_SECONDS,
                     measure_wait_cap_seconds=settings.MEASURE_WAIT_CAP_SECONDS,
+                    measure_margin_seconds=settings.MEASURE_MARGIN_SECONDS,
                 )
             self._conversation_source = TrajectorySource(
                 dataset_metadata=self._dataset_metadata,

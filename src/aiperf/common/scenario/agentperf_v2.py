@@ -17,6 +17,7 @@ AGENTPERF_V2 = ScenarioSpec(
     # Each moves a limit the run is held to, or changes what is sent after a failure or in a message.
     invalidating_settings=(
         "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS",
+        "AIPERF_LOOP_MEASURE_MARGIN_SECONDS",
         "AIPERF_AGENTX_CONTEXT_OVERFLOW_RATE_LIMIT",
         "AIPERF_AGENTX_CONTEXT_OVERFLOW_SUBSTRINGS",
         "AIPERF_ENDPOINT_FORCE_CONTENT_PARTS",
@@ -44,6 +45,7 @@ AGENTPERF_V2 = ScenarioSpec(
     loop=LoopRules(
         burn_in_seconds=0,
         measure_after_first_replies=True,
+        measure_margin_seconds=600,
         measure_for_seconds=3600,
         measure_for_from_users=16,
         measure_wait_cap_seconds=1800,

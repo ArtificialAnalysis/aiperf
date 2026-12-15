@@ -11,6 +11,12 @@ from tests.harness.utils import AIPerfCLI, AIPerfMockServer
 from tests.integration.test_agentperf_v2_run_stop import write_loop_dataset
 
 
+@pytest.fixture(autouse=True)
+def no_margin_before_measuring(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These runs last seconds: the scenario's 10 minutes before measuring would leave nothing measured."""
+    monkeypatch.setenv("AIPERF_LOOP_MEASURE_MARGIN_SECONDS", "0")
+
+
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(

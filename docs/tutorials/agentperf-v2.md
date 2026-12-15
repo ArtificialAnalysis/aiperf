@@ -234,8 +234,11 @@ lane.
 | Slice | Each user replays its slice. | Yes, while measuring |
 | Overrun | A user that finishes its slice keeps replaying, so load stays at `N` until the run stops. | In the all-traffic speed, the throughput and the run checks |
 
-Measuring starts when every user has had a successful first reply, and the requests held until then go out. A user
-whose first request fails sends its next request in its place, and measuring waits for that one. A first request the
+When every user has had a successful first reply, the requests held until then go out. Measuring starts 10 minutes
+after that. What is sent in those 10 minutes is not measured: every user sends its next request at once, and a
+server may still be reading again the histories it dropped during the start. The waits of those 10 minutes still
+count for `first_token_wait`. A user whose first request fails sends its next request in its place, and the 10
+minutes wait for that one. A first request the
 server refuses as too long for its context is not sent again in that way: the refusal counts as that user's first
 reply, and its later turns are measured. From 16 users,
 measuring stops 60 minutes later. No new requests go out after that, and the requests in flight finish and count,
@@ -271,8 +274,8 @@ Your server's and router's own time limits decide whether a slow start shows as 
 state them with each submission: for example a router's request timeout, or the timeouts between prefill and decode
 workers on a server that splits them.
 
-From 16 users, a run lasts 65 to 90 minutes on a server that keeps up: the first requests, 60 minutes of measuring,
-then the last replies. The start takes as long as the server needs to read every user's history, which is seconds at
+From 16 users, a run lasts 75 to 100 minutes on a server that keeps up: the first requests, 10 minutes before
+measuring, 60 minutes of measuring, then the last replies. The start takes as long as the server needs to read every user's history, which is seconds at
 1 user and minutes from 16: on one GB300 tray, 8 minutes at 16 users and 24 at 64. A start near 30 minutes, or
 first-token waits of many minutes, says the server has too many users. A 10-minute trial run may end before
 measuring starts. Below 16 users, a run lasts as long as its slices take. On real servers DeepSeek took 1 to 4 hours
@@ -374,7 +377,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   - It exits with code 0 whatever the verdict, so read `submission_valid` from its output.
 - `loop_run` in `profile_export_aiperf.json` holds what the figures need besides the per-request records: `lanes`, the
   number of users; `slice_turns`, how many of the loop's turns each user sends inside its slice, and
-  `slice_turns_before_measuring`, how many of those went out before measuring started; `window`, when measuring
+  `slice_turns_before_measuring`, how many of those went out before measuring started; `first_replies_ns`, when every
+  user had had its first reply; `window`, when measuring
   started and ended (`start_ns`, `end_ns`, as Unix time in nanoseconds) and what ended it (`ended_by`: `time`,
   `slices`, `stop`, `cancel` or `run_limit`); and `idle_skips`, each stretch of idle time the run skipped, as a time
   and the seconds skipped. The slices sum to one less than the rung's `rung_requests`: the turn on the seam where the
@@ -385,7 +389,9 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
     has a `loop_run` with no `window`, and none of those.
 - `run_stop` in `profile_export_aiperf.json` is present when the run was stopped before its end, with a `reason` and a
   `detail`. A stopped run is an invalid submission, with `run_stopped:<reason>` in
-  `metadata.submission_invalid_reasons`. The reasons are `first_reply_cap`, `dead_server` and `run_limit`. `run_limit`
+  `metadata.submission_invalid_reasons`. The reasons are `first_reply_cap`, `dead_server`, `nothing_measured` and
+  `run_limit`. `nothing_measured` means a run below 16 users finished every slice in the 10 minutes before
+  measuring, which the published datasets are too long for. `run_limit`
   means the run reached `--benchmark-duration`, or a request or session count, before measuring was whole; aiperf
   still exits with code 0 for it.
 - `context_overflow_rate_exceeded` in `metadata.submission_invalid_reasons` means the server refused more than 1% of
@@ -408,11 +414,13 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   whose settings the run was held to, the `file_sha256` of that settings file, the `sampling` values the run sent and
   `max_output_tokens`. `metadata.changed_settings` lists every `AIPERF_*` environment setting whose value was not its
   default, with the value and the default: the command does not show these. It is empty when none was changed, and the
-  end of the run prints the same list. A secret's value is masked. `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` has no
-  default of its own, so the scenario's limit, which it replaces, is given as its default.
-  - Five of these settings shape the run, and a run that changes one is not a valid submission. It still runs, with
+  end of the run prints the same list. A secret's value is masked. `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` and
+  `AIPERF_LOOP_MEASURE_MARGIN_SECONDS` have no default of their own, so the scenario's value, which each replaces, is
+  given as its default.
+  - Six of these settings shape the run, and a run that changes one is not a valid submission. It still runs, with
     `changed_setting:<name>` in `metadata.submission_invalid_reasons`. They are the limit on the start
-    (`AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS`); which errors count as a request too long for the context, and how
+    (`AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS`); the 10 minutes before measuring
+    (`AIPERF_LOOP_MEASURE_MARGIN_SECONDS`); which errors count as a request too long for the context, and how
     many a run may have (`AIPERF_AGENTX_CONTEXT_OVERFLOW_SUBSTRINGS`, `AIPERF_AGENTX_CONTEXT_OVERFLOW_RATE_LIMIT`);
     the form of each message's content (`AIPERF_ENDPOINT_FORCE_CONTENT_PARTS`); and what a failed subagent request
     stops (`AIPERF_DAG_FAIL_FAST`). The others, such as the connection, session cache and session header settings

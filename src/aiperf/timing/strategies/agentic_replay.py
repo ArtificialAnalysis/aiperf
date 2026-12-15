@@ -228,6 +228,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.lanes_retrying_first_request: set[int | None] = set()
         self.first_replies_refused = 0
         self.phase_started_at: float | None = None
+        self.first_replies_wall_ns: int | None = None
+        self._margin_passed = False
         self.measuring_started_at: float | None = None
         self.measuring_started_wall_ns: int | None = None
         self.measured_window_ns: tuple[int, int] | None = None
@@ -954,8 +956,9 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         return _struct_replace(turn, outside_slice=True, lane=lane)
 
     def _measuring(self) -> bool:
-        """Whether measuring has started: once every lane has had a successful first reply, where the loop asks for
-        that. Logs when it starts and, where the loop sets a time for a run this size, schedules the stop."""
+        """Whether measuring has started: the loop's margin after every lane has had a successful first reply, where
+        the loop asks for that. Logs when it starts and, where the loop sets a time for a run this size, schedules
+        the stop."""
         if self.measuring_started_at is not None:
             return True
         if (
@@ -967,9 +970,11 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         # A first reply that comes back after sending stopped starts no measuring: nothing is left to measure.
         if self.measuring_ended is not None or self.lifecycle.is_sending_complete:
             return False
+        rules = self.conversation_source.loop_rules
+        if self._in_margin(rules.measure_margin_seconds):
+            return False
         self.measuring_started_at = time.monotonic()
         self.measuring_started_wall_ns = self._stamp_ns()
-        rules = self.conversation_source.loop_rules
         if rules.measure_for_seconds is None:
             measuring_until = "until every slice is done"
         elif not self._measures_for_a_set_time():
@@ -984,6 +989,29 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             f"{measuring_until}"
         )
         return True
+
+    def _waiting_out_the_margin(self) -> bool:
+        """Whether every lane has had its first reply and the margin before measuring has not yet passed."""
+        return self.first_replies_wall_ns is not None and not self._margin_passed
+
+    def _in_margin(self, margin_seconds: float) -> bool:
+        """Whether the loop's margin after the first replies is still running. Starts it at the first call, which is
+        when every lane has had its first reply."""
+        if self.first_replies_wall_ns is None:
+            self.first_replies_wall_ns = self._stamp_ns()
+            # With no margin there is nothing to wait out.
+            self._margin_passed = margin_seconds <= 0
+            if not self._margin_passed:
+                self.info(
+                    f"Loop: measuring starts in {margin_seconds:.0f} s; what is sent until then is not measured"
+                )
+                asyncio.get_running_loop().call_later(margin_seconds, self._end_margin)
+        return not self._margin_passed
+
+    def _end_margin(self) -> None:
+        """Start measuring when the margin has passed, whether or not a turn goes out at that moment."""
+        self._margin_passed = True
+        self._measuring()
 
     def _measures_for_a_set_time(self) -> bool:
         """Whether the loop's rules set a measuring time for a run of this many users."""
@@ -1137,6 +1165,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             loop_run=LoopRun(
                 lanes=len(source.trajectories),
                 window=window,
+                first_replies_ns=self.first_replies_wall_ns,
                 idle_skips=self._idle_skips,
                 slice_turns=source.loop_slice_turns(),
                 slice_turns_before_measuring=[
@@ -1214,6 +1243,21 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                 self.info(
                     f"Loop: every lane has passed its slice; sending goes on, unmeasured, for the {left:.0f} s left of "
                     f"the measuring time"
+                )
+                return
+            if self._waiting_out_the_margin():
+                if self._measures_for_a_set_time():
+                    self.info(
+                        "Loop: every lane has passed its slice before measuring started; sending goes on, and the "
+                        "measuring time starts when the margin has passed"
+                    )
+                    return
+                # Ended as any other run, nothing measured would leave no result to write.
+                self.stop_run(
+                    "nothing_measured",
+                    "Loop: every lane finished its slice in the "
+                    f"{self.conversation_source.loop_rules.measure_margin_seconds:.0f} s before measuring starts, so "
+                    "nothing was measured; ending the run",
                 )
                 return
             self._end_measuring("slices")
