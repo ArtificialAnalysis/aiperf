@@ -112,7 +112,7 @@ no `rungs.json`.
 The other settings:
 
 - `--benchmark-duration 10800` stops the run after 3 hours at most. It is a time limit, not the length of the run: it
-  leaves room for the start, the 60 minutes of measuring, and the replies still coming when measuring stops. Below 16
+  leaves room for the start, the 10 minutes before measuring, the 60 minutes of measuring, and the replies still coming when measuring stops. Below 16
   users, pass `--benchmark-duration 43200`, 12 hours, in its place: a run that replays the whole rung can take more
   than 3 hours. Without the flag, the limit is 12 hours.
 - `--request-timeout-seconds 7200` fails a request that has run for 2 hours. That is longer than the 60 minutes of
@@ -239,15 +239,14 @@ after that. What is sent in those 10 minutes is not measured: every user sends i
 server may still be reading again the histories it dropped during the start. The waits of those 10 minutes still
 count for `first_token_wait`. A user whose first request fails sends its next request in its place, and the 10
 minutes wait for that one. A first request the
-server refuses as too long for its context is not sent again in that way: the refusal counts as that user's first
-reply, and its later turns are measured. From 16 users,
+server refuses as too long for its context is not sent again in that way: the refusal counts as that user's first reply, and the run is already invalid by `length_refusals`. From 16 users,
 measuring stops 60 minutes later. No new requests go out after that, and the requests in flight finish and count,
 unless one reaches `--request-timeout-seconds` first. The quick start's 7,200 is longer than the measuring time, so a
 request sent as measuring begins can finish after it stops; with 3,600 it would fail as a timeout at that moment. If
 a slice is longer than the measuring time, only its first part is measured. If every user finishes its slice sooner,
 they all go on replaying until the 60 minutes are up: the figures on slice requests do not change after that, and the
 all-traffic figures and the throughput cover the whole 60 minutes.
-Below 16 users there is no 60-minute stop: every user replays its whole slice, so the run measures the whole rung. If
+Below 16 users there is no 60-minute stop: every user replays its whole slice, so the run measures the whole rung, apart from what is sent before measuring starts. If
 some user has still not had a successful first reply 30 minutes into the run, the run stops: its results are written as
 an invalid submission, and aiperf exits with code 1. `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` raises that limit, to
 study a server that starts slowly. A run that changed it is not a valid submission, however it ends.
@@ -277,10 +276,9 @@ workers on a server that splits them.
 From 16 users, a run lasts 75 to 100 minutes on a server that keeps up: the first requests, 10 minutes before
 measuring, 60 minutes of measuring, then the last replies. The start takes as long as the server needs to read every user's history, which is seconds at
 1 user and minutes from 16: on one GB300 tray, 8 minutes at 16 users and 24 at 64. A start near 30 minutes, or
-first-token waits of many minutes, says the server has too many users. A 10-minute trial run may end before
-measuring starts. Below 16 users, a run lasts as long as its slices take. On real servers DeepSeek took 1 to 4 hours
+first-token waits of many minutes, says the server has too many users. A trial run needs `--benchmark-duration 1500` or more: a 10-minute one ends before measuring starts, and one a little longer can fail `completion` as well, because a user in a recorded pause completes nothing in a window of a few minutes. Below 16 users, a run lasts as long as its slices take. On real servers DeepSeek took 1 to 4 hours
 at 1 user, 1 to 2 hours at 4, and 50 to 80 minutes at 8. Kimi took about 5 hours at 1 user and over 3 hours at 4. From 9 to
-15 users a run replays the rung of 16 whole, in slices of nearly 2 hours of recorded time, so allow more than at 8.
+15 users a run replays the rung of 16 whole, in slices of 1.5 to 2.6 hours of recorded time against 1.4 at 8, so allow up to twice as long as at 8.
 
 Fewer users replay a shorter loop. `sets.dag.jsonl` starts with the shortest rung's sessions, and each longer rung adds
 sessions to the one before. The longest rung holds every session, and for some models a second copy of each, whose first
@@ -405,7 +403,7 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   sent with and the server's `finish_reason`, and `recorded_tokens`, the recorded prompt and reply token counts of
   its turn.
 - A request that overflowed the server's context is in `profile_export.jsonl` with `context_overflow_skip: true` and
-  its error. It counts in the `failed_requests` check and the overflow rate, which is taken over every request the run
+  its error. It counts in the `failed_requests` check, the `length_refusals` check, which one refusal fails, and the overflow rate, which is taken over every request the run
   sent. Its waiting counts in pooled speed, as
   any failed request's does, and it is in no latency or token figure.
 - `profile_export_aiperf.json` names exactly what ran. `metadata.dataset` gives the file, the commit of the dataset repo it
@@ -431,8 +429,7 @@ The log, `logs/aiperf.log` in the artifact directory, shows how a run ended. `Lo
 `Loop: stopped with ... slices unfinished` that follows it is expected. `Loop: lane ... passed its slice, 0 left` means
 every user finished its slice: below 16 users that ends the run, and from 16 users the run goes on to its 60 minutes.
 Below 16 users, only the second should appear. If neither appears, the run was stopped before measuring was whole. `Loop: the run reached its own limit` means `--benchmark-duration` came first:
-the results are written, as an invalid submission, and do not cover the whole measuring time. The other two stops
-are described above.
+the results are written, as an invalid submission, and do not cover the whole measuring time. The other stops are described above.
 
 A healthy run may log warnings that do not touch its result. These four appeared on valid runs whose counts equalled
 the server's: `no prompt-cache read tokens were seen`, on a server that did report its cached tokens;
@@ -481,7 +478,7 @@ its users' own slices well and the rest of the hour differently would otherwise 
 | `replies_at_cap` | Share of replies that ran until their cap. Graded only with 3 or more capped replies. The detail says how many stopped below the cap their request asked for: the server cut those. Many of one length mean an output limit of its own; many whose prompt and reply together come to one number of tokens mean the end of its context. | > 0.3% (Kimi: > 0.05%) | > 1% (Kimi: > 0.25%) |
 | `output_in_capped_replies` | Share of output tokens in replies that ran until their cap. Graded only with 3 or more capped replies. | > 5% | > 10% |
 | `looping_replies` | Share of replies that ran until their cap and whose text zlib shrinks by more than 80%, which marks a loop. | any | > 0.5% |
-| `throughput_collapse` | 5-minute bins of output for each request in flight, against the run's median bin. A bin's figure is its output over the time requests were in flight in it, from sending to their end, every request counted: pooled speed, for one bin. Output alone falls when fewer users ask, as when several sit in recorded pauses at once; this figure does not, and it falls when requests wait or fail with nothing arriving. Output is counted in the bin in which it arrived: a reply's tokens are shared equally over its chunks, whose times `profile_export.jsonl` gives. A bin in which no request was in flight reads 0: a run does not wait out idle time, so requests sent in that time were cut when the run ended and left no row. `value` is the number of bins under 0.6 of the median, and the detail also gives how many are under half. In the first 15 minutes, the time in which some user's first measured reply is on its way is left out: a server that dropped a user's cached history while the requests were held reads it again before it generates. So is the time before half the users have sent a measured request. All 15 minutes are left out when some user has sent measured requests and has no reply to any, unless every one was refused as too long. Otherwise a user's recorded pause before its first measured request is not left out. A bin is counted over the time left in it when that is at least half the bin, and not counted otherwise. The check compares a run with itself, so it shows a fall during the run, not a server that is slow from start to end. | 1 or more bins under 0.6 of the median | 3 or more bins under half the median |
+| `throughput_collapse` | 5-minute bins of output for each request in flight, against the run's median bin. A bin's figure is its output over the time requests were in flight in it, from sending to their end, every request counted: pooled speed, for one bin. Output alone falls when fewer users ask, as when several sit in recorded pauses at once; this figure does not, and it falls when requests wait or fail with nothing arriving. Output is counted in the bin in which it arrived: a reply's tokens are shared equally over its chunks, whose times `profile_export.jsonl` gives. A bin in which no request was in flight reads 0: a run does not wait out idle time, so requests sent in that time were cut when the run ended and left no row. `value` is the number of bins under 0.6 of the median, and the detail also gives how many are under half. For 15 minutes from the first replies, the time in which some user's first reply since then is still on its way is left out: a server that dropped a user's cached history while the requests were held reads it again before it generates. Measuring starts 10 minutes after the first replies, so this can leave out 5 minutes of it at most, and nothing on a server whose users were all answered in those 10 minutes. All of it is left out when some user has sent requests since the first replies and has no reply to any, unless every one was refused as too long. A user's recorded pause is not left out. An export from before the first replies' time was recorded is graded as before, on each user's first measured reply. A bin is counted over the time left in it when that is at least half the bin, and not counted otherwise. The check compares a run with itself, so it shows a fall during the run, not a server that is slow from start to end. | 1 or more bins under 0.6 of the median | 3 or more bins under half the median |
 | `time_after_last_content` | Share of the replies' request time after the last chunk with content. Reported, with no level: a reply's waiting runs to the end of its stream, so a stream held open already lowers the speed. | – | – |
 | `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the replies' requests. | beyond ±1% | beyond ±3% |
 | `burst_delivery` | Share of replies of 256 tokens or more that arrived faster than 5,000 tokens/s, from the first token to the last content chunk. A server that holds replies back and sends each whole reads 100%. | > 10% | > 50% |

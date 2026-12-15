@@ -2361,7 +2361,10 @@ class SystemController(
         # Results with no list of records are a failure to process them, which an interrupt does not make a verdict.
         interrupted = self._interrupted_at is not None and results.records is not None
         # A run stopped early, or one the user interrupted, has a verdict to write though nothing was measured.
-        return bool(results.records or results.run_stop or interrupted)
+        # So has a loop run that measured: its figures are on all traffic, with or without a request in a slice.
+        loop_run = getattr(results, "loop_run", None)
+        measured = loop_run is not None and loop_run.window is not None
+        return bool(results.records or results.run_stop or interrupted or measured)
 
     def _print_degraded_producers(self, console: Console) -> None:
         """Name the producers whose results are missing from this export.

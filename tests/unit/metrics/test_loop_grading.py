@@ -904,6 +904,41 @@ def test_check_throughput_collapse_bin_partly_inside_the_settling_time_is_taken_
     assert "0 of 4 bins" in check.detail
 
 
+def rows_measured_10_minutes_after_the_first_replies() -> list[RequestRow]:
+    """Two users whose first replies were back at 0 s; measuring runs from 600 s to 1,800 s. User 1's first
+    measured reply is an ordinary long one, from 600 s to 1,100 s."""
+    steady = [reply(1000, start_s=600 + 300 * i, end_s=900 + 300 * i) for i in range(4)]
+    early = [reply(100, start_s=10, end_s=20, measured=False), replace(reply(100, start_s=100, end_s=110, measured=False), lane=1)]  # fmt: skip
+    return [*early, *steady, replace(reply(1000, start_s=600, end_s=1100), lane=1)]
+
+
+def test_check_throughput_collapse_settling_is_counted_from_the_first_replies_when_the_run_gives_them() -> (
+    None
+):
+    # Both users had replies in the 10 minutes before measuring: neither is settling when it starts.
+    window = MeasuringWindow(start_ns=600 * S, end_ns=1800 * S, ended_by="time")
+    rows = rows_measured_10_minutes_after_the_first_replies()
+    measured = [row for row in rows if row.measured]
+
+    check = check_throughput_collapse(rows, measured, window, DEFAULT_LEVELS["throughput_collapse"], first_replies_ns=0)  # fmt: skip
+
+    assert "of 4 bins" in check.detail
+    assert "left out" not in check.detail
+
+
+def test_check_throughput_collapse_export_without_the_first_replies_leaves_out_the_first_measured_reply() -> (
+    None
+):
+    # An older export: all the check knows is each user's first measured reply, so user 1's is left out.
+    window = MeasuringWindow(start_ns=600 * S, end_ns=1800 * S, ended_by="time")
+    rows = rows_measured_10_minutes_after_the_first_replies()
+    measured = [row for row in rows if row.measured]
+
+    check = check_throughput_collapse(rows, measured, window, DEFAULT_LEVELS["throughput_collapse"])  # fmt: skip
+
+    assert "left out" in check.detail
+
+
 def test_check_throughput_collapse_user_that_sends_late_after_a_recorded_pause_leaves_out_only_its_own_reply() -> (
     None
 ):
