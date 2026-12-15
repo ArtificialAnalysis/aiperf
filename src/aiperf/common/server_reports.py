@@ -8,32 +8,47 @@ from typing import Literal
 
 ServerReport = Literal["metrics", "cached_tokens", "reasoning_tokens", "prompt_tokens", "finish_reasons"]  # fmt: skip
 
-ENGINE_SERIES_PREFIXES = ("vllm:", "sglang:", "trtllm_")
-"""How the series of a serving engine's own metrics start. A router's or a front end's page has none of them."""
+ENGINE_METRICS = ("vllm:cache_config_info", "vllm:generation_tokens", "sglang:", "trtllm_")  # fmt: skip
+"""How the names of a serving engine's own metrics start. For vLLM two that its router, whose metrics are also named
+``vllm:``, does not give."""
 
 
-def holds_engine_series(metrics_page: str) -> bool:
-    """Whether a Prometheus page gives at least one series of a serving engine itself."""
+def is_engine_metric(name: str) -> bool:
+    """Whether a metric of this name comes from a serving engine itself, not from a router or a front end."""
+    return name.startswith(ENGINE_METRICS)
+
+
+def holds_engine_metrics(page: str) -> bool:
+    """Whether a Prometheus page is a serving engine's own. A type line counts: an engine that has served nothing yet
+    may name a metric and give no value."""
     return any(
-        line.startswith(ENGINE_SERIES_PREFIXES) for line in metrics_page.splitlines()
+        is_engine_metric(line.removeprefix("# TYPE ")) for line in page.splitlines()
     )
 
 
 def why_metrics_cannot_be_used(
-    *, collected: bool, engine_series_found: bool, given_unreachable: list[str]
+    *, engine_metrics_found: bool, unanswered: list[str]
 ) -> str | None:
     """Why the engine's own metrics cannot be read, in words for the user; None when they can.
 
-    ``given_unreachable`` are the addresses the user gave with --server-metrics that did not answer. The inference
-    URL's own address may lack them without harm: behind a router it always does.
+    ``unanswered`` are the addresses that had to answer and did not: those given with --server-metrics, or, with none
+    given, each inference URL's own.
     """
-    if not collected:
-        return "server metrics are switched off (--no-server-metrics)"
-    if given_unreachable:
-        return f"{', '.join(given_unreachable)} did not answer"
-    if not engine_series_found:
+    if unanswered:
+        return f"{', '.join(unanswered)} did not answer"
+    if not engine_metrics_found:
         return (
-            "no address gave a metric of the serving engine itself (vLLM, SGLang or TensorRT-LLM); a router or a "
-            "front end such as Dynamo answers with its own"
+            "no address gave a metric of the engine itself (vLLM, SGLang or TensorRT-LLM); a router or a front end "
+            "such as Dynamo answers with its own"
         )
     return None
+
+
+DECLARED = "Declared with --server-cannot-report."
+"""What a check's detail says when it has nothing to grade because of a declaration."""
+
+HOW_TO_GIVE_METRICS = (
+    "Start SGLang with --enable-metrics. Behind a router or Dynamo, pass --server-metrics with the address of every "
+    "server or worker, not the front end's. If the engine has no metrics to give, pass --server-cannot-report "
+    "metrics, and say why in the submission."
+)

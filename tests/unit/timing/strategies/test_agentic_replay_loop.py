@@ -923,10 +923,14 @@ async def test_measuring_margin_that_ends_after_sending_stopped_starts_no_measur
     strategy = with_first_replies_back(rules)
     assert strategy._measuring() is False
     strategy.lifecycle.is_sending_complete = True
+    # A run that is over is not stopped for what its server left out either.
+    strategy._needs_cached_tokens = True
+    strategy.note_cached_tokens_missing(True)
 
     strategy._end_margin()
 
     assert strategy.measuring_started_wall_ns is None
+    assert strategy.run_stop is None
 
 
 def test_measuring_first_replies_back_after_a_cancel_start_no_measuring() -> None:

@@ -237,8 +237,9 @@ class MetricRecordMetadata(LoopPlace):
     )
     usage_sample: dict[str, Any] | None = Field(
         default=None,
-        description="The usage block as the server sent it, on the first reply each record processor handled. A "
-        "field this client fails to read can then be told from one the server left out.",
+        description="The usage block as the server sent it, on two replies of each record processor: the first, and "
+        "the first to a conversation it had seen before, which should have cached tokens. A field this client fails to "
+        "read can then be told from one the server left out.",
     )
     x_correlation_id: str | None = Field(
         default=None,

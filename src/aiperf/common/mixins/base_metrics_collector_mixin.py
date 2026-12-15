@@ -508,7 +508,9 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
                 ) as session,
                 session.get(self._endpoint_url) as response,
             ):
-                return await response.text() if response.status == 200 else None
+                if response.status != 200:
+                    return None
+                return await response.text(errors="replace")
         except (TimeoutError, aiohttp.ClientError):
             return None
         finally:
