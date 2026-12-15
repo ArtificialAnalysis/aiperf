@@ -35,7 +35,7 @@ def why_metrics_cannot_be_used(
     given, each inference URL's own.
     """
     if unanswered:
-        return f"{', '.join(unanswered)} did not answer"
+        return f"{', '.join(unanswered)} gave no metrics"
     if not engine_metrics_found:
         return (
             "no address gave a metric of the engine itself (vLLM, SGLang or TensorRT-LLM); a router or a front end "
@@ -46,6 +46,7 @@ def why_metrics_cannot_be_used(
 
 HOW_TO_GIVE_METRICS = (
     "Start SGLang with --enable-metrics. Behind a router or Dynamo, pass --server-metrics with the address of every "
-    "server or worker, not the front end's. If the engine has no metrics to give, pass --server-cannot-report "
-    "metrics, and say why in the submission."
+    "server or worker, not the front end's."
 )
+
+HOW_TO_DECLARE_NO_METRICS = "If the engine has no metrics to give, pass --server-cannot-report metrics, and say why in the submission."

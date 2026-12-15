@@ -37,8 +37,8 @@ def test_holds_engine_metrics(page: str, holds: bool) -> None:
     [
         pytest.param(True, [], None, id="one-address-gives-the-engines"),
         # Two servers behind a router, and one of them does not answer.
-        pytest.param(True, ["http://b/metrics"], "http://b/metrics did not answer", id="one-server-is-down"),
-        pytest.param(False, ["http://a/metrics"], "http://a/metrics did not answer", id="nothing-answered"),
+        pytest.param(True, ["http://b/metrics"], "http://b/metrics gave no metrics", id="one-server-is-down"),
+        pytest.param(False, ["http://a/metrics"], "http://a/metrics gave no metrics", id="nothing-answered"),
         pytest.param(False, [], "no address gave a metric of the engine itself", id="only-a-routers"),
     ],
 )  # fmt: skip

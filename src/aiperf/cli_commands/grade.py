@@ -70,7 +70,7 @@ def _carried_over(check: RunCheck) -> RunCheck:
     from aiperf.common.enums import RunCheckStatus
     from aiperf.metrics.run_checks import (
         ACCEPTANCE_LENGTH_LIMITS,
-        status_without_acceptance_length,
+        status_of_acceptance_length,
     )
 
     gave_none = (RunCheckStatus.NOT_REPORTED, RunCheckStatus.NOT_APPLICABLE)
@@ -78,7 +78,9 @@ def _carried_over(check: RunCheck) -> RunCheck:
         return check
     return check.model_copy(
         update={
-            "status": status_without_acceptance_length(check.detail or ""),
+            "status": status_of_acceptance_length(
+                check.detail or "", given=check.value is not None
+            ),
             "limits": ACCEPTANCE_LENGTH_LIMITS,
         }
     )
