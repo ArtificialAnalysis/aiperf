@@ -592,6 +592,12 @@ def first_token_waits(
         ),
         over_flag=_waits_over(later_waits_ns, levels.flag_above),
         over_invalid=_waits_over(later_waits_ns, levels.invalid_above),
+        over_flag_sent_before_measuring=_waits_over(
+            [wait_ns for wait_ns, row in later_waits if row.start_ns < window.start_ns],
+            levels.flag_above,
+        )
+        if window
+        else None,
     )
 
 

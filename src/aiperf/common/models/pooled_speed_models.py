@@ -127,6 +127,11 @@ class FirstTokenWaits(AIPerfBaseModel):
         default=0,
         description="Requests after their lane's first reply that waited longer than the limit's invalid level.",
     )
+    over_flag_sent_before_measuring: NonNegativeInt | None = Field(
+        default=None,
+        description="How many of over_flag were sent before measuring started, as a server reads again the histories "
+        "it dropped during the start. None for a run with no measuring window.",
+    )
 
 
 class ServerSilence(AIPerfBaseModel):

@@ -37,7 +37,11 @@ from aiperf.metrics.loop_grading import (
     score_export,
     slice_checks,
 )
-from aiperf.metrics.loop_scoring import OutputArrivals, RequestRow
+from aiperf.metrics.loop_scoring import (
+    OutputArrivals,
+    RequestRow,
+    first_token_waits,
+)
 
 S = 1_000_000_000
 NEUTRAL_SAMPLING = {
@@ -1397,6 +1401,33 @@ def test_check_cache_misses_counts_the_turns_sent_inside_the_window() -> None:
 
     assert status_and_value(check) == (OK, 0.0)
     assert "0 of 1 follow-on turns" in check.detail
+
+
+@pytest.mark.parametrize(
+    ("sent_at_s", "says"),
+    [
+        param([100, 200], "All of them were sent before measuring started.", id="both-before"),
+        param([100, 2000], " 1 of them was sent before measuring started.", id="one-of-two-before"),
+        param([2000, 3000], None, id="both-while-measuring"),
+    ],
+)  # fmt: skip
+def test_request_checks_long_waits_sent_before_measuring_are_named_and_still_flag(
+    sent_at_s: list[int], says: str | None
+) -> None:
+    window = MeasuringWindow(start_ns=600 * S, end_ns=4200 * S, ended_by="time")
+    rows = [reply(start_s=0, end_s=1, measured=False)]
+    rows += [
+        replace(reply(start_s=s, end_s=s + 410), first_token_ns=(s + 400) * S)
+        for s in sent_at_s
+    ]
+    waits = first_token_waits(rows, window, DEFAULT_LEVELS["first_token_wait"])
+
+    checks = {c.name: c for c in request_checks(rows, LoopRun(lanes=1, window=window), DEFAULT_LEVELS, waits=waits)}  # fmt: skip
+
+    check = checks["first_token_wait"]
+    assert status_and_value(check) == (WARN, 400)
+    assert ("before measuring started" in check.detail) is (says is not None)
+    assert says is None or says in check.detail
 
 
 def test_request_checks_one_request_refused_as_too_long_makes_the_run_invalid() -> None:

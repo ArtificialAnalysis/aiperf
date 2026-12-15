@@ -908,10 +908,21 @@ def check_first_token_wait(
         if longest is None
         else f"The longest wait for a first token, after each user's first reply, was {longest:,.0f} s; "
         f"{waits.over_flag:,} requests waited past the warn level and {waits.over_invalid:,} past the fail level."
+        f"{_long_waits_before_measuring(waits)}"
         f"{_requests_behind_longest_wait(waits)}"
         f"{_reply_after_longest_wait(waits, tokens_per_second)}"
     )
     return _graded("first_token_wait", longest, levels, unit=" s", detail=detail)
+
+
+def _long_waits_before_measuring(waits: FirstTokenWaits) -> str:
+    """What to say of long waits that belong to the start: they count here, and little or not at all in the speed."""
+    before = waits.over_flag_sent_before_measuring
+    if not before:
+        return ""
+    if before == waits.over_flag:
+        return f" {'It was' if before == 1 else 'All of them were'} sent before measuring started."
+    return f" {before:,} of them {'was' if before == 1 else 'were'} sent before measuring started."
 
 
 def _requests_behind_longest_wait(waits: FirstTokenWaits) -> str:
