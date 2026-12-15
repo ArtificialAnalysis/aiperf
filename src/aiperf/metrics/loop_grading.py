@@ -24,6 +24,7 @@ from aiperf.common.models.pooled_speed_models import FirstTokenWaits, LoopScore
 from aiperf.common.models.record_models import reply_capped
 from aiperf.common.models.run_check_models import CheckLevels, RunCheck
 from aiperf.common.server_reports import DECLARED
+from aiperf.metrics.loop_fairness import fairness
 from aiperf.metrics.loop_figures import request_figures
 from aiperf.metrics.loop_scoring import (
     WAIT_LEVELS,
@@ -73,6 +74,7 @@ DEFAULT_LEVELS: dict[str, CheckLevels] = {
     "length_refusals": CheckLevels(invalid_above=0),
     "cache_misses": CheckLevels(flag_above=5),
     "first_token_wait": WAIT_LEVELS,
+    "fairness": CheckLevels(invalid_below=90),
     "burst_delivery": CheckLevels(invalid_above=50),
     # Only a model known to reason has a floor: its settings file states it.
     "reasoning_share": CheckLevels(),
@@ -996,6 +998,24 @@ def _requests_behind_longest_wait(waits: FirstTokenWaits) -> str:
     )
 
 
+def check_fairness(
+    rows: list[RequestRow], window: MeasuringWindow | None, levels: CheckLevels
+) -> RunCheck:
+    """How evenly the users were served. Graded on a whole measurement only: over part of one the users' requests
+    differ more by chance, and healthy runs cut to half an hour read as low as 86."""
+    whole = window is not None and window.ended_by in ("time", "slices")
+    served = fairness(rows, window) if whole else None
+    if served is None:
+        why = "One user, so there is nobody to compare it with." if whole else "The run did not measure to its end."  # fmt: skip
+        return _graded("fairness", None, levels, unit="", detail=why)
+    detail = (
+        f"{served.score:.1f} of 100 for how evenly {served.users} users were served, each user's waiting set against "
+        "what requests of similar size took on average in this run. The slowest, user "
+        f"{served.slowest_user}, got {served.slowest_user_pct:.0f}% of the service of the user in the middle."
+    )
+    return _graded("fairness", served.score, levels, unit="", detail=detail)
+
+
 def reply_checks(
     successes: list[RequestRow], levels: dict[str, CheckLevels], noun: str
 ) -> list[RunCheck]:
@@ -1092,6 +1112,7 @@ def request_checks(
         check_first_token_wait(
             waits, levels["first_token_wait"], tokens_per_second=_writing_speed(rows)
         ),
+        check_fairness(rows, window, levels["fairness"]),
         completion,
     ]
 

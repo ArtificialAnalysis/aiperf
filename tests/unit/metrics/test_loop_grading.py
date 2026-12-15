@@ -1795,6 +1795,7 @@ def test_score_export_reads_the_requests_file(tmp_path: Path) -> None:
         "length_refusals",
         "cache_misses",
         "first_token_wait",
+        "fairness",
         "completion",
     ]
 

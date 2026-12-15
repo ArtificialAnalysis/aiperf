@@ -500,6 +500,7 @@ its users' own slices well and the rest of the hour differently would otherwise 
 | `length_refusals` | Requests the server refused as too long for its context, measured or not. The console warns at the first one, since the run is invalid from then on. aiperf knows a refusal by the words of the server's error, such as `context length` or `maximum context`: a refusal worded another way is a failed request like any other, so look at the errors of a run that fails `failed_requests`. Check the server's context length and the room in its cache (see [Running a point](#running-a-point)). | – | any |
 | `cache_misses` | Share of follow-on turns, sent while measuring, that found under half the previous turn's prompt in the server's cache. A follow-on turn continues a conversation whose previous turn the same user had already sent in the run, with a recorded prompt no shorter. Needs the server to report cached tokens (vLLM `--enable-prompt-tokens-details`, SGLang `--enable-cache-report`). A run whose server has been seen to report none stops when measuring is due to start, with the reason `cached_tokens_not_reported`; one that gets to its end without any fails this check. | > 5% | none reported |
 | `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. The detail gives how many waits were over 5 minutes, and how many of those were sent before measuring started. A request that gets no first token waits until its user's next one, or until sending stops, counting only the time that user had a request waiting: the recorded pauses between its requests are left out, so a request the server refuses at once is not a long wait. A request refused as too long for the context counts as a user's first reply. When the longest wait is of a request that got no first token, the detail says how many of that user's requests in a row it runs over: such a wait is their time added up, not one request's. A reply that fails after its first token has waited only until that token. The detail gives the output tokens of the reply after the longest wait, and its time from first token to end. A reply of 256 tokens or more that came faster than 5,000 tokens/s, as in `burst_delivery`, arrived whole: the server had generated it before sending anything. The detail then gives the time it takes to write that reply at the run's own speed. Where that accounts for the wait, an engine build that streams such replies would not show it; where the wait is much longer, writing does not explain the rest. It is graded the same. | – | > 10 minutes |
+| `fairness` | How evenly the server treated the users, out of 100. Each user's waiting is set against what requests of similar size took on average in the same run. Graded on a run of two users or more that measured to its end. See below. | – | < 90 |
 | `completion` | Users who completed no request that was in flight inside the measuring window. A reply sent while measuring and still coming when it stops is left to finish, and counts. | – | any |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. Flagged when none was given and the run does not show whether the server uses speculative decoding: its engine's metrics were not read, stopped answering a minute or more before the run ended, or were declared with `--server-cannot-report metrics`. Metrics that were read and hold none are no flag: a server with no speculative decoding has none to report, and the submission says whether it uses any. | engine's metrics not read | – |
 
@@ -522,6 +523,26 @@ replies graded in the verdict.
 
 A reply ran until its cap when the server reports `finish_reason` `length`, or when it reaches the `max_tokens` sent
 with its request. The first catches a server that applies a lower cap of its own.
+
+`fairness` finds a server that serves some users much worse than others, which an average speed can hide. It needs
+nothing from outside the run:
+
+- Each request is expected to take what requests like it took on average in this run: up to the first token, requests
+  with as many prompt tokens past the user's previous turn; after it, as long for each token as requests with a prompt
+  as long. Like requests are found by sorting all of them by size into ten groups.
+- A user's service is the waiting expected of its requests over the waiting they did take, failed requests included.
+- The score is the harmonic mean of the users' services over their mean, times 100. If all are equal it is 100.
+
+With a share p of the users served s times as slowly as the rest, it reads 100 / (1 + p (1 - p) (s + 1/s - 2)). So it
+falls under 90 with half of the users at half the others' speed, a tenth of them at a third, one of 16 at a quarter, or
+one of 32 at a sixth. On 349 healthy runs of 2 to 512 users it read 94.2 or more, and 96.4 or more on all
+but one. On nine runs where some users were slowed on purpose, or starved by the server's scheduling, it read 26 to 89.
+
+A server that is slow for every user alike scores 100: the speed itself shows that. One badly served user among
+hundreds hardly moves the score. It shows in `request_figures.fairness.slowest_user_pct`, its service as a share of the
+median user's, which is not graded: healthy runs read as low as 40. If a user waits over 10 minutes for a first token,
+`first_token_wait` fails the run. Serving short prompts first does not lower the score, as long as the users send a like
+mix of them.
 
 `throughput_collapse` compares each bin with the run's own median bin. It sees a fall during a run, and not a run
 that is slow from its start to its end: that run has no low bin. Its flag is set to come early: it tells you where
