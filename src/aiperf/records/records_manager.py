@@ -70,6 +70,7 @@ from aiperf.common.models import (
 )
 from aiperf.common.models.dataset_models import DatasetSource
 from aiperf.common.models.loop_slice_times import LoopRun
+from aiperf.common.models.pooled_speed_models import LoopScore
 from aiperf.common.models.run_check_models import RunStop
 from aiperf.common.results_markers import CHECKPOINTS_DIR_NAME
 from aiperf.common.scenario.registry import SCENARIOS
@@ -90,6 +91,7 @@ from aiperf.metrics.cache_reporting_hint import (
     CACHE_REPORTING_HINT,
     usage_without_cache_in_record,
 )
+from aiperf.metrics.loop_grading import score_export
 from aiperf.metrics.run_checks import RunChecksAccumulator
 from aiperf.network_latency.accumulator import NetworkLatencyAccumulator
 from aiperf.plugin import plugins
@@ -2327,6 +2329,30 @@ class RecordsManager(PullClientMixin, BaseComponentService):
 
         return records_results or None
 
+    async def _score_run(self) -> LoopScore | None:
+        """Work out the run's figures from the per-request file it has just written.
+
+        Reading the file back keeps one way of computing them: whoever holds the file gets the same ones.
+        None when the run wrote no per-request file, or it cannot be read.
+        """
+        # A run that writes no per-request file must not read one an earlier run left in the same directory.
+        writer = self._stream_exporters.get(StreamExporterType.RECORD_EXPORT)
+        if writer is None:
+            return None
+        requests_file = self.run.cfg.artifacts.profile_export_jsonl_file
+        if getattr(writer, "write_failed", False):
+            self.error(f"Not scoring the run from {requests_file}: a write to it failed, so it may lack records")  # fmt: skip
+            return None
+        try:
+            # A writer that wrote no row removes its file: the run is then scored on no requests.
+            wrote_rows = getattr(writer, "lines_written", None) != 0
+            if wrote_rows and not await asyncio.to_thread(requests_file.is_file):
+                return None
+            return await asyncio.to_thread(score_export, requests_file, self.loop_run)
+        except Exception as e:  # noqa: BLE001 - a run that cannot be scored must still write its results
+            self.error(f"Could not score the run from {requests_file}: {e!r}")
+            return None
+
     async def _finalize_stream_exporters(self) -> list[ErrorDetails]:
         """Flush all stream exporters and return every finalization failure.
 
@@ -2532,6 +2558,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             if runs_checks
             else None
         )
+        # After the stream exporters are flushed: the figures come from the file they wrote.
+        score = await RecordsManager._score_run(self) if self.loop_run else None
         run_diagnostics = (
             run_checks_accumulator.run_diagnostics() if runs_checks else None
         )
@@ -2570,6 +2598,12 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 measuring_start_s=self.measuring_start_s,
                 run_stop=self.run_stop,
                 loop_run=self.loop_run,
+                pooled_speed=score.pooled_speed if score else None,
+                window_throughput=score.window_throughput if score else None,
+                request_figures=score.request_figures if score else None,
+                server_silence=score.server_silence if score else None,
+                request_rows=score.request_rows if score else None,
+                first_token_waits=score.first_token_waits if score else None,
                 run_diagnostics=run_diagnostics,
                 dataset_source=self._dataset_source,
             ),

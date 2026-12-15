@@ -29,34 +29,28 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         if not run_checks:
             raise ConsoleExporterDisabled("The scenario runs no checks.")
         self.run_checks = run_checks
+        self.request_figures = getattr(exporter_config.results, "request_figures", None)
         self.measuring_start_s = getattr(
             exporter_config.results, "measuring_start_s", None
         )
         self.run_stop = getattr(exporter_config.results, "run_stop", None)
         self.was_cancelled = getattr(exporter_config.results, "was_cancelled", False)
         self.loop_run = getattr(exporter_config.results, "loop_run", None)
+        self.pooled_speed = getattr(exporter_config.results, "pooled_speed", None)
+        self.window_throughput = getattr(
+            exporter_config.results, "window_throughput", None
+        )
+        self.first_token_waits = getattr(
+            exporter_config.results, "first_token_waits", None
+        )
+        self.server_silence = getattr(exporter_config.results, "server_silence", None)
         self.scenario = SCENARIOS.get(getattr(exporter_config.cfg, "scenario", None))
 
     async def export(self, console: Console) -> None:
-        table = Table(title="Run Checks")
-        table.add_column("Check", style="cyan", no_wrap=True)
-        table.add_column("Status", no_wrap=True)
-        table.add_column("Result")
-        table.add_column("Limits", style="dim")
-        for check in self.run_checks:
-            style = STATUS_STYLES[check.status]
-            table.add_row(
-                check.name,
-                f"[{style}]{check.status.upper()}[/{style}]",
-                check.detail,
-                check.limits,
-            )
         console.print()
-        console.print(table)
-        if self.measuring_start_s is not None:
-            console.print(
-                f"Measuring started at minute {self.measuring_start_s / 60:.1f}."
-            )
+        console.print(self._checks_table())
+        for line in self._figures():
+            console.print(line)
         if changed := changed_settings_line(changed_settings(scenario=self.scenario)):
             # A value may hold square brackets, which are not markup.
             console.print(changed, markup=False)
@@ -76,4 +70,62 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
             return []
         if self.loop_run is not None and self.loop_run.window is None:
             lines.append("Measuring had not started, so there is no speed.")
+        return lines
+
+    def _checks_table(self) -> Table:
+        table = Table(title="Run Checks")
+        table.add_column("Check", style="cyan", no_wrap=True)
+        table.add_column("Status", no_wrap=True)
+        table.add_column("Result")
+        table.add_column("Limits", style="dim")
+        for check in self.run_checks:
+            style = STATUS_STYLES[check.status]
+            table.add_row(
+                check.name,
+                f"[{style}]{check.status.upper()}[/{style}]",
+                check.detail,
+                check.limits,
+            )
+        return table
+
+    def _figures(self) -> list[str]:
+        """The run's published figures, one line each, for those it has."""
+        lines = []
+        if self.measuring_start_s is not None:
+            lines.append(
+                f"Measuring started at minute {self.measuring_start_s / 60:.1f}."
+            )
+        waits = self.first_token_waits
+        if waits is not None and waits.longest_s is not None:
+            lines.append(
+                f"Longest wait for a first token: {waits.longest_s:,.1f} s, the requests up to each user's first "
+                "reply included."
+            )
+        speed = self.pooled_speed and self.pooled_speed.all_traffic
+        if speed and speed.tokens_per_second is not None:
+            lines.append(
+                f"Pooled speed: {speed.tokens_per_second:,.1f} tokens/s on all traffic."
+            )
+        figures = self.request_figures
+        if figures and figures.time_to_first_token_s and figures.output_speed:
+            ttft, output = figures.time_to_first_token_s, figures.output_speed
+            lines.append(
+                f"On the same {figures.requests:,} requests: time to first token {ttft.p50:,.2f} s at the median and "
+                f"{ttft.p90:,.2f} s at the 90th percentile; output speed {output.p50:,.1f} tokens/s at the median. The "
+                "tables above count each user's measured requests only."
+            )
+        throughput = self.window_throughput
+        if throughput is not None and throughput.tokens_per_second is not None:
+            lines.append(
+                f"Throughput: {throughput.tokens_per_second:,.0f} tokens/s on all traffic over the measuring "
+                f"window ({throughput.input_tokens:,.0f} input and {throughput.output_tokens:,.0f} output tokens "
+                f"in {throughput.window_s + throughput.idle_skipped_s:,.0f} s)."
+            )
+        silence = self.server_silence
+        if silence is not None and silence.longest_from_s is not None:
+            lines.append(
+                f"Longest time with requests in flight and nothing arriving: {silence.longest_s:,.1f} s, from "
+                f"{silence.longest_from_s:,.0f} s into measuring, with up to {silence.requests_in_flight:,} in flight. "
+                "Reported, not graded."
+            )
         return lines
