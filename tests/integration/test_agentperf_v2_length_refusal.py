@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import socket
 from collections import Counter
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -56,14 +56,25 @@ async def chat(request: web.Request) -> web.StreamResponse:
     return response
 
 
+async def metrics(request: web.Request) -> web.Response:
+    """What the test asks for at this path on its n-th read; 404 for a path it does not name."""
+    page = request.app["metrics_pages"].get(request.path)
+    request.app["reads"][request.path] += 1
+    body = page(request.app["reads"][request.path]) if page else None
+    return web.Response(status=404) if body is None else web.Response(body=body, content_type="text/plain")  # fmt: skip
+
+
 @asynccontextmanager
 async def server_with_a_short_context(
     too_long: tuple[str, ...] = TOO_LONG,
+    metrics_pages: dict[str, Callable[[int], bytes | None]] | None = None,
 ) -> AsyncIterator[str]:
     """A chat server that refuses the prompts in ``too_long`` as vLLM refuses a prompt past its context."""
     app = web.Application()
     app["too_long"] = tuple(too_long)
+    app["metrics_pages"], app["reads"] = metrics_pages or {}, Counter()
     app.router.add_post("/v1/chat/completions", chat)
+    app.router.add_get("/{path:.*metrics}", metrics)
     runner = web.AppRunner(app)
     await runner.setup()
     with socket.socket() as probe:
