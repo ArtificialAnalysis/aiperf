@@ -205,15 +205,20 @@ class Fairness(AIPerfBaseModel):
 
     score: NonNegativeFloat = Field(
         description="Harmonic mean of the users' service over its mean, times 100. 100 when every user was served "
-        "alike; lower the more users were served worse than the rest, and the worse they were."
+        "alike; lower the more unevenly they were served."
     )
     users: NonNegativeInt = Field(description="Users with a request in flight.")
     slowest_user: NonNegativeInt = Field(
         description="Lane of the user with the least service."
     )
     slowest_user_pct: NonNegativeFloat = Field(
-        description="Its service as a percentage of the median user's. Reported, not graded: it reads 40 to 99 on "
-        "healthy runs."
+        description="Its service as a percentage of the median user's. Reported, not graded."
+    )
+    fastest_user: NonNegativeInt = Field(
+        description="Lane of the user with the most service."
+    )
+    fastest_user_pct: NonNegativeFloat = Field(
+        description="Its service as a percentage of the median user's. Reported, not graded."
     )
 
 

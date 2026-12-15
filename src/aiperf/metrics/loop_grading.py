@@ -20,11 +20,15 @@ from aiperf.analysis.sweepline_stats import compute_time_weighted_stats
 from aiperf.common.constants import NANOS_PER_SECOND
 from aiperf.common.enums import RunCheckStatus
 from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
-from aiperf.common.models.pooled_speed_models import FirstTokenWaits, LoopScore
+from aiperf.common.models.pooled_speed_models import (
+    Fairness,
+    FirstTokenWaits,
+    LoopScore,
+)
 from aiperf.common.models.record_models import reply_capped
 from aiperf.common.models.run_check_models import CheckLevels, RunCheck
 from aiperf.common.server_reports import DECLARED
-from aiperf.metrics.loop_fairness import fairness
+from aiperf.metrics.loop_fairness import LEAST_REQUESTS, fairness
 from aiperf.metrics.loop_figures import request_figures
 from aiperf.metrics.loop_scoring import (
     WAIT_LEVELS,
@@ -1002,18 +1006,25 @@ def check_fairness(
     rows: list[RequestRow], window: MeasuringWindow | None, levels: CheckLevels
 ) -> RunCheck:
     """How evenly the users were served. Graded on a whole measurement only: over part of one the users' requests
-    differ more by chance, and healthy runs cut to half an hour read as low as 86."""
+    differ more by chance, and healthy runs cut to a quarter of an hour read as low as 86."""
     whole = window is not None and window.ended_by in ("time", "slices")
     served = fairness(rows, window) if whole else None
     if served is None:
-        why = "One user, so there is nobody to compare it with." if whole else "The run did not measure to its end."  # fmt: skip
+        why = f"It takes two users and {LEAST_REQUESTS} requests to tell." if whole else "The run did not measure to its end."  # fmt: skip
         return _graded("fairness", None, levels, unit="", detail=why)
     detail = (
         f"{served.score:.1f} of 100 for how evenly {served.users} users were served, each user's waiting set against "
-        "what requests of similar size took on average in this run. The slowest, user "
-        f"{served.slowest_user}, got {served.slowest_user_pct:.0f}% of the service of the user in the middle."
+        f"what requests of similar size took on average in this run. {_furthest_user(served)}"
     )
     return _graded("fairness", served.score, levels, unit="", detail=detail)
+
+
+def _furthest_user(served: Fairness) -> str:
+    """The user furthest from the one in the middle, which may be the best served: a few users served much better
+    than the rest lower the score as much as a few served worse."""
+    if served.fastest_user_pct * served.slowest_user_pct > 100 * 100:
+        return f"Furthest from the rest is user {served.fastest_user}, served {served.fastest_user_pct / 100:.1f} times as fast as the user in the middle."
+    return f"Furthest from the rest is user {served.slowest_user}, served at {served.slowest_user_pct:.0f}% of the speed of the user in the middle."
 
 
 def reply_checks(

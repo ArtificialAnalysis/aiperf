@@ -524,25 +524,42 @@ replies graded in the verdict.
 A reply ran until its cap when the server reports `finish_reason` `length`, or when it reaches the `max_tokens` sent
 with its request. The first catches a server that applies a lower cap of its own.
 
-`fairness` finds a server that serves some users much worse than others, which an average speed can hide. It needs
+`fairness` finds a server that serves some users much worse than others, which an average speed can hide. It uses
 nothing from outside the run:
 
-- Each request is expected to take what requests like it took on average in this run: up to the first token, requests
-  with as many prompt tokens past the user's previous turn; after it, as long for each token as requests with a prompt
-  as long. Like requests are found by sorting all of them by size into ten groups.
-- A user's service is the waiting expected of its requests over the waiting they did take, failed requests included.
-- The score is the harmonic mean of the users' services over their mean, times 100. If all are equal it is 100.
+1. Each request is given the time that requests like it took on average in this run. Up to the first token, that is
+   requests with as many new prompt tokens, those past the user's previous turn. After it, it is the time for each token
+   of requests with a prompt as long. "Like it" means in the same tenth of the run's requests, sorted by size.
+2. Each user's waiting is compared with the time its requests were given. A user that waited twice as long got half the
+   service.
+3. A slow user raises the averages of its own requests, which would partly hide it. So steps 1 and 2 are repeated, each
+   time with every user's slowness taken out of the averages.
 
-With a share p of the users served s times as slowly as the rest, it reads 100 / (1 + p (1 - p) (s + 1/s - 2)). So it
-falls under 90 with half of the users at half the others' speed, a tenth of them at a third, one of 16 at a quarter, or
-one of 32 at a sixth. On 349 healthy runs of 2 to 512 users it read 94.2 or more, and 96.4 or more on all
-but one. On nine runs where some users were slowed on purpose, or starved by the server's scheduling, it read 26 to 89.
+The score is 100 when every user got the same service. It falls as more users are served worse than the rest, and the
+worse they are. If all users send alike work, it reads:
 
-A server that is slow for every user alike scores 100: the speed itself shows that. One badly served user among
-hundreds hardly moves the score. It shows in `request_figures.fairness.slowest_user_pct`, its service as a share of the
-median user's, which is not graded: healthy runs read as low as 40. If a user waits over 10 minutes for a first token,
-`first_token_wait` fails the run. Serving short prompts first does not lower the score, as long as the users send a like
-mix of them.
+| Users served slowly | 2 times slower | 3 times | 5 times | 10 times |
+|---|---|---|---|---|
+| Half of them | 89 | 75 | 56 | 33 |
+| One in 8 | 95 | 87 | 74 | 53 |
+| One of 16 | 97 | 93 | 84 | 68 |
+| One of 32 | 99 | 96 | 91 | 80 |
+| One of 256 | 99.8 | 99.5 | 99 | 97 |
+
+On 348 healthy runs of 2 to 512 users it read 96.3 or more. On nine runs where users were slowed on purpose, or kept
+waiting by the server's scheduling, it read 25 to 88.
+
+- A server that is slow for every user alike scores 100: the speed shows that.
+- One badly served user among many hardly moves the score, as the table shows. With one of 64 users at half the others'
+  speed it read 97.6. `request_figures.fairness` gives the service of the slowest and the fastest user as a share of the
+  middle user's. Healthy runs read as low as 39 for the slowest, so that is not graded. A wait of over 10 minutes for a
+  first token fails the run by `first_token_wait`.
+- A few users served much better than the rest lower the score in the same way. The detail names the user furthest from
+  the rest.
+- A server made of several copies of the model has to spread the users evenly over them. If each user is tied to one
+  copy, and some copies get more users than others, those users are slower and the run can fail. A trial run that is cut
+  short is not graded, but `request_figures.fairness` still gives its score.
+- A run with under 500 requests in the measuring window is not graded.
 
 `throughput_collapse` compares each bin with the run's own median bin. It sees a fall during a run, and not a run
 that is slow from its start to its end: that run has no low bin. Its flag is set to come early: it tells you where
