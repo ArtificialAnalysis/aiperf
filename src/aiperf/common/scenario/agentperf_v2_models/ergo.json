@@ -19,5 +19,32 @@
     {
       "enable_thinking": true
     }
-  ]
+  ],
+  "checks": {
+    "output_vs_recorded": {
+      "invalid_below": -20,
+      "invalid_above": 30
+    },
+    "replies_at_cap": {
+      "invalid_above": 0.5,
+      "min_count": 3
+    },
+    "time_after_last_content": {},
+    "prompt_vs_recorded": {
+      "invalid_below": -1,
+      "invalid_above": 1
+    },
+    "failed_requests": {
+      "invalid_above": 1
+    },
+    "length_refusals": {
+      "invalid_above": 0
+    },
+    "first_token_wait": {
+      "invalid_above": 600
+    },
+    "completion": {
+      "invalid_above": 0
+    }
+  }
 }

@@ -227,6 +227,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.first_requests_out: set[tuple[str, int]] = set()
         self.lanes_retrying_first_request: set[int | None] = set()
         self.first_replies_refused = 0
+        self._warned_of_length_refusal = False
         self.phase_started_at: float | None = None
         self.first_replies_wall_ns: int | None = None
         self._margin_passed = False
@@ -1283,6 +1284,23 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         if credit.lane is not None:
             self._lane_failed_at[credit.lane] = self._last_failure_at
 
+    def _warn_at_first_length_refusal(self, error: str | None) -> None:
+        """Say once, as it happens, that a request refused as too long has made the run invalid: a user whose
+        server's context is set too small would otherwise learn it an hour later, from the verdict."""
+        if (
+            self._warned_of_length_refusal
+            or not self._is_loop
+            or self.conversation_source.loop_rules.length_refusal_ends_session
+            or not is_context_overflow_response(body=error)
+        ):
+            return
+        self._warned_of_length_refusal = True
+        self.warning(
+            "Loop: the server refused a request as too long for its context. One refusal makes the run an invalid "
+            "submission (length_refusals). The run goes on; stop it to raise the server's context length and start "
+            "again."
+        )
+
     def _note_server_outcome(self, failed: bool, error: str | None) -> None:
         """Stop the run once failed requests show the server is dead."""
         # Once measuring has ended, what is still in flight only finishes: a stop then would add nothing but a
@@ -1320,6 +1338,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.credit_issuer.replay_gate.complete(credit)
         # A request the client cut off, or never sent, says nothing about the server.
         if not cancelled and not credit.no_request:
+            if failed:
+                self._warn_at_first_length_refusal(error)
             self._note_server_outcome(failed, error)
         first_request = (credit.x_correlation_id, credit.turn_index)
         # After a stop, cancelled first requests come back; none is retried.

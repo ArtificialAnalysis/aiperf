@@ -3,6 +3,7 @@
 from pydantic import Field, NonNegativeFloat, NonNegativeInt
 
 from aiperf.common.models.base_models import AIPerfBaseModel
+from aiperf.common.models.run_check_models import RunCheck
 
 
 class SpeedCount(AIPerfBaseModel):
@@ -231,7 +232,7 @@ class RequestFigures(AIPerfBaseModel):
 
 
 class LoopScore(AIPerfBaseModel):
-    """What a loop run's exported records give: its figures."""
+    """What a loop run's exported records give: its figures, and the checks graded from them."""
 
     request_rows: NonNegativeInt = Field(
         default=0, description="Profiling requests read from the per-request file."
@@ -254,4 +255,13 @@ class LoopScore(AIPerfBaseModel):
         default=None,
         description="The longest time inside the measuring window with a request in flight and nothing arriving. "
         "None when measuring never started.",
+    )
+    checks: list[RunCheck] = Field(
+        default_factory=list,
+        description="Run checks graded from the records, which make the verdict.",
+    )
+    checks_slice_requests: list[RunCheck] = Field(
+        default_factory=list,
+        description="The turn-by-turn checks and the completion rule graded on each user's measured requests alone. "
+        "Not part of the verdict.",
     )
