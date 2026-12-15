@@ -401,9 +401,20 @@ def test_check_looping_replies_one_loop_in_many_replies_flags() -> None:
 def test_check_time_after_last_content_grades_the_share_of_request_time(
     content_end_s: float, status: RunCheckStatus
 ) -> None:
-    check = check_time_after_last_content([reply(end_s=10, content_end_s=content_end_s)], DEFAULT_LEVELS["time_after_last_content"])  # fmt: skip
+    levels = CheckLevels(flag_above=2, invalid_above=10)
+
+    check = check_time_after_last_content([reply(end_s=10, content_end_s=content_end_s)], levels)  # fmt: skip
 
     assert status_and_value(check) == (status, approx(10 * (10 - content_end_s)))
+
+
+def test_check_time_after_last_content_is_reported_and_not_graded_by_default() -> None:
+    # Waiting runs to the end of the stream, so a stream held open already lowers the run's speed.
+    rows = [reply(end_s=10, content_end_s=5)]
+
+    check = check_time_after_last_content(rows, DEFAULT_LEVELS["time_after_last_content"])  # fmt: skip
+
+    assert status_and_value(check) == (OK, approx(50))
 
 
 def test_check_prompt_vs_recorded_grades_served_prompt_tokens_against_the_recording() -> (
@@ -1884,13 +1895,15 @@ def test_reply_checks_server_that_reports_no_usage_gets_every_check_not_reported
             [no_usage_reply()], DEFAULT_LEVELS, "measured replies"
         )
     }
-    # The one usage check with no level for this model could not have flagged the run anyway.
+    # The usage checks with no level for this model could not have flagged the run anyway.
     reasoning = checks.pop("reasoning_share")
+    after_content = checks.pop("time_after_last_content")
     # The tool-call check reads finish reasons, which this server gave: it does not need the token counts.
     tool_calls = checks.pop("tool_call_share")
 
     assert {check.status for check in checks.values()} == {NOT_REPORTED}
     assert reasoning.status == NOT_APPLICABLE
+    assert after_content.status == NOT_APPLICABLE
     assert "token usage" not in tool_calls.detail
     assert "0 of 1 replies ended in a tool call" in tool_calls.detail
     assert "reported no token usage on the 1 measured replies" in checks["replies_at_cap"].detail  # fmt: skip

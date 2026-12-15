@@ -60,7 +60,8 @@ DEFAULT_LEVELS: dict[str, CheckLevels] = {
     "output_in_capped_replies": CheckLevels(flag_above=5, invalid_above=10, min_count=3),
     "looping_replies": CheckLevels(flag_above=0, invalid_above=0.5),
     "throughput_collapse": CheckLevels(flag_above=0, invalid_above=2),
-    "time_after_last_content": CheckLevels(flag_above=2, invalid_above=10),
+    # Reported, not graded: waiting runs to the end of the stream, so a stream held open already costs speed.
+    "time_after_last_content": CheckLevels(),
     "prompt_vs_recorded": CheckLevels(flag_below=-1, flag_above=1, invalid_below=-3, invalid_above=3),
     "failed_requests": CheckLevels(flag_above=0.5, invalid_above=1),
     "length_refusals": CheckLevels(invalid_above=0),

@@ -46,10 +46,7 @@
       "flag_above": 0,
       "invalid_above": 2
     },
-    "time_after_last_content": {
-      "flag_above": 2,
-      "invalid_above": 10
-    },
+    "time_after_last_content": {},
     "prompt_vs_recorded": {
       "flag_below": -1,
       "flag_above": 1,
