@@ -4,7 +4,7 @@ import pytest
 from pytest import param
 
 from aiperf.common.enums import RunCheckStatus
-from aiperf.common.models.run_check_models import CheckLevels
+from aiperf.common.models.run_check_models import CheckLevels, RunCheck
 
 TWO_SIDED = CheckLevels(invalid_below=-20, invalid_above=30)
 
@@ -42,6 +42,13 @@ def test_in_words_names_the_levels_that_apply(
 def test_levels_no_value_would_pass_are_refused() -> None:
     with pytest.raises(ValueError, match="is over invalid_above"):
         CheckLevels(invalid_below=5, invalid_above=1)
+
+
+def test_run_check_reads_the_older_unavailable_status_as_not_applicable() -> None:
+    # Results files from before the status was split carried no flag on it.
+    check = RunCheck(name="replies_at_cap", status="UNAVAILABLE", limits="", detail="")
+
+    assert check.status == RunCheckStatus.NOT_APPLICABLE
 
 
 def test_grades_check_with_no_level_cannot_invalidate() -> None:

@@ -73,6 +73,7 @@ from aiperf.common.models.loop_slice_times import LoopRun
 from aiperf.common.models.pooled_speed_models import LoopScore
 from aiperf.common.models.run_check_models import RunStop
 from aiperf.common.results_markers import CHECKPOINTS_DIR_NAME
+from aiperf.common.scenario.model_settings import run_model_settings
 from aiperf.common.scenario.registry import SCENARIOS
 from aiperf.common.types import MetricTagT
 from aiperf.common.utils import yield_to_event_loop
@@ -91,7 +92,13 @@ from aiperf.metrics.cache_reporting_hint import (
     CACHE_REPORTING_HINT,
     usage_without_cache_in_record,
 )
-from aiperf.metrics.loop_grading import score_export
+from aiperf.metrics.loop_grading import (
+    check_rows_all_there,
+    levels_for,
+    records_missing_check,
+    score_export,
+    with_one_records_check,
+)
 from aiperf.metrics.run_checks import RunChecksAccumulator
 from aiperf.network_latency.accumulator import NetworkLatencyAccumulator
 from aiperf.plugin import plugins
@@ -750,6 +757,10 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         # Set to a human-readable reason when the run is finalized without every
         # expected record. Propagated onto ProfileResults.incomplete_reason.
         self._incomplete_reason: str | None = None
+        # Why the run could not be graded from its per-request file, when it could not.
+        self._not_graded_because: str | None = None
+        # The run's own count of profiling requests when its per-request file was closed; None if it has none.
+        self._requests_counted_at_close: int | None = None
         self.measuring_start_s: float | None = None
         self.run_stop: RunStop | None = None
         self.loop_run: LoopRun | None = None
@@ -2330,7 +2341,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         return records_results or None
 
     async def _score_run(self) -> LoopScore | None:
-        """Work out the run's figures from the per-request file it has just written.
+        """Work out the run's figures and checks from the per-request file it has just written.
 
         Reading the file back keeps one way of computing them: whoever holds the file gets the same ones.
         None when the run wrote no per-request file, or it cannot be read.
@@ -2338,20 +2349,44 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         # A run that writes no per-request file must not read one an earlier run left in the same directory.
         writer = self._stream_exporters.get(StreamExporterType.RECORD_EXPORT)
         if writer is None:
+            self._not_graded_because = "the run wrote no per-request file"
             return None
         requests_file = self.run.cfg.artifacts.profile_export_jsonl_file
         if getattr(writer, "write_failed", False):
-            self.error(f"Not scoring the run from {requests_file}: a write to it failed, so it may lack records")  # fmt: skip
+            self._not_graded_because = (
+                "a write to the per-request file failed, so it may lack records"
+            )
+            self.error(f"Not grading the run from {requests_file}: {self._not_graded_because}")  # fmt: skip
             return None
         try:
-            # A writer that wrote no row removes its file: the run is then scored on no requests.
+            # A writer that wrote no row removes its file: the run is then graded on no requests.
             wrote_rows = getattr(writer, "lines_written", None) != 0
             if wrote_rows and not await asyncio.to_thread(requests_file.is_file):
+                self._not_graded_because = "the per-request file is not there"
                 return None
-            return await asyncio.to_thread(score_export, requests_file, self.loop_run)
-        except Exception as e:  # noqa: BLE001 - a run that cannot be scored must still write its results
-            self.error(f"Could not score the run from {requests_file}: {e!r}")
+            levels = levels_for(run_model_settings(self.run))
+            score = await asyncio.to_thread(
+                score_export, requests_file, self.loop_run, levels
+            )
+        except Exception as e:  # noqa: BLE001 - a run that cannot be graded must still write its results
+            self._not_graded_because = f"the per-request file could not be read as written ({e!r})"  # fmt: skip
+            self.error(f"Could not grade the run from {requests_file}: {e!r}")
             return None
+        return self._held_to_the_runs_count(score)
+
+    def _held_to_the_runs_count(self, score: LoopScore) -> LoopScore:
+        """The score with the run's own count of profiling requests in place of the rows read back, and a failed
+        request_records check when the two differ: a request the run counted that has no row, or a row too many."""
+        counted = self._requests_counted_at_close
+        short = check_rows_all_there(score.request_rows, counted)
+        if short is not None:
+            self.error(f"Not vouching for the run's per-request file: {short.detail}")
+        return score.model_copy(
+            update={
+                "request_rows": score.request_rows if counted is None else counted,
+                "checks": with_one_records_check(score.checks, short),
+            }
+        )
 
     async def _finalize_stream_exporters(self) -> list[ErrorDetails]:
         """Flush all stream exporters and return every finalization failure.
@@ -2533,6 +2568,14 @@ class RecordsManager(PullClientMixin, BaseComponentService):
 
         warmup_records_results = await self._summarize_warmup_metric_records()
 
+        # The count the per-request file is held to, taken as the file is closed. A run that was cancelled, or
+        # finalized before all its records came, can still receive one after this: it has no such count.
+        whole = not cancelled and self._incomplete_reason is None
+        self._requests_counted_at_close = (
+            self._records_tracker.total_records_for_phase(CreditPhase.PROFILING)
+            if whole
+            else None
+        )
         error_results.extend(await self._finalize_stream_exporters())
 
         phase_stats = RecordsManager._create_result_stats_for_phase(self, phase)
@@ -2551,15 +2594,20 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             AccumulatorType.RUN_CHECKS
         )
         runs_checks = isinstance(run_checks_accumulator, RunChecksAccumulator)
-        run_checks = (
-            run_checks_accumulator.run_checks(
-                self._skipped_context_overflow_counts_by_phase.get(phase, 0)
+        # After the stream exporters are flushed: the figures and checks come from the file they wrote.
+        scores = runs_checks or self.loop_run is not None
+        score = await RecordsManager._score_run(self) if scores else None
+        run_checks = None
+        if runs_checks:
+            run_checks = (
+                score.checks
+                if score is not None
+                else [
+                    records_missing_check(
+                        f"The run could not be graded from its per-request file: {self._not_graded_because}."
+                    )
+                ]
             )
-            if runs_checks
-            else None
-        )
-        # After the stream exporters are flushed: the figures come from the file they wrote.
-        score = await RecordsManager._score_run(self) if self.loop_run else None
         run_diagnostics = (
             run_checks_accumulator.run_diagnostics() if runs_checks else None
         )
@@ -2595,6 +2643,9 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                     summary_ctx
                 ),
                 run_checks=run_checks,
+                run_checks_slice_requests=score.checks_slice_requests
+                if runs_checks and score
+                else None,
                 measuring_start_s=self.measuring_start_s,
                 run_stop=self.run_stop,
                 loop_run=self.loop_run,

@@ -213,6 +213,28 @@ async def test_observe_credit_return_failed_first_request_sends_that_lanes_queue
 TOO_LONG = "This model's maximum context length is 262144 tokens."
 
 
+@pytest.mark.parametrize(
+    ("ends_session", "errors", "warnings"),
+    [
+        pytest.param(False, [TOO_LONG, TOO_LONG], 1, id="said-once-for-two-refusals"),
+        pytest.param(False, ["Internal server error"], 0, id="another-failure-is-no-refusal"),
+        pytest.param(True, [TOO_LONG], 0, id="a-scenario-that-allows-refusals-is-not-warned"),
+    ],
+)  # fmt: skip
+def test_observe_credit_return_first_length_refusal_warns_that_the_run_is_invalid(
+    ends_session: bool, errors: list[str], warnings: int
+) -> None:
+    rules = HELD_START.model_copy(update={"length_refusal_ends_session": ends_session})
+    strategy = make_loop_strategy(lanes=2, rules=rules)
+    strategy.warning = MagicMock()
+
+    for turn_index, error in enumerate(errors, start=1):
+        strategy.observe_credit_return(make_return(turn_index), failed=True, error=error)  # fmt: skip
+
+    said = [c.args[0] for c in strategy.warning.call_args_list if "length_refusals" in c.args[0]]  # fmt: skip
+    assert len(said) == warnings
+
+
 def test_first_request_failed_for_no_lane_waits_for_nothing() -> None:
     # A request the strategy cannot place has no next request: nothing is waited for, and no turn is picked.
     strategy = make_loop_strategy()

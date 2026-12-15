@@ -23,7 +23,7 @@ async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(
     cli: AIPerfCLI, aiperf_mock_server: AIPerfMockServer, tmp_path: Path
 ) -> None:
     dataset = tmp_path / "loop.dag.jsonl"
-    write_loop_dataset(dataset, turns=6)
+    write_loop_dataset(dataset, turns=6, first_turns_reach_cap=True)
 
     result = await cli.run(
         f"""
@@ -61,6 +61,13 @@ async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(
     # Throughput and pooled speed on all traffic count the same output tokens.
     assert score.window_throughput.output_tokens == pooled.all_traffic.output_tokens
     assert score.window_throughput.input_tokens > 0
+    # Every check but the one read from the server's metrics is graded from the per-request file.
+    graded = [c for c in result.json.run_checks if c.name != "acceptance_length"]
+    assert graded == score.checks
+    assert result.json.run_checks_slice_requests == score.checks_slice_requests
+    assert {c.name for c in score.checks_slice_requests} < {
+        c.name for c in score.checks
+    }
 
 
 @pytest.mark.integration
