@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from aiperf.common.enums import BaselineKind
 from aiperf.common.messages import PhaseBaselineRequestMessage
 from aiperf.credit.messages import (
+    CreditPhaseCancelledMessage,
     CreditPhaseCompleteMessage,
     CreditPhaseProgressMessage,
     CreditPhasesConfiguredMessage,
@@ -104,6 +105,8 @@ class PhasePublisher:
         phase_stats: CreditPhaseStats,
         branch_stats: BranchStats | None = None,
         loop_slice_times: LoopSliceTimes | None = None,
+        *,
+        cancelled: bool = False,
     ) -> None:
         """Publish phase complete event.
 
@@ -113,8 +116,13 @@ class PhasePublisher:
                 (BranchOrchestrator snapshot). None for non-DAG runs.
             loop_slice_times: Each loop lane's slice edges and the idle skips.
                 None off the loop.
+            cancelled: Publish the phase cancelled event in its place: the
+                phase is not complete, and these are its figures at the cancel.
         """
-        msg = CreditPhaseCompleteMessage(
+        message_class = (
+            CreditPhaseCancelledMessage if cancelled else CreditPhaseCompleteMessage
+        )
+        msg = message_class(
             service_id=self._service_id,
             stats=phase_stats,
             branch_stats=branch_stats,

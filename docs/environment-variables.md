@@ -68,7 +68,7 @@ Settings for the InferenceX AgentX scenario family. Controls runtime knobs for t
 
 | Environment Variable | Default | Constraints | Description |
 |----------------------|---------|-------------|-------------|
-| `AIPERF_AGENTX_CONTEXT_OVERFLOW_SUBSTRINGS` | `['context length', 'maximum context', 'context_length_exceeded', 'prompt is too long']` | — | Case-insensitive substring allowlist used to classify a server error response as a context-overflow event. Matched against the raw response body and the OpenAI-style nested 'error.message' field. Extend via AIPERF_AGENTX_CONTEXT_OVERFLOW_SUBSTRINGS to support additional inference-server vocabularies (vLLM, TGI, TensorRT-LLM, ...). Empty list disables runtime detection. |
+| `AIPERF_AGENTX_CONTEXT_OVERFLOW_SUBSTRINGS` | `['context length', 'maximum context', 'context_length_exceeded', 'prompt is too long', 'max_model_len', 'max_completion_tokens is too large', 'max_tokens is too large']` | — | Case-insensitive substring allowlist used to classify a server error response as a context-overflow event. Matched against the raw response body and the OpenAI-style nested 'error.message' field. Extend via AIPERF_AGENTX_CONTEXT_OVERFLOW_SUBSTRINGS to support additional inference-server vocabularies (vLLM, TGI, TensorRT-LLM, ...). Empty list disables runtime detection. |
 | `AIPERF_AGENTX_CONTEXT_OVERFLOW_RATE_LIMIT` | `0.01` | ≥ 0.0, ≤ 1.0 | Strict upper bound on the per-run context-overflow rate (context_overflow_count / total_responses) before a scenario submission is flipped to submission_valid=false with reason 'context_overflow_rate_exceeded'. Default 0.01 (1%) matches the scenario spec RFC 2026-04-26 §7. Comparison is strictly greater-than: rate exactly equal to the limit is accepted. Has no effect on non-scenario runs (no --scenario flag) or runs with zero responses. |
 | `AIPERF_AGENTX_RECYCLE_GUARD_MAX_WINDOW` | `1000000` | ≥ 1 | Maximum number of recently-recycled root correlation_ids retained by AgenticReplayStrategy's double-recycle guard (which raises if a final-turn credit return is delivered twice and would re-spawn a session). Without a bound the guard retains one entry per recycled session for the entire PROFILING phase -- hundreds of MB of unreclaimable memory on long, high-throughput durability ramps. Oldest entries are evicted FIFO once the window is full; a duplicate delivered after this many intervening recycles is no longer caught. Duplicate deliveries are near-immediate in practice, so the default window is far larger than any real gap; raise it for very high concurrency. |
 
@@ -523,7 +523,8 @@ Per-run settings for scenarios that replay a loop of sessions, such as agentperf
 |----------------------|---------|-------------|-------------|
 | `AIPERF_LOOP_SET_HOURS` | `None` | > 0 | Hours of the loop to replay, for a dataset with no rungs.json. Replaces the scenario's set sizes. With a rungs.json the rung comes from it, and a value that differs is refused. |
 | `AIPERF_LOOP_LONGEST_PASS_SECONDS` | `None` | > 0 | Longest loop time one lane may have to replay, for a dataset with no rungs.json. Replaces the scenario's. With a rungs.json it comes from the rung, and a value that differs is refused. |
-| `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` | `None` | > 0 | Longest wait for every lane's first reply before the run ends as failed. Replaces the scenario's. |
+| `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` | `None` | > 0 | Longest wait for every lane's first reply before the run is stopped and written as an invalid submission. Replaces the scenario's. |
+| `AIPERF_LOOP_MEASURE_MARGIN_SECONDS` | `None` | ≥ 0 | Wall time between every lane's first reply and the start of measuring. Replaces the scenario's. |
 
 ## METRICS
 

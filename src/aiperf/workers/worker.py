@@ -164,7 +164,11 @@ def _is_terminal_context_overflow(
     Mirrors the strategy's own ``terminal_overflow`` classification, applied to
     the same error body the worker returns on the credit.
     """
-    if credit.is_final_turn or credit_context.cancelled:
+    if (
+        credit.is_final_turn
+        or credit_context.cancelled
+        or not credit.length_refusal_ends_session
+    ):
         return False
     body = _error_message(credit_context.error)
     return body is not None and is_context_overflow_response(body=body)

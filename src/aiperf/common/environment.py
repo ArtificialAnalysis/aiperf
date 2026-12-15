@@ -134,6 +134,11 @@ class _AgentXSettings(BaseSettings):
             "maximum context",
             "context_length_exceeded",
             "prompt is too long",
+            # vLLM, for a request whose output cap alone is over the server's context.
+            "max_model_len",
+            # SGLang, for the same: "max_completion_tokens is too large: N. This model supports at most M".
+            "max_completion_tokens is too large",
+            "max_tokens is too large",
         ],
         description="Case-insensitive substring allowlist used to classify a "
         "server error response as a context-overflow event. Matched against "
@@ -1019,8 +1024,13 @@ class _LoopSettings(BaseSettings):
     MEASURE_WAIT_CAP_SECONDS: float | None = Field(
         default=None,
         gt=0,
-        description="Longest wait for every lane's first reply before the run ends as failed. Replaces the "
-        "scenario's.",
+        description="Longest wait for every lane's first reply before the run is stopped and written as an invalid "
+        "submission. Replaces the scenario's.",
+    )
+    MEASURE_MARGIN_SECONDS: float | None = Field(
+        default=None,
+        ge=0,
+        description="Wall time between every lane's first reply and the start of measuring. Replaces the scenario's.",
     )
 
 
