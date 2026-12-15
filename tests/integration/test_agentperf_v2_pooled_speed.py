@@ -54,6 +54,8 @@ async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(
     assert score.pooled_speed == pooled
     assert score.first_token_waits == result.json.first_token_waits
     assert score.window_throughput == result.json.window_throughput
+    assert score.request_figures == result.json.request_figures is not None
+    assert score.request_figures.requests == pooled.all_traffic.requests
     assert score.server_silence == result.json.server_silence is not None
     # The run records how many requests it wrote, so a file cut short later can be told.
     assert result.json.request_rows == score.request_rows > 0

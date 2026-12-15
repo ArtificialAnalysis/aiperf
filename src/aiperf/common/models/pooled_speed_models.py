@@ -164,7 +164,9 @@ class Spread(AIPerfBaseModel):
     """How one figure is spread over the requests that have it."""
 
     count: NonNegativeInt = Field(description="Requests that have the figure.")
-    mean: NonNegativeFloat = Field(description="Mean.")
+    mean: NonNegativeFloat = Field(
+        description="Mean. For output speed, all the tokens over all the time they took."
+    )
     p50: NonNegativeFloat = Field(description="Median.")
     p90: NonNegativeFloat = Field(description="90th percentile.")
     p99: NonNegativeFloat = Field(description="99th percentile.")
@@ -173,15 +175,21 @@ class Spread(AIPerfBaseModel):
 class RepeatSpeed(AIPerfBaseModel):
     """How fast the server answered turns already sent in the run, against turns it had not seen. Not graded."""
 
-    ratio: NonNegativeFloat = Field(
+    ratio: NonNegativeFloat | None = Field(
+        default=None,
         description="Speed on repeats over speed on first-time turns, each output tokens divided by waiting, within "
-        "5-minute periods. Near 1 on a server that treats them alike."
+        "5-minute periods. Near 1 on a server that treats them alike. None when it would rest on under 1,000 seconds "
+        "of waiting, or under 100 requests, of either kind.",
     )
-    periods: NonNegativeInt = Field(
-        description="Periods that had both kinds, out of 12 in an hour."
+    compared_pct: NonNegativeFloat = Field(
+        description="Share of the waiting on repeats that fell in a period with first-time turns to compare with. On "
+        "a low share the ratio says little: a fast server runs out of first-time turns early in the hour."
     )
     compared_waiting_s: NonNegativeFloat = Field(
         description="Waiting of the scarcer kind over those periods: how much the ratio rests on."
+    )
+    compared_requests: NonNegativeInt = Field(
+        description="Requests of the scarcer kind over those periods."
     )
     share_of_waiting_pct: NonNegativeFloat = Field(
         description="Share of the waiting of requests sent while measuring that was on repeats."

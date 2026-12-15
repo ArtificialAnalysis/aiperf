@@ -301,7 +301,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   The measuring time is `window_s` in `window_throughput`, and the `Throughput` line gives it.
 - The latency and token figures in aiperf's own tables count each user's measured requests only. The figures published
   beside a point's speed are in `request_figures` in `profile_export_aiperf.json`: time to first token, output speed,
-  duration and token counts over every successful request in flight while measuring, each one whole. Those are the
+  duration and token counts over every successful request in flight while measuring, each one whole. The mean output speed is all the
+  tokens over all the time they took, as a plain mean is ruled by the few replies that arrive whole. Those are the
   requests the all-traffic speed and the checks count.
 - Rates, such as output tokens per second, divide by the average wall time over which a user was measured, because slices
   overlap without lining up exactly. For a user that finished its slice, that is the time from its first measured request
@@ -335,10 +336,13 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   waits over 5 minutes and over the 10 that fail the run. `longest_after_first_reply_tokens` and `longest_after_first_reply_s` give the output
   tokens of the reply that ended the longest of those waits, and the time from its first token to its end. Neither
   is given when that request got no first token, or no token count.
-- `request_figures.repeat_speed` in `profile_export_aiperf.json` compares how fast the server answered turns it had already been sent in
-  the run with turns it had not. A user that finishes its slice replays turns another user sent before, and a server
-  that answered those faster would read a higher speed. `ratio` is near 1 on a server that treats them alike: 0.81 to
-  1.27 on 43 real runs, with a median of 1.04, and highest on servers with a queue. It is not graded.
+- `request_figures.repeat_speed` in `profile_export_aiperf.json` compares how fast the server answered turns it had already
+  been sent in the run with turns it had not. A user that finishes its slice replays turns another user sent before, and
+  a server that answered those faster would read a higher speed. `ratio` is near 1 on a server that treats them alike:
+  0.97 to 1.27 on 127 healthy runs, with a median of 1.03, and highest on servers with a long queue. It is left out when it
+  would rest on under 1,000 seconds of waiting or 100 requests. On a fast server the first-time turns run out early in
+  the hour, and the repeats after that have nothing to be compared with: `compared_pct` says how much of the waiting on
+  repeats was compared, and on a low share the ratio clears no one. It is not graded.
 - `server_silence` in `profile_export_aiperf.json` is the longest time inside the measuring window in which a request
   was in flight and nothing arrived on any request: no chunk of any reply, and no reply ending. `longest_s` is its
   length, `longest_from_s` the seconds into measuring at which it began, and `requests_in_flight` the most
