@@ -119,6 +119,25 @@ def test_tracker_log_summary_silent_when_cap_none(caplog):
     assert not caplog.records
 
 
+def test_tracker_log_summary_advises_a_cap_for_a_long_pause(caplog):
+    tracker = DelayCapTracker(cap_seconds=None)
+    tracker.clamp(1_981_213.0)
+    with caplog.at_level(logging.INFO, logger="aiperf"):
+        tracker.log_summary(logger_name="aiperf.test")
+    assert any("--inter-turn-delay-cap-seconds" in r.message for r in caplog.records)
+
+
+def test_tracker_log_summary_scenario_that_refuses_a_cap_is_not_advised_one(caplog):
+    tracker = DelayCapTracker(cap_seconds=None, cap_forbidden=True)
+    tracker.clamp(1_981_213.0)
+    with caplog.at_level(logging.INFO, logger="aiperf"):
+        tracker.log_summary(logger_name="aiperf.test")
+    messages = [r.message for r in caplog.records]
+    assert not any("--inter-turn-delay-cap-seconds" in m for m in messages)
+    assert any("replays pauses as recorded" in m for m in messages)
+    assert all(r.levelno == logging.INFO for r in caplog.records)
+
+
 def test_tracker_reset_clears_counters():
     tracker = DelayCapTracker(cap_seconds=60.0)
     tracker.clamp(120_000.0)

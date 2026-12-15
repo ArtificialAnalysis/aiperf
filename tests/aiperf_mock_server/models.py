@@ -26,6 +26,10 @@ def flatten_completion_prompt_token_ids(prompt: CompletionPrompt) -> list[int] |
     return None
 
 
+# Servers of reasoning models accept more levels than OpenAI's three; recorded requests use "max".
+ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+
+
 class BaseModel(PydanticBaseModel):
     """Base model with common configuration for request parsing."""
 
@@ -78,7 +82,7 @@ class ChatCompletionRequest(BaseCompletionRequest):
 
     messages: list[Message]
     max_completion_tokens: int | None = None
-    reasoning_effort: Literal["low", "medium", "high"] | None = None
+    reasoning_effort: ReasoningEffort | None = None
 
     @property
     def max_output_tokens(self) -> int | None:
@@ -90,7 +94,7 @@ class CompletionRequest(BaseCompletionRequest):
     """Request model for text completion endpoints."""
 
     prompt: CompletionPrompt
-    reasoning_effort: Literal["low", "medium", "high"] | None = None
+    reasoning_effort: ReasoningEffort | None = None
 
     @property
     def prompt_text(self) -> str:
@@ -293,7 +297,7 @@ class ResponsesRequest(BaseModel):
         description="Maximum number of output tokens to generate (the Responses-API name for the OSL cap).",
     )
     stream: bool = Field(default=False, description="Whether to stream the response.")
-    reasoning_effort: Literal["low", "medium", "high"] | None = Field(
+    reasoning_effort: ReasoningEffort | None = Field(
         default=None,
         description="Reasoning effort level for models that support extended thinking.",
     )

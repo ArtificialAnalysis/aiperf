@@ -5,9 +5,11 @@ from typing import Any
 from rich.console import Console
 from rich.table import Table
 
+from aiperf.common.changed_settings import changed_settings, changed_settings_line
 from aiperf.common.enums import RunCheckStatus
 from aiperf.common.exceptions import ConsoleExporterDisabled
 from aiperf.common.mixins import AIPerfLoggerMixin
+from aiperf.common.scenario.registry import SCENARIOS
 from aiperf.exporters.exporter_config import ExporterConfig
 
 STATUS_STYLES = {
@@ -30,6 +32,7 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         self.measuring_start_s = getattr(
             exporter_config.results, "measuring_start_s", None
         )
+        self.scenario = SCENARIOS.get(getattr(exporter_config.cfg, "scenario", None))
 
     async def export(self, console: Console) -> None:
         table = Table(title="Run Checks")
@@ -51,6 +54,9 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
             console.print(
                 f"Measuring started at minute {self.measuring_start_s / 60:.1f}."
             )
+        if changed := changed_settings_line(changed_settings(scenario=self.scenario)):
+            # A value may hold square brackets, which are not markup.
+            console.print(changed, markup=False)
         if any(check.status == RunCheckStatus.FAIL for check in self.run_checks):
             console.print("[bold red]A failed check makes this run invalid.[/bold red]")
         console.file.flush()

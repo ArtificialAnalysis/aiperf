@@ -20,14 +20,24 @@ validator that mutated a v1 ``UserConfig``. It is invoked from the
 from __future__ import annotations
 
 import secrets
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
+import orjson
+
 from aiperf.common.aiperf_logger import AIPerfLogger
+from aiperf.common.changed_settings import changed_settings
 from aiperf.common.scenario.base import (
     ScenarioLockError,
     ScenarioOutcome,
     ScenarioSpec,
     ScenarioViolation,
+)
+from aiperf.common.scenario.model_settings import (
+    SAMPLING_FIELDS,
+    dataset_model,
+    differs_from_pinned,
+    run_model_settings,
 )
 from aiperf.common.scenario.registry import get_scenario
 from aiperf.plugin.enums import PhaseType, TimingMode
@@ -80,6 +90,8 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
     spec = get_scenario(scenario_name)
     violations: list[ScenarioViolation] = []
     applied: list[str] = []
+    # Reasons a run is not a valid submission that do not stop it.
+    invalid_reasons: list[str] = []
 
     _apply_timing_mode(run, spec, violations, applied)
     _apply_require_streaming(run, spec, violations, applied)
@@ -95,6 +107,14 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
     _apply_trace_idle_gap_cap(run, spec, violations, applied)
     _apply_system_idle_gap_cap(run, spec, violations, applied)
     _apply_random_seed(run, spec, applied)
+    _apply_model_settings(
+        run, spec, violations, applied, invalid_reasons=invalid_reasons
+    )
+    _apply_invalidating_settings(spec, applied, invalid_reasons=invalid_reasons)
+    _apply_allowed_extra_inputs(run, spec, violations, applied)
+    _apply_allowed_endpoint_types(run, spec, violations, applied)
+    _apply_fixed_run_shape(run, spec, violations, applied)
+    _apply_require_server_token_count(run, spec, violations, applied)
 
     # Synthetic (CLI default when no --public-dataset/--input-file) under a
     # require_loader scenario is never a meaningful override — it silently
@@ -116,7 +136,7 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
             applied_locks=applied,
             violations=violations,
             submission_valid=False,
-            submission_invalid_reasons=["unsafe_override"],
+            submission_invalid_reasons=["unsafe_override", *invalid_reasons],
         )
         run.resolved.scenario_outcome = outcome
         return outcome
@@ -125,7 +145,8 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
         scenario_name=spec.name,
         applied_locks=applied,
         violations=[],
-        submission_valid=True,
+        submission_valid=not invalid_reasons,
+        submission_invalid_reasons=invalid_reasons,
     )
     run.resolved.scenario_outcome = outcome
     return outcome
@@ -659,9 +680,16 @@ def _apply_inter_turn_delay_cap(
                 message=(
                     f"scenario {spec.name!r} preserves original inter-turn "
                     "timing and forbids a per-turn delay cap"
+                    if spec.inter_turn_delay_cap_seconds is None
+                    else f"scenario {spec.name!r} cuts a recorded pause to "
+                    f"{spec.inter_turn_delay_cap_seconds:g} s and takes no other cap"
                 ),
             )
         )
+        return
+    if spec.forbid_inter_turn_delay_cap:
+        # The loader takes the scenario's own cap. Writing it into the run's config would make it a cap the run
+        # set, which the scenario refuses when the config is read again.
         return
     if spec.inter_turn_delay_cap_seconds is None:
         return
@@ -783,6 +811,222 @@ def _apply_system_idle_gap_cap(
             )
     if valid:
         applied.append("system_idle_gap_cap")
+
+
+def _apply_model_settings(
+    run: BenchmarkRun,
+    spec: ScenarioSpec,
+    violations: list[ScenarioViolation],
+    applied: list[str],
+    *,
+    invalid_reasons: list[str],
+) -> None:
+    """Send the model's pinned sampling fields on every request.
+
+    A server default can decode greedily, which reads much faster, so every field is sent. An ``--extra-inputs``
+    value that differs from a pinned one is a violation, unless the model's settings accept it as another way of
+    writing the same setting: that value is sent as given. A model with no settings file still runs, as an invalid
+    submission.
+    """
+    if spec.model_settings_dir is None:
+        return
+    model = dataset_model(run)
+    settings = run_model_settings(run)
+    if not settings:
+        _logger.warning(
+            "Scenario %r: no settings file for %s, so no sampling fields are sent and the run is not a valid "
+            "submission.",
+            spec.name,
+            f"model {model!r}" if model else "this dataset",
+        )
+        invalid_reasons.append("model_settings_missing")
+        return
+    extra = run.cfg.endpoint.extra
+    for field, pinned in settings.sampling.items():
+        if field not in extra or not differs_from_pinned(extra[field], pinned):
+            extra[field] = pinned
+        elif not settings.accepts(field, extra[field]):
+            also = settings.sampling_also_accepted.get(field)
+            accepted = f"; {', '.join(map(str, also))} is accepted too" if also else ""
+            violations.append(
+                ScenarioViolation(
+                    flag=f"extra_inputs.{field}",
+                    current_value=extra[field],
+                    required_value=pinned,
+                    message=f"scenario {spec.name!r} sends {field}={pinned} for {model}{accepted}",
+                )
+            )
+    accepted = settings.chat_template_kwargs_accepted
+    if "chat_template_kwargs" in extra and _as_sent(
+        extra["chat_template_kwargs"]
+    ) not in {_as_sent(value) for value in accepted}:
+        listed = "; ".join(orjson.dumps(value).decode() for value in accepted)
+        violations.append(
+            ScenarioViolation(
+                flag="extra_inputs.chat_template_kwargs",
+                current_value=extra["chat_template_kwargs"],
+                required_value=accepted[0] if accepted else "unset",
+                message=f"scenario {spec.name!r} takes these chat_template_kwargs for {model}: "
+                f"{listed or 'none'}",
+            )
+        )
+    # Assigned, not only filled in place, so that the results file's copy of the config shows what was sent.
+    run.cfg.endpoint.extra = dict(extra)
+    applied.append("model_settings")
+
+
+def _as_sent(value: Any) -> bytes | None:
+    """A request field's value as JSON with its keys in order, to compare two values as a server reads them.
+
+    Python holds True equal to 1 and 1.0, and a server does not. None for a value that cannot be sent.
+    """
+    try:
+        return orjson.dumps(value, option=orjson.OPT_SORT_KEYS)
+    except TypeError:
+        return None
+
+
+def _apply_invalidating_settings(
+    spec: ScenarioSpec, applied: list[str], *, invalid_reasons: list[str]
+) -> None:
+    """Make the run an invalid submission when it changes an environment setting that shapes the run.
+
+    The run is not refused: such a setting is how a limit is moved to study a server, and its results say so.
+    """
+    if not spec.invalidating_settings:
+        return
+    changed = changed_settings(scenario=spec)
+    for name in spec.invalidating_settings:
+        if name in changed:
+            _logger.warning(
+                "Scenario %r: %s is changed from its default, so the run is not a valid submission.",
+                spec.name,
+                name,
+            )
+            invalid_reasons.append(f"changed_setting:{name}")
+    applied.append("invalidating_settings")
+
+
+def _run_shape_settings(run: BenchmarkRun) -> Iterator[tuple[str, Any, str]]:
+    """Each setting of the run that changes what is sent or when, as its flag, its value and why it matters."""
+    if run.cfg.get_system_prompt() is not None:
+        yield "--system-prompt", "set", "every message comes from the dataset"
+    if run.cfg.get_warmup_phases():
+        yield (
+            "--warmup-*",
+            "set",
+            "a warmup would fill the server's cache before measuring",
+        )
+    for phase in run.cfg.get_profiling_phases():
+        settings = (
+            ("--request-cancellation-rate", phase.cancellation, "a request the client cancels is one the server need not answer"),
+            ("--concurrency-ramp-duration", phase.concurrency_ramp, "every user's first request goes out at once"),
+            ("--agentic-cache-warmup-duration", getattr(phase, "agentic_cache_warmup_duration", None), "a warmup would fill the server's cache before measuring"),
+            ("--request-count", phase.requests, "the run ends when measuring does"),
+            ("--conversation-num", phase.sessions, "the run ends when measuring does"),
+        )  # fmt: skip
+        for flag, value, why in settings:
+            if value is not None:
+                yield flag, value, why
+
+
+def _apply_fixed_run_shape(
+    run: BenchmarkRun,
+    spec: ScenarioSpec,
+    violations: list[ScenarioViolation],
+    applied: list[str],
+) -> None:
+    """Refuse a setting that changes what the scenario sends, or when it sends it."""
+    if not spec.fixed_run_shape:
+        return
+    found = [
+        ScenarioViolation(
+            flag=flag,
+            current_value=value if isinstance(value, int | float | str) else "set",
+            required_value="unset",
+            message=f"scenario {spec.name!r} sets what is sent and when: {why}",
+        )
+        for flag, value, why in _run_shape_settings(run)
+    ]
+    violations.extend(found)
+    if not found:
+        applied.append("fixed_run_shape")
+
+
+def _apply_require_server_token_count(
+    run: BenchmarkRun,
+    spec: ScenarioSpec,
+    violations: list[ScenarioViolation],
+    applied: list[str],
+) -> None:
+    """Refuse a run that would count tokens with the client's own tokenizer."""
+    if not spec.require_server_token_count:
+        return
+    if run.cfg.endpoint.use_server_token_count:
+        applied.append("require_server_token_count")
+        return
+    violations.append(
+        ScenarioViolation(
+            flag="--use-server-token-count",
+            current_value=False,
+            required_value=True,
+            message=f"scenario {spec.name!r} compares replies with token counts a server recorded, so it needs the "
+            "server's count of each reply",
+        )
+    )
+
+
+def _apply_allowed_endpoint_types(
+    run: BenchmarkRun,
+    spec: ScenarioSpec,
+    violations: list[ScenarioViolation],
+    applied: list[str],
+) -> None:
+    """Refuse an endpoint type the scenario does not run on."""
+    if not spec.allowed_endpoint_types:
+        return
+    endpoint_type = str(run.cfg.endpoint.type)
+    if endpoint_type not in spec.allowed_endpoint_types:
+        allowed = ", ".join(spec.allowed_endpoint_types)
+        violations.append(
+            ScenarioViolation(
+                flag="--endpoint-type",
+                current_value=endpoint_type,
+                required_value=allowed,
+                message=f"scenario {spec.name!r} replays recorded {allowed} requests",
+            )
+        )
+    else:
+        applied.append("allowed_endpoint_types")
+
+
+def _apply_allowed_extra_inputs(
+    run: BenchmarkRun,
+    spec: ScenarioSpec,
+    violations: list[ScenarioViolation],
+    applied: list[str],
+) -> None:
+    """Refuse ``--extra-inputs`` fields other than the few the scenario allows.
+
+    Extra inputs are merged over each request's own fields, so one could replace every turn's max_tokens, add a
+    second limit beside it, turn streaming off, or constrain decoding. Listing what is allowed covers the fields a
+    server accepts under another name. Sampling fields are allowed: the model's settings check their values, and a
+    model with no settings file needs them set by hand.
+    """
+    if spec.allowed_extra_inputs is None:
+        return
+    allowed = {*spec.allowed_extra_inputs, *SAMPLING_FIELDS}
+    for field in sorted(run.cfg.endpoint.extra.keys() - allowed):
+        violations.append(
+            ScenarioViolation(
+                flag=f"extra_inputs.{field}",
+                current_value=run.cfg.endpoint.extra[field],
+                required_value="unset",
+                message=f"scenario {spec.name!r} sets the request's fields; --extra-inputs may hold only "
+                f"{', '.join(spec.allowed_extra_inputs)}",
+            )
+        )
+    applied.append("allowed_extra_inputs")
 
 
 def _apply_random_seed(
