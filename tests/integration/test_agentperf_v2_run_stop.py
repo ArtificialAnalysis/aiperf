@@ -5,7 +5,9 @@ from pathlib import Path
 import orjson
 import pytest
 
+from aiperf.common.constants import IS_WINDOWS
 from tests.harness.utils import AIPerfCLI
+from tests.integration.conftest import AIPerfSignalCLI
 
 
 @pytest.fixture(autouse=True)
@@ -133,3 +135,46 @@ async def test_dead_server_stops_run_and_writes_invalid_result_with_reason(
     assert (
         "run_stopped:dead_server" in result.json.metadata["submission_invalid_reasons"]
     )
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.skipif(IS_WINDOWS, reason="No SIGINT on Windows.")
+async def test_run_interrupted_before_measuring_says_on_screen_that_it_is_invalid(
+    signal_cli: AIPerfSignalCLI,
+    mock_server_factory,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dataset = tmp_path / "loop.dag.jsonl"
+    write_loop_dataset(dataset, sessions=4, turns=60)
+    # As the scenario sets it: measuring would start 10 minutes after the first replies.
+    monkeypatch.setenv("AIPERF_LOOP_MEASURE_MARGIN_SECONDS", "600")
+
+    # The interrupt finds a request in flight for each user.
+    async with mock_server_factory(ttft=1_000, workers=1) as server:
+        result = await signal_cli.run_with_sigint(
+            f"""
+            aiperf profile
+                --scenario agentperf-v2
+                --input-file {dataset}
+                --custom-dataset-type dag_jsonl
+                --model test-model
+                --url {server.url}
+                --server-metrics {server.url}/vllm/metrics
+                --endpoint-type chat
+                --streaming
+                --use-server-token-count
+                --concurrency 2
+                --benchmark-duration 120
+                --ui none
+            """,
+            sigint_delay=3.5,
+            wait_for_profiling=True,
+        )
+
+    assert "run_cancelled" in result.json.metadata["submission_invalid_reasons"]
+    console = next(result.artifacts_dir.glob("**/profile_export_console.txt"))
+    printed = " ".join(console.read_text().split())
+    assert "The run was interrupted, which makes it invalid." in printed
+    assert "Measuring had not started, so there is no speed." in printed

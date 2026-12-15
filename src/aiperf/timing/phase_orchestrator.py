@@ -494,7 +494,8 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
 
             # Remove from active runners when fully complete
             # For seamless phases, this happens after returns complete (background task)
-            if not seamless_to_next:
+            # A cancel has already emptied the list.
+            if not seamless_to_next and runner in self._active_runners:
                 self._active_runners.remove(runner)
 
         # Barrier: a seamless phase's return-wait runs detached and

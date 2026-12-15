@@ -208,7 +208,9 @@ With a router or proxy in front of the server, give aiperf the router's address 
 server's metrics from that address. A router that serves none, as SGLang's does not, leaves the run without them:
 the run refuses to start, and nothing is sent. So it does with `--no-server-metrics`, and when one of several
 addresses gives none. Start SGLang with `--enable-metrics`. Behind a router, or Dynamo, pass the address of every server
-or worker itself, with `--server-metrics <address> <address>`: a router's own metrics do not count. With
+or worker itself, with `--server-metrics <address> <address>`: a router's own metrics do not count. A Dynamo worker gives
+its engine's metrics on a port of its own, which is off until you set `DYN_SYSTEM_PORT=<port>` on the worker. For
+TensorRT-LLM, start the worker with `--publish-metrics` as well. With
 `--unsafe-override` the run goes on as an invalid submission (`engine_metrics_not_read`). A router also has its own time limit for
 a request, 1,800 seconds by default on vllm-router: raise it above `--request-timeout-seconds`. A router that
 sends a failed request again hides the failure: the client then has a success with a long wait for its first token,
