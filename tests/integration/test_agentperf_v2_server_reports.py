@@ -138,6 +138,7 @@ async def test_run_whose_server_reports_no_cached_tokens_ends_when_measuring_is_
         assert samples[0] == {"prompt_tokens": 8, "completion_tokens": 1, "total_tokens": 9}  # fmt: skip
     else:
         assert stop.reason == "cached_tokens_not_reported"
+        assert "--server-cannot-report metrics cached_tokens" in stop.detail
         assert result.json.loop_run.window is None
         reasons = result.json.metadata["submission_invalid_reasons"]
         assert "run_stopped:cached_tokens_not_reported" in reasons
