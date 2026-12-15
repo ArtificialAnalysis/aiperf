@@ -41,6 +41,7 @@ from aiperf.common.environment import Environment
 from aiperf.common.hooks import background_task, on_command, on_message, on_pull_message
 from aiperf.common.messages import (
     AllRecordsReceivedMessage,
+    CachedTokensMissingMessage,
     DatasetConfiguredNotification,
     NetworkLatencyRecordMessage,
     ProcessAccuracyResultMessage,
@@ -90,6 +91,7 @@ from aiperf.gpu_telemetry.protocols import GPUTelemetryAccumulatorProtocol
 from aiperf.metrics.accumulator_models import AccumulatorMetricsSummary
 from aiperf.metrics.cache_reporting_hint import (
     CACHE_REPORTING_HINT,
+    CachedTokensWatch,
     usage_without_cache_in_record,
 )
 from aiperf.metrics.loop_grading import (
@@ -807,6 +809,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         self._routing_table = self._build_routing_table()
         self._warned_unrouted_record_types: set[str] = set()
         self._warned_missing_cache_reporting: bool = False
+        self._cached_tokens_watch = CachedTokensWatch()
         self._log_routing_table()
 
         # Single-flight guard for _process_results: the background finalize task
@@ -1068,6 +1071,20 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             self._warned_missing_cache_reporting = True
             self.warning(CACHE_REPORTING_HINT)
 
+    async def _watch_cached_tokens(self, record: MetricRecordsData) -> None:
+        """Tell the sender when the replies prove that the server reports no cached tokens, or prove it wrong."""
+        if record.metadata.benchmark_phase != CreditPhase.PROFILING:
+            return
+        try:
+            if self._cached_tokens_watch.observe(record):
+                message = CachedTokensMissingMessage(
+                    service_id=self.service_id,
+                    missing=self._cached_tokens_watch.missing,
+                )
+                await self.publish(message)
+        except Exception as e:  # noqa: BLE001 - the count of records that ends the run comes after this
+            self.warning(f"Could not watch for cached tokens: {e!r}")
+
     @on_pull_message(MessageType.RECORDS)
     async def _on_records(self, message: RecordsMessage) -> None:
         """Handle a per-request records envelope generically.
@@ -1101,6 +1118,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         for record in message.records:
             if isinstance(record, MetricRecordsData):
                 self._maybe_hint_missing_cache_reporting(record)
+                await self._watch_cached_tokens(record)
             dispatch_errors.extend(await self._dispatch_record(record))
 
         self._records_tracker.update_from_request(message.metadata, message.error)
@@ -2364,7 +2382,9 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             if wrote_rows and not await asyncio.to_thread(requests_file.is_file):
                 self._not_graded_because = "the per-request file is not there"
                 return None
-            levels = levels_for(run_model_settings(self.run))
+            levels = levels_for(
+                run_model_settings(self.run), self.run.cfg.server_cannot_report
+            )
             score = await asyncio.to_thread(
                 score_export, requests_file, self.loop_run, levels
             )

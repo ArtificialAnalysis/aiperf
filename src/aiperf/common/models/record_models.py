@@ -235,6 +235,11 @@ class MetricRecordMetadata(LoopPlace):
         default=None,
         description="The X-Request-ID header of the request. This is a unique ID for the request.",
     )
+    usage_sample: dict[str, Any] | None = Field(
+        default=None,
+        description="The usage block as the server sent it, on the first reply each record processor handled. A "
+        "field this client fails to read can then be told from one the server left out.",
+    )
     x_correlation_id: str | None = Field(
         default=None,
         description="The X-Correlation-ID header of the request. This is a shared ID for each user session/conversation in multi-turn.",

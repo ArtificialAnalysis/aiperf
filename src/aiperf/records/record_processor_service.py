@@ -132,6 +132,7 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
         # terminated by the timing strategy via the separate CreditReturn path,
         # so the overflow event is intentionally tolerated and kept out of every
         # user-facing metric while the run still terminates cleanly.
+        self._usage_sample_due = True
         self._drop_agentic_overflow_records: bool = False
         scenario_name = self.run.cfg.scenario
         if scenario_name is not None:
@@ -614,6 +615,10 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             first_token_perf_ns=first_token_perf_ns,
             last_content_perf_ns=last_content_perf_ns,
         )
+
+        if self._usage_sample_due and (usage := parsed_record.final_usage):
+            self._usage_sample_due = False
+            metadata = metadata.model_copy(update={"usage_sample": dict(usage)})
 
         # Flag context-overflow records for the records-side "skip" path when
         # the active scenario uses AGENTIC_REPLAY. RecordsManager will count

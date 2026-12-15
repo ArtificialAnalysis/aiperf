@@ -201,7 +201,7 @@ def grade(
     settings = scenario_model_settings(metadata.get("scenario"), model)
     pins_settings = scenario is not None and scenario.model_settings_dir is not None
     try:
-        levels = levels_for(settings)
+        levels = levels_for(settings, metadata.get("server_cannot_report") or ())
     except ValueError as e:
         sys.exit(f"Could not read the settings of {model}: {e}")
     try:

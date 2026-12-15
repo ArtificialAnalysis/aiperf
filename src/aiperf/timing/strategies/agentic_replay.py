@@ -105,6 +105,18 @@ if TYPE_CHECKING:
     from aiperf.timing.session_tree import SessionTreeRegistry
 
 
+def _needs_cached_tokens(run: BenchmarkRun | None) -> bool:
+    """Whether the run's scenario will not measure a server that reports no cached tokens, and no declaration
+    excuses this one."""
+    from aiperf.common.scenario.registry import SCENARIOS
+
+    name = run.cfg.scenario if run is not None else None
+    scenario = SCENARIOS.get(name) if isinstance(name, str) else None
+    if scenario is None or not scenario.require_cached_tokens:
+        return False
+    return "cached_tokens" not in run.cfg.server_cannot_report
+
+
 class AgenticReplayStrategy(AIPerfLoggerMixin):
     """Phase-aware trajectory-driven trace replay timing strategy.
 
@@ -228,6 +240,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.lanes_retrying_first_request: set[int | None] = set()
         self.first_replies_refused = 0
         self._warned_of_length_refusal = False
+        self._cached_tokens_missing = False
+        self._needs_cached_tokens = _needs_cached_tokens(run)
         self.phase_started_at: float | None = None
         self.first_replies_wall_ns: int | None = None
         self._margin_passed = False
@@ -1015,9 +1029,24 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                 asyncio.get_running_loop().call_later(margin_seconds, self._end_margin)
         return not self._margin_passed
 
+    def note_cached_tokens_missing(self, missing: bool) -> None:
+        """Keep whether the server has been seen to report no cached tokens, for when measuring is due."""
+        self._cached_tokens_missing = missing
+
     def _end_margin(self) -> None:
-        """Start measuring when the margin has passed, whether or not a turn goes out at that moment."""
+        """Start measuring when the margin has passed, whether or not a turn goes out at that moment. A server that
+        has been seen to report no cached tokens ends the run here, before the hour is spent on it."""
         self._margin_passed = True
+        over = self.measuring_ended is not None or self.lifecycle.is_sending_complete
+        if self._cached_tokens_missing and self._needs_cached_tokens and not over:
+            self.stop_run(
+                "cached_tokens_not_reported",
+                "Loop: the server reports no cached tokens, so a lost cache could not be told; ending the run before "
+                "measuring. Start the server with cache reporting (vLLM --enable-prompt-tokens-details, SGLang "
+                "--enable-cache-report). If it cannot report them, pass --server-cannot-report cached_tokens, and "
+                "say why in the submission",
+            )
+            return
         self._measuring()
 
     def _measures_for_a_set_time(self) -> bool:

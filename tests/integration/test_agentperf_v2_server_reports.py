@@ -5,6 +5,9 @@ from pathlib import Path
 import pytest
 
 from tests.harness.utils import AIPerfCLI, AIPerfMockServer
+from tests.integration.test_agentperf_v2_length_refusal import (
+    server_with_a_short_context,
+)
 from tests.integration.test_agentperf_v2_run_stop import write_loop_dataset
 
 
@@ -80,3 +83,38 @@ async def test_run_that_goes_on_without_the_engines_metrics_is_flagged_for_it(
     reasons = metadata["submission_invalid_reasons"]
     assert ("engine_metrics_not_read" in reasons) is invalid_for_it
     assert metadata["server_cannot_report"] == ([] if invalid_for_it else ["metrics"])
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("declared", [False, True])
+async def test_run_whose_server_reports_no_cached_tokens_ends_when_measuring_is_due(
+    cli: AIPerfCLI,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    declared: bool,
+) -> None:
+    # The scenario waits 10 minutes; in 3 seconds each user has some 30 replies from this server.
+    monkeypatch.setenv("AIPERF_LOOP_MEASURE_MARGIN_SECONDS", "3")
+    dataset = tmp_path / "loop.dag.jsonl"
+    write_loop_dataset(dataset, sessions=4, turns=60)
+    cannot = "metrics cached_tokens" if declared else "metrics"
+
+    # This server's usage block has no cached tokens, as vLLM's has none without --enable-prompt-tokens-details.
+    async with server_with_a_short_context(too_long=(), reply_after_s=0.1) as url:
+        result = await cli.run(
+            command(dataset, url, f"--server-cannot-report {cannot}"),
+            timeout=120.0,
+            assert_success=False,
+        )
+
+    stop = result.json.run_stop
+    if declared:
+        assert stop is None
+        checks = {check.name: check for check in result.json.run_checks}
+        assert checks["cache_misses"].status == "not_reported"
+    else:
+        assert stop.reason == "cached_tokens_not_reported"
+        assert result.json.loop_run.window is None
+        reasons = result.json.metadata["submission_invalid_reasons"]
+        assert "run_stopped:cached_tokens_not_reported" in reasons

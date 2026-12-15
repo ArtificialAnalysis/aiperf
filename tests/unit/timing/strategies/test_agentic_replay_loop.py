@@ -886,6 +886,35 @@ def test_finish_lane_if_done_every_slice_finished_with_no_margin_ends_the_run_by
     assert strategy.loop_slice_times().loop_run.window.ended_by == "slices"
 
 
+@pytest.mark.parametrize(
+    ("needed", "told", "stopped"),
+    [
+        pytest.param(True, [True], True, id="missing"),
+        pytest.param(True, [True, False], False, id="missing-then-seen"),
+        pytest.param(True, [], False, id="nothing-was-said"),
+        pytest.param(False, [True], False, id="missing-and-declared"),
+    ],
+)  # fmt: skip
+@pytest.mark.asyncio
+async def test_end_margin_server_that_reports_no_cached_tokens_stops_the_run(
+    needed: bool, told: list[bool], stopped: bool
+) -> None:
+    rules = HELD_START.model_copy(update={"measure_margin_seconds": 600.0})
+    strategy = with_first_replies_back(rules)
+    strategy._needs_cached_tokens = needed
+    assert strategy._measuring() is False
+    for missing in told:
+        strategy.note_cached_tokens_missing(missing)
+
+    strategy._end_margin()
+
+    assert (strategy.run_stop is not None) is stopped
+    assert (strategy.measuring_started_wall_ns is None) is stopped
+    if stopped:
+        assert strategy.run_stop.reason == "cached_tokens_not_reported"
+        assert "--enable-cache-report" in strategy.run_stop.detail
+
+
 @pytest.mark.asyncio
 async def test_measuring_margin_that_ends_after_sending_stopped_starts_no_measuring() -> (
     None

@@ -461,6 +461,7 @@ class MessageType(CaseInsensitiveStrEnum):
     TELEMETRY_RECORDS = "telemetry_records"
     TELEMETRY_STATUS = "telemetry_status"
     SERVER_METRICS_STATUS = "server_metrics_status"
+    CACHED_TOKENS_MISSING = "cached_tokens_missing"
     NETWORK_LATENCY_RECORD = "network_latency_record"
     WORKER_GROUP_STATS = "worker_group_stats"
     WORKER_HEALTH = "worker_health"

@@ -347,6 +347,11 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
             if progress is not None:
                 progress.record_fatal_error(error)
 
+    def note_cached_tokens_missing(self, missing: bool) -> None:
+        """Tell each running phase whether the server has been seen to report no cached tokens."""
+        for runner in list(self._active_runners):
+            runner.note_cached_tokens_missing(missing)
+
     def _on_seamless_phase_error(self, error: BaseException) -> None:
         """Capture a fatal failure surfaced by a seamless phase's detached
         return-wait task so ``_execute_phases`` re-raises it. First error wins."""

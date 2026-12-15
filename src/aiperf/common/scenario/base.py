@@ -314,6 +314,12 @@ class ScenarioSpec(AIPerfBaseModel):
         "then show whether the server uses speculative decoding. A run that declares it cannot give them "
         "(--server-cannot-report metrics) starts, and carries a flag.",
     )
+    require_cached_tokens: bool = Field(
+        default=False,
+        description="Stop the run when measuring is due to start and the server has been seen to report no cached "
+        "tokens: a server that has lost its cache could not be told from one that keeps it. Not for a run that "
+        "declares it (--server-cannot-report cached_tokens).",
+    )
     require_server_token_count: bool = Field(
         default=False,
         description="Require --use-server-token-count: the scenario's figures and checks compare replies with token "

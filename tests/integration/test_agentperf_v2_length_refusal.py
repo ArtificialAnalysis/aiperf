@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+import asyncio
 import socket
 from collections import Counter
 from collections.abc import AsyncIterator
@@ -47,6 +48,7 @@ async def chat(request: web.Request) -> web.StreamResponse:
     # A session's first prompt has the run's cache marker before the recorded text.
     if asked.endswith(request.app["too_long"]):
         return web.json_response(REFUSAL, status=400)
+    await asyncio.sleep(request.app["reply_after_s"])
     response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
     await response.prepare(request)
     for chunk in REPLY:
@@ -58,11 +60,12 @@ async def chat(request: web.Request) -> web.StreamResponse:
 
 @asynccontextmanager
 async def server_with_a_short_context(
-    too_long: tuple[str, ...] = TOO_LONG,
+    too_long: tuple[str, ...] = TOO_LONG, reply_after_s: float = 0.0
 ) -> AsyncIterator[str]:
     """A chat server that refuses the prompts in ``too_long`` as vLLM refuses a prompt past its context."""
     app = web.Application()
     app["too_long"] = tuple(too_long)
+    app["reply_after_s"] = reply_after_s
     app.router.add_post("/v1/chat/completions", chat)
     runner = web.AppRunner(app)
     await runner.setup()

@@ -43,6 +43,15 @@ class ServerMetricsStatusMessage(BaseServiceMessage):
     )
 
 
+class CachedTokensMissingMessage(BaseServiceMessage):
+    """Message from RecordsManager to TimingManager: whether the replies so far show that the server reports no
+    cached tokens. Only sent when that is proved, or proved wrong: with no message the run goes on."""
+
+    message_type: MessageTypeT = MessageType.CACHED_TOKENS_MISSING
+
+    missing: bool = Field(description="Whether the server leaves the count out")
+
+
 class ProcessServerMetricsResultMessage(BaseServiceMessage):
     """Message containing processed server metrics results - mirrors ProcessTelemetryResultMessage."""
 

@@ -9,6 +9,7 @@ same checks with the same code. Each check's levels come from the model's settin
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -42,6 +43,8 @@ ALL_TRAFFIC_REPLIES = "replies in flight while measuring"
 
 LOOP_COMPRESSION_PCT = 80
 """A capped reply whose text zlib shrinks by more than this is a loop."""
+FINISH_REASON_ODD_PCT = 0.5
+"""The share of replies that may lack a finish reason before a check that requires one fails."""
 THROUGHPUT_BIN_SECONDS = 300
 COLLAPSE_FLAG_SHARE = 0.6
 """A bin whose output for each request in flight is under this share of the median bin's is a low bin, and a flag.
@@ -83,15 +86,32 @@ That keeps a failed request_records: a file the run found short of records is st
 """
 
 
-def levels_for(settings: ModelSettings | None) -> dict[str, CheckLevels]:
-    """A model's levels: the ones its settings file states, over the ones the client ships with."""
+CHECKS_THAT_READ: dict[str, tuple[str, ...]] = {
+    "cached_tokens": ("cache_misses",),
+    "reasoning_tokens": ("reasoning_share",),
+    "prompt_tokens": ("prompt_vs_recorded",),
+    "finish_reasons": ("replies_at_cap", "tool_call_share"),
+}
+"""The checks that fail when the server leaves out what they read, by what a server may declare it cannot report."""
+
+
+def levels_for(
+    settings: ModelSettings | None, cannot_report: Iterable[str] = ()
+) -> dict[str, CheckLevels]:
+    """A model's levels: the ones its settings file states, over the ones the client ships with.
+
+    ``cannot_report`` is what the run declared its server unable to report: a check that reads it is then flagged
+    for its absence, as not reported, instead of failed."""
     stated = settings.checks if settings else {}
     unknown = sorted(stated.keys() - DEFAULT_LEVELS.keys())
     if unknown:
         raise ValueError(
             f"The settings of {settings.model} give levels for checks that do not exist: {', '.join(unknown)}"
         )
-    return {**DEFAULT_LEVELS, **stated}
+    levels = {**DEFAULT_LEVELS, **stated}
+    for name in (check for what in cannot_report for check in CHECKS_THAT_READ.get(what, ())):  # fmt: skip
+        levels[name] = levels[name].model_copy(update={"field_required": False})
+    return levels
 
 
 def is_capped(row: RequestRow) -> bool:
@@ -254,6 +274,9 @@ def _needing_finish_reasons(
         f"{missing:,} of {len(replies):,} replies carried no finish reason, so a cap the server applied itself "
         "would not show on them."
     )
+    # A few odd replies among thousands are no server that leaves the field out, and must not end a run.
+    if levels.field_required and 100 * missing <= FINISH_REASON_ODD_PCT * len(replies):
+        return check.model_copy(update={"detail": f"{check.detail} {note}"})
     return _at_least_unreported(check, levels, note)
 
 

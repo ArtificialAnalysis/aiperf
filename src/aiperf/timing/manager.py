@@ -23,6 +23,7 @@ from aiperf.common.hooks import (
     on_stop,
 )
 from aiperf.common.messages import (
+    CachedTokensMissingMessage,
     DatasetConfigurationFailedNotification,
     DatasetConfiguredNotification,
     HeartbeatMessage,
@@ -108,6 +109,14 @@ class TimingManager(BaseComponentService):
         """
         if message.service_type == ServiceType.WORKER:
             self.sticky_router.note_worker_heartbeat(message.service_id)
+
+    @on_message(MessageType.CACHED_TOKENS_MISSING)
+    async def _on_cached_tokens_missing(
+        self, message: CachedTokensMissingMessage
+    ) -> None:
+        """Pass on that the server reports no cached tokens, for a scenario that will not measure without them."""
+        if self._phase_orchestrator:
+            self._phase_orchestrator.note_cached_tokens_missing(message.missing)
 
     @on_message(MessageType.DATASET_CONFIGURED_NOTIFICATION)
     async def _on_dataset_configured_notification(

@@ -13,6 +13,7 @@ end-of-run summary (aggregated results), sharing one message and one definition.
 from collections.abc import Mapping
 from typing import Any
 
+from aiperf.common.messages.inference_messages import MetricRecordsData
 from aiperf.common.models import MetricResult
 from aiperf.metrics.types.usage_cache_metrics import UsagePromptCacheReadTokensMetric
 from aiperf.metrics.types.usage_metrics import UsagePromptTokensMetric
@@ -43,6 +44,43 @@ def usage_without_cache_in_record(record: Mapping[str, Any]) -> bool:
         record.get(UsagePromptTokensMetric.tag) is not None
         and record.get(UsagePromptCacheReadTokensMetric.tag) is None
     )
+
+
+class CachedTokensWatch:
+    """Tells a server that reports no cached tokens, from the replies as they come.
+
+    One reply without the count proves nothing: an SGLang build leaves it out when it is zero, as it is for every
+    user's first request. So the proof is a number of follow-on replies without it, whose conversation's turn before
+    the same user had had answered, and no reply with it.
+    """
+
+    FOLLOW_ONS_NEEDED = 5
+
+    def __init__(self) -> None:
+        self._answered: set[tuple[int | None, str | None, int]] = set()
+        self._follow_ons_without = 0
+        self._seen = False
+        self.missing = False
+
+    def observe(self, record: MetricRecordsData) -> bool:
+        """Note one reply; True when that changes whether the server is known to leave the count out."""
+        if record.error is not None or self._seen:
+            return False
+        if record.metrics.get(UsagePromptCacheReadTokensMetric.tag) is not None:
+            self._seen = True
+            changed, self.missing = self.missing, False
+            self._answered.clear()
+            return changed
+        meta = record.metadata
+        if not usage_without_cache_in_record(record.metrics) or meta.turn_index is None:
+            return False
+        where = (meta.lane, meta.conversation_id)
+        self._follow_ons_without += (*where, meta.turn_index - 1) in self._answered
+        self._answered.add((*where, meta.turn_index))
+        if self.missing or self._follow_ons_without < self.FOLLOW_ONS_NEEDED:
+            return False
+        self.missing = True
+        return True
 
 
 def usage_without_cache_in_results(results: list[MetricResult]) -> bool:

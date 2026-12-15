@@ -11,7 +11,8 @@ from aiperf.common.enums import RunCheckStatus
 from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
 from aiperf.common.models.pooled_speed_models import FirstTokenWaits
 from aiperf.common.models.run_check_models import CheckLevels, RunCheck
-from aiperf.common.scenario.model_settings import ModelSettings
+from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
+from aiperf.common.scenario.model_settings import ModelSettings, load_model_settings
 from aiperf.metrics.loop_grading import (
     DEFAULT_LEVELS,
     check_burst_delivery,
@@ -1440,6 +1441,50 @@ def test_request_checks_long_waits_sent_before_measuring_are_named_and_still_fla
     assert status_and_value(check) == (WARN, 400)
     assert ("before measuring started" in check.detail) is (says is not None)
     assert says is None or says in check.detail
+
+
+KIMI = load_model_settings(AGENTPERF_V2.model_settings_dir, "kimi-k3.1-pro")
+
+
+@pytest.mark.parametrize(
+    ("left_out", "declared", "check_name"),
+    [
+        param({"reasoning_tokens": None}, "reasoning_tokens", "reasoning_share", id="reasoning-tokens"),
+        param({"prompt_tokens": None}, "prompt_tokens", "prompt_vs_recorded", id="prompt-tokens"),
+        param({"finish_reason": None}, "finish_reasons", "tool_call_share", id="finish-reasons-for-tool-calls"),
+        param({"finish_reason": None}, "finish_reasons", "replies_at_cap", id="finish-reasons-for-the-caps"),
+        param({"cached_tokens": None}, "cached_tokens", "cache_misses", id="cached-tokens"),
+    ],
+)  # fmt: skip
+def test_request_checks_field_the_server_leaves_out_fails_the_run_unless_it_was_declared(
+    left_out: dict[str, None], declared: str, check_name: str
+) -> None:
+    whole = {"reasoning_tokens": 60, "prompt_tokens": 10_000, "finish_reason": "tool_calls", "cached_tokens": 10_000}  # fmt: skip
+    fields = whole | left_out
+    cached = fields.pop("cached_tokens")
+    rows = [turn(i, cached=cached, prompt=10_000, **fields) for i in range(10)]
+
+    def status(*cannot_report: str) -> RunCheckStatus:
+        levels = levels_for(KIMI, cannot_report)
+        checks = request_checks(rows, None, levels, waits=None)
+        return next(check.status for check in checks if check.name == check_name)
+
+    assert status() == FAIL
+    assert status(declared) == NOT_REPORTED
+
+
+@pytest.mark.parametrize(
+    ("without", "status"), [param(5, OK, id="half-a-percent"), param(6, FAIL, id="more-than-that")]
+)  # fmt: skip
+def test_check_replies_at_cap_a_few_replies_without_a_finish_reason_do_not_fail_a_run(
+    without: int, status: RunCheckStatus
+) -> None:
+    rows = [reply(finish_reason=None if i < without else "stop") for i in range(1000)]
+
+    check = check_replies_at_cap(rows, levels_for(KIMI)["replies_at_cap"])
+
+    assert check.status == status
+    assert f"{without} of 1,000 replies carried no finish reason" in check.detail
 
 
 def test_request_checks_one_request_refused_as_too_long_makes_the_run_invalid() -> None:

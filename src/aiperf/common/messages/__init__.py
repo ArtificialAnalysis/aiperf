@@ -41,6 +41,7 @@ from aiperf.common.messages.progress_messages import (
     SystemStateChangedMessage,
 )
 from aiperf.common.messages.server_metrics_messages import (
+    CachedTokensMissingMessage,
     ProcessServerMetricsResultMessage,
     RealtimeServerMetricsMessage,
     ServerMetricsStatusMessage,
@@ -103,6 +104,7 @@ __all__ = [
     "RequiresRequestNSMixin",
     "ResultsExportedMessage",
     "RealtimeServerMetricsMessage",
+    "CachedTokensMissingMessage",
     "ServerMetricsStatusMessage",
     "SystemStateChangedMessage",
     "TargetedServiceMessage",

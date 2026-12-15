@@ -26,7 +26,8 @@
     "replies_at_cap": {
       "flag_above": 0.05,
       "invalid_above": 0.25,
-      "min_count": 3
+      "min_count": 3,
+      "field_required": true
     },
     "output_in_capped_replies": {
       "flag_above": 5,
@@ -46,7 +47,8 @@
       "flag_below": -1,
       "flag_above": 1,
       "invalid_below": -3,
-      "invalid_above": 3
+      "invalid_above": 3,
+      "field_required": true
     },
     "failed_requests": {
       "flag_above": 0.5,
@@ -56,7 +58,8 @@
       "invalid_above": 0
     },
     "cache_misses": {
-      "flag_above": 5
+      "flag_above": 5,
+      "field_required": true
     },
     "first_token_wait": {
       "flag_above": 300,
@@ -67,11 +70,13 @@
       "invalid_above": 50
     },
     "reasoning_share": {
-      "invalid_below": 10
+      "invalid_below": 10,
+      "field_required": true
     },
     "tool_call_share": {
       "flag_below": 90,
-      "invalid_below": 50
+      "invalid_below": 50,
+      "field_required": true
     },
     "completion": {
       "invalid_above": 0

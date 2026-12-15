@@ -19,10 +19,12 @@ REPLY = {
         "outside_slice": False,
         "request_start_ns": 10 * S,
         "request_end_ns": 12 * S,
+        "reply_end": {"max_tokens": 32_768, "finish_reason": "tool_calls"},
     },
     "metrics": {
         "time_to_first_token": {"value": 500.0, "unit": "ms"},
         "output_sequence_length": {"value": 100, "unit": "tokens"},
+        "usage_reasoning_tokens": {"value": 60, "unit": "tokens"},
     },
 }
 

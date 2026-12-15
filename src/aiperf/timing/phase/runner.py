@@ -430,6 +430,12 @@ class PhaseRunner(TaskManagerMixin):
             ramper.stop()
         self._scheduler.cancel_all()
 
+    def note_cached_tokens_missing(self, missing: bool) -> None:
+        """Pass it to a strategy that asks; the others have no use for it."""
+        note = getattr(self._strategy, "note_cached_tokens_missing", None)
+        if callable(note):
+            note(missing)
+
     async def publish_cancelled(self) -> None:
         """Publish what the phase had recorded when it was cancelled: its counts, its branch counters and, on the
         loop, its record with measuring ended at the cancel. A cancelled run's results are written at once, before
