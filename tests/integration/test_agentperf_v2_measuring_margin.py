@@ -8,7 +8,8 @@ from aiperf.metrics.loop_scoring import read_request_rows
 from tests.harness.utils import AIPerfCLI
 from tests.integration.test_agentperf_v2_run_stop import write_loop_dataset
 
-MARGIN_NS = 2_000_000_000
+# A timer can fire a little early against the wall clock: 0.4 ms on a CI machine.
+MARGIN_NS = 2_000_000_000 - 50_000_000
 
 
 def command(dataset: Path, url: str) -> str:
