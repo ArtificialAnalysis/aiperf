@@ -68,6 +68,7 @@ from aiperf.common.results_markers import (
     write_ready_marker,
 )
 from aiperf.common.server_reports import (
+    HOW_TO_DECLARE_NO_METRICS,
     HOW_TO_GIVE_METRICS,
     why_metrics_cannot_be_used,
 )
@@ -608,7 +609,8 @@ class SystemController(
             or "metrics" in cfg.server_cannot_report
         ):
             return
-        problem = "server metrics are switched off (--no-server-metrics)"
+        problem = "server metrics are switched off"
+        advice = "Leave out --no-server-metrics."
         if cfg.server_metrics.enabled:
             # Sent while the services were configured, so it is here or about to be. A message that was lost says
             # nothing of the server: the run goes on, and its final check still looks at what was collected.
@@ -622,9 +624,10 @@ class SystemController(
                 engine_metrics_found=status.engine_metrics_found,
                 unanswered=status.unanswered,
             )
+            advice = HOW_TO_GIVE_METRICS
         if problem is None:
             return
-        message = f"Scenario {cfg.scenario!r} needs the serving engine's own metrics, and {problem}. {HOW_TO_GIVE_METRICS}"
+        message = f"Scenario {cfg.scenario!r} needs the serving engine's own metrics, and {problem}. {advice} {HOW_TO_DECLARE_NO_METRICS}"
         if not cfg.unsafe_override:
             async with self.try_operation_or_stop("Read the server's metrics"):
                 raise ValueError(message)

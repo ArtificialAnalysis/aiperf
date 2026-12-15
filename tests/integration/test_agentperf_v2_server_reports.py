@@ -43,8 +43,8 @@ def command(dataset: Path, url: str, *more: str) -> str:
     [
         # The mock server answers at /metrics with series of its own, as a router or Dynamo does.
         pytest.param("", "no address gave a metric of the engine itself", id="a-front-ends-metrics"),
-        pytest.param("--no-server-metrics", "switched off (--no-server-metrics)", id="switched-off"),
-        pytest.param("--server-metrics {url}/vllm/metrics http://127.0.0.1:9", "http://127.0.0.1:9/metrics did not answer", id="one-of-two-servers-is-down"),
+        pytest.param("--no-server-metrics", "switched off. Leave out --no-server-metrics.", id="switched-off"),
+        pytest.param("--server-metrics {url}/vllm/metrics http://127.0.0.1:9", "http://127.0.0.1:9/metrics gave no metrics", id="one-of-two-servers-is-down"),
     ],
 )  # fmt: skip
 async def test_run_whose_engine_metrics_cannot_be_read_sends_nothing(
