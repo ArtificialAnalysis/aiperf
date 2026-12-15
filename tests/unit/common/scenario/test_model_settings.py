@@ -160,7 +160,7 @@ def test_apply_scenario_no_settings_file_runs_as_an_invalid_submission(
 
     assert "temperature" not in run.cfg.endpoint.extra
     assert outcome.submission_valid is False
-    assert outcome.submission_invalid_reasons == ["model_settings_missing"]
+    assert "model_settings_missing" in outcome.submission_invalid_reasons
 
 
 @pytest.mark.parametrize(
@@ -578,3 +578,20 @@ def test_apply_scenario_changed_setting_that_does_not_shape_the_run_leaves_it_va
     monkeypatch.setattr(Environment.HTTP, "X_SMG_ROUTING_KEY_FROM_CORRELATION_ID", True)
 
     assert apply_scenario(build_run()).submission_valid is True
+
+
+@pytest.mark.parametrize(
+    ("subset", "reasons"),
+    [
+        param("kimi-k3.1-pro/sets", [], id="the-published-dataset"),
+        param(None, ["dataset_not_published", "model_settings_missing"], id="a-file-of-the-users-own"),
+    ],
+)  # fmt: skip
+def test_apply_scenario_run_of_a_file_of_the_users_own_runs_as_an_invalid_submission(
+    subset: str | None, reasons: list[str]
+) -> None:
+    # Only the published dataset's loader checks each file against the dataset's manifest.
+    outcome = apply_scenario(build_run(subset=subset))
+
+    assert outcome.submission_invalid_reasons == reasons
+    assert outcome.submission_valid is (not reasons)

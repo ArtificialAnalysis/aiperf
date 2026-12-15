@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from aiperf.common.models.export_models import JsonExportData
     from aiperf.common.models.pooled_speed_models import LoopScore
     from aiperf.common.models.run_check_models import RunCheck
+    from aiperf.common.scenario.base import ScenarioSpec
 
 app = App(name="grade")
 
@@ -116,6 +117,20 @@ def _checks(score: LoopScore, results: JsonExportData) -> list[RunCheck] | None:
     return with_one_records_check(checks, short)
 
 
+def _dataset_not_published(scenario: ScenarioSpec | None, metadata: dict) -> bool:
+    """Whether the run replayed other sessions than the published dataset of its scenario: a file of the user's
+    own, which leaves no ``metadata.dataset``, or another version of the dataset than the one this aiperf replays."""
+    if scenario is None or scenario.published_loader is None:
+        return False
+    from aiperf.dataset.loader.agentperf_v2 import DATASET_REVISION
+
+    dataset = metadata.get("dataset") or {}
+    return (
+        dataset.get("loader") != scenario.published_loader
+        or dataset.get("hf_revision") != DATASET_REVISION
+    )
+
+
 def _reasons(
     results: JsonExportData, checks: list[RunCheck] | None, *, settings_missing: bool
 ) -> list[str]:
@@ -123,6 +138,7 @@ def _reasons(
     reasons list that lost one does not make the run valid."""
     from aiperf.common.enums import RunCheckStatus
     from aiperf.common.scenario.registry import SCENARIOS
+    from aiperf.common.scenario.validator import DATASET_NOT_PUBLISHED_REASON
     from aiperf.exporters.aggregate.aggregate_base_exporter import RUN_CANCELLED_REASON
 
     metadata = getattr(results, "metadata", None) or {}
@@ -137,6 +153,9 @@ def _reasons(
     found = [
         f"run_stopped:{results.run_stop.reason}" if results.run_stop else "",
         RUN_CANCELLED_REASON if results.was_cancelled else "",
+        DATASET_NOT_PUBLISHED_REASON
+        if _dataset_not_published(scenario, metadata)
+        else "",
         "model_settings_missing" if settings_missing else "",
         *(
             f"changed_setting:{name}"
@@ -167,7 +186,8 @@ def grade(
 
     Taken from the results file as the run left them: the measuring window and idle skips, a check that is not
     graded from the per-request records, such as ``acceptance_length``, a check the saved file cannot support,
-    and a reason that is not a failed check, such as ``unsafe_override``. A stop is read from ``run_stop``.
+    and a reason that is not a failed check, such as ``unsafe_override``. A stop is read from ``run_stop``. A run
+    of a file of your own, or of another version of the dataset than this aiperf replays, is not a valid submission.
 
     Examples:
         aiperf grade ./results/kimi-k3.1-pro-c16/

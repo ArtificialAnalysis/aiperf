@@ -400,7 +400,7 @@ Grade a run again from the files it exported.
 
 Reads ``profile_export.jsonl`` and ``profile_export_aiperf.json``, and prints as JSON the run's figures, its checks and whether it is a valid submission. The run grades itself the same way, from the same file, so the two agree; a later aiperf grades an older run by its own rules.
 
-Taken from the results file as the run left them: the measuring window and idle skips, a check that is not graded from the per-request records, such as ``acceptance_length``, a check the saved file cannot support, and a reason that is not a failed check, such as ``unsafe_override``. A stop is read from ``run_stop``.
+Taken from the results file as the run left them: the measuring window and idle skips, a check that is not graded from the per-request records, such as ``acceptance_length``, a check the saved file cannot support, and a reason that is not a failed check, such as ``unsafe_override``. A stop is read from ``run_stop``. A run of a file of your own, or of another version of the dataset than this aiperf replays, is not a valid submission.
 
 **Examples:**
 

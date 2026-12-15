@@ -24,6 +24,8 @@ AGENTPERF_V2 = ScenarioSpec(
         "AIPERF_DAG_FAIL_FAST",
     ),
     require_loader=("agentperf_v2", "dag_jsonl"),
+    # The dataset loader checks each file against the published manifest; a file of one's own is not checked.
+    published_loader="agentperf_v2",
     min_benchmark_duration_seconds=1,
     default_benchmark_duration_seconds=43200,
     default_trajectory_start_min_ratio=0.0,
