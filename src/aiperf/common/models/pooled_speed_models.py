@@ -119,17 +119,17 @@ class FirstTokenWaits(AIPerfBaseModel):
         "that waited got no first token: itself and the lane's later ones in a row with none, up to the first "
         "token that ended the wait. None when that request got its own first token.",
     )
-    over_flag: NonNegativeInt = Field(
+    over_5_minutes: NonNegativeInt = Field(
         default=0,
-        description="Requests after their lane's first reply that waited longer than the limit's flag level.",
+        description="Requests after their lane's first reply that waited longer than 5 minutes.",
     )
     over_invalid: NonNegativeInt = Field(
         default=0,
         description="Requests after their lane's first reply that waited longer than the limit's invalid level.",
     )
-    over_flag_sent_before_measuring: NonNegativeInt | None = Field(
+    over_5_minutes_sent_before_measuring: NonNegativeInt | None = Field(
         default=None,
-        description="How many of over_flag were sent before measuring started, as a server reads again the histories "
+        description="How many of over_5_minutes were sent before measuring started, as a server reads again the histories "
         "it dropped during the start. None for a run with no measuring window.",
     )
 

@@ -406,7 +406,7 @@ def test_first_token_waits_lanes_first_request_is_left_out_of_the_limit() -> Non
 
     assert waits.longest_s == approx(400)
     assert waits.longest_after_first_s == approx(60)
-    assert (waits.over_flag, waits.over_invalid) == (0, 0)
+    assert (waits.over_5_minutes, waits.over_invalid) == (0, 0)
 
 
 def test_first_token_waits_first_request_sent_again_after_failing_is_left_out_too() -> (
@@ -439,7 +439,7 @@ def test_first_token_waits_reply_that_failed_after_its_first_token_waited_until_
     waits = first_token_waits(rows, window=None)
 
     assert waits.longest_after_first_s == approx(2)
-    assert (waits.over_flag, waits.over_invalid) == (0, 0)
+    assert (waits.over_5_minutes, waits.over_invalid) == (0, 0)
 
 
 def test_first_token_waits_token_of_a_reply_that_later_failed_ends_an_earlier_failed_requests_wait() -> (
@@ -487,7 +487,7 @@ def test_first_token_waits_request_with_no_first_token_waits_for_the_lanes_next_
 
     # The failed request is sent at 10 s; its lane next gets a first token at 380 s.
     assert waits.longest_after_first_s == approx(370)
-    assert (waits.over_flag, waits.over_invalid) == (2, 0)
+    assert (waits.over_5_minutes, waits.over_invalid) == (2, 0)
 
 
 def test_first_token_waits_give_the_tokens_and_time_of_the_reply_after_the_longest_wait() -> (
@@ -521,7 +521,7 @@ def test_first_token_waits_request_that_failed_at_once_does_not_wait_through_the
 
     # 0.4 s for the refusal, and 2 s for the next request's first token.
     assert waits.longest_after_first_s == approx(2.4)
-    assert (waits.over_flag, waits.over_invalid) == (0, 0)
+    assert (waits.over_5_minutes, waits.over_invalid) == (0, 0)
     assert waits.longest_after_first_requests_without_first_token == 1
 
 
@@ -591,7 +591,7 @@ def test_first_token_waits_lane_whose_first_request_was_refused_for_length_is_in
     waits = first_token_waits(rows, window=None)
 
     assert waits.longest_after_first_s == approx(349)
-    assert waits.over_flag == 1
+    assert waits.over_5_minutes == 1
 
 
 @pytest.mark.parametrize(

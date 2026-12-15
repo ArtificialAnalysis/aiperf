@@ -504,8 +504,10 @@ def _flight(row: RequestRow) -> tuple[int, int]:
     return max(row.first_token_ns, row.start_ns), 1
 
 
-WAIT_LEVELS = CheckLevels(flag_above=300, invalid_above=600)
-"""The wait limit, in seconds: flag a wait over 5 minutes, and over 10 the run is invalid."""
+WAIT_LEVELS = CheckLevels(invalid_above=600)
+"""The wait limit, in seconds: over 10 minutes the run is invalid."""
+LONG_WAIT_SECONDS = 300
+"""A wait worth counting in the results. It is no flag: the longest wait is published beside every point."""
 
 
 def first_token_waits(
@@ -590,11 +592,11 @@ def first_token_waits(
         longest_after_first_requests_without_first_token=_requests_behind_longest_wait(
             later_waits, by_lane, waited_until
         ),
-        over_flag=_waits_over(later_waits_ns, levels.flag_above),
+        over_5_minutes=_waits_over(later_waits_ns, LONG_WAIT_SECONDS),
         over_invalid=_waits_over(later_waits_ns, levels.invalid_above),
-        over_flag_sent_before_measuring=_waits_over(
+        over_5_minutes_sent_before_measuring=_waits_over(
             [wait_ns for wait_ns, row in later_waits if row.start_ns < window.start_ns],
-            levels.flag_above,
+            LONG_WAIT_SECONDS,
         )
         if window
         else None,

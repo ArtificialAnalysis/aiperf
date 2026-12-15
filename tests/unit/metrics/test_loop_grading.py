@@ -139,7 +139,7 @@ def test_check_replies_at_cap_counts_replies_that_reached_max_tokens() -> None:
 
     check = check_replies_at_cap(replies, DEFAULT_LEVELS["replies_at_cap"])
 
-    assert status_and_value(check) == (WARN, approx(0.6))
+    assert status_and_value(check) == (OK, approx(0.6))
     assert "the recording reached it on 3 of those turns" in check.detail
     assert "the server cut them" not in check.detail
 
@@ -320,7 +320,7 @@ def test_check_output_in_capped_replies_grades_the_share_of_tokens() -> None:
         replies, DEFAULT_LEVELS["output_in_capped_replies"]
     )
 
-    assert status_and_value(check) == (WARN, approx(6.0))
+    assert status_and_value(check) == (OK, approx(6.0))
 
 
 def test_check_output_in_capped_replies_fewer_capped_replies_than_the_minimum_is_not_graded() -> (
@@ -386,14 +386,16 @@ def test_check_looping_replies_run_with_no_finish_reason_is_not_reported() -> No
     assert status_and_value(check) == (NOT_REPORTED, approx(0))
 
 
-def test_check_looping_replies_one_loop_in_many_replies_flags() -> None:
+def test_check_looping_replies_one_loop_in_many_replies_is_a_number_and_no_flag() -> (
+    None
+):
     replies = [reply(64, max_tokens=64, compression_pct=90.0)] + [
         reply(10, max_tokens=64) for _ in range(399)
     ]
 
-    assert (
-        check_looping_replies(replies, DEFAULT_LEVELS["looping_replies"]).status == WARN
-    )
+    check = check_looping_replies(replies, DEFAULT_LEVELS["looping_replies"])
+
+    assert status_and_value(check) == (OK, approx(0.25))
 
 
 @pytest.mark.parametrize(
@@ -434,7 +436,7 @@ def test_check_prompt_vs_recorded_grades_served_prompt_tokens_against_the_record
 
     check = check_prompt_vs_recorded(replies, DEFAULT_LEVELS["prompt_vs_recorded"])
 
-    assert status_and_value(check) == (WARN, approx(1.5))
+    assert status_and_value(check) == (OK, approx(1.5))
 
 
 def test_check_prompt_vs_recorded_reply_with_no_prompt_count_adds_none() -> None:
@@ -1138,9 +1140,7 @@ def test_check_throughput_collapse_under_two_bins_is_not_applicable() -> None:
 @pytest.mark.parametrize(
     ("longest_after_first_s", "status"),
     [
-        param(300.0, OK, id="five-minutes-is-ok"),
-        param(300.5, WARN, id="over-five-minutes-flags"),
-        param(600.0, WARN, id="ten-minutes-flags"),
+        param(600.0, OK, id="ten-minutes-is-ok"),
         param(600.5, FAIL, id="over-ten-minutes-is-invalid"),
         param(None, NOT_APPLICABLE, id="no-second-request"),
     ],
@@ -1179,7 +1179,7 @@ def test_check_first_token_wait_one_request_with_no_first_token_is_said_to_wait_
     waits = FirstTokenWaits(
         longest_after_first_s=720.0,
         longest_after_first_requests_without_first_token=1,
-        over_flag=1,
+        over_5_minutes=1,
         over_invalid=1,
     )
 
@@ -1198,7 +1198,7 @@ def ten_minute_wait(
         longest_after_first_s=604.9,
         longest_after_first_reply_tokens=reply_tokens,
         longest_after_first_reply_s=reply_s,
-        over_flag=1,
+        over_5_minutes=1,
         over_invalid=1,
     )
     return check_first_token_wait(
@@ -1424,7 +1424,7 @@ def test_check_cache_misses_counts_the_turns_sent_inside_the_window() -> None:
         param([2000, 3000], None, id="both-while-measuring"),
     ],
 )  # fmt: skip
-def test_request_checks_long_waits_sent_before_measuring_are_named_and_still_flag(
+def test_request_checks_long_waits_sent_before_measuring_are_counted_and_no_flag(
     sent_at_s: list[int], says: str | None
 ) -> None:
     window = MeasuringWindow(start_ns=600 * S, end_ns=4200 * S, ended_by="time")
@@ -1438,7 +1438,7 @@ def test_request_checks_long_waits_sent_before_measuring_are_named_and_still_fla
     checks = {c.name: c for c in request_checks(rows, LoopRun(lanes=1, window=window), DEFAULT_LEVELS, waits=waits)}  # fmt: skip
 
     check = checks["first_token_wait"]
-    assert status_and_value(check) == (WARN, 400)
+    assert status_and_value(check) == (OK, 400)
     assert ("before measuring started" in check.detail) is (says is not None)
     assert says is None or says in check.detail
 
@@ -1780,8 +1780,8 @@ def test_score_export_reads_the_requests_file(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("served", "status"),
     [
-        param(1010, OK, id="one-percent-over-is-ok"),
-        param(989, WARN, id="over-one-percent-under-flags"),
+        param(1030, OK, id="three-percent-over-is-ok"),
+        param(971, OK, id="under-three-percent-under-is-ok"),
         param(1031, FAIL, id="over-three-percent-over-is-invalid"),
         param(969, FAIL, id="over-three-percent-under-is-invalid"),
     ],

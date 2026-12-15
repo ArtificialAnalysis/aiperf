@@ -99,6 +99,15 @@ def test_load_model_settings_every_file_loads_and_names_its_own_model(
     assert settings.checks.keys() == DEFAULT_LEVELS.keys()
 
 
+@pytest.mark.parametrize("model", SETTINGS_FILES)
+def test_load_model_settings_only_four_checks_flag_a_run(model: str) -> None:
+    # More flags hide these four. Anything else is either a failure or a number.
+    levels = load_model_settings(SETTINGS_DIR, model).checks
+
+    flags = {name for name, level in levels.items() if (level.flag_below, level.flag_above) != (None, None)}  # fmt: skip
+    assert flags == {"throughput_collapse", "cache_misses", "failed_requests", "output_vs_recorded"}  # fmt: skip
+
+
 def test_load_model_settings_model_without_a_file_has_none() -> None:
     assert load_model_settings(SETTINGS_DIR, "no-such-model") is None
 

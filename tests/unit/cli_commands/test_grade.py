@@ -193,7 +193,7 @@ def test_grade_uses_the_levels_of_the_runs_model(
     grade(tmp_path)
 
     limits = {check["name"]: check["limits"] for check in graded(capsys)["run_checks"]}
-    assert limits["replies_at_cap"].startswith("warn > 0.05%")
+    assert limits["replies_at_cap"].startswith("fail > 0.25%")
 
 
 def test_grade_older_results_file_gives_the_runs_model_in_its_config(
@@ -218,7 +218,7 @@ def test_grade_older_results_file_gives_the_runs_model_in_its_config(
     grade(tmp_path)
 
     limits = {check["name"]: check["limits"] for check in graded(capsys)["run_checks"]}
-    assert limits["replies_at_cap"].startswith("warn > 0.05%")
+    assert limits["replies_at_cap"].startswith("fail > 0.25%")
 
 
 def test_grade_file_with_fewer_requests_than_the_run_wrote_is_invalid(
@@ -395,7 +395,7 @@ def test_grade_model_option_grades_such_a_run_with_that_models_levels(
     verdict = graded(capsys)
     assert verdict["graded_with"] == {"model": "kimi-k3.1-pro", "levels": "model"}
     limits = {check["name"]: check["limits"] for check in verdict["run_checks"]}
-    assert limits["replies_at_cap"].startswith("warn > 0.05%")
+    assert limits["replies_at_cap"].startswith("fail > 0.25%")
     assert verdict["submission_valid"] is True
 
 

@@ -57,20 +57,21 @@ BURST_MIN_TOKENS = 256
 BURST_TOKENS_PER_SECOND = 5000
 """A reply of BURST_MIN_TOKENS or more that arrives faster than this was held back and sent at once."""
 
+# Only four checks flag: a fall in speed, a lost cache, failed requests and reply length. More flags hide those.
 DEFAULT_LEVELS: dict[str, CheckLevels] = {
     "output_vs_recorded": CheckLevels(flag_below=-15, flag_above=15, invalid_below=-20, invalid_above=30),
-    "replies_at_cap": CheckLevels(flag_above=0.3, invalid_above=1, min_count=3),
-    "output_in_capped_replies": CheckLevels(flag_above=5, invalid_above=10, min_count=3),
-    "looping_replies": CheckLevels(flag_above=0, invalid_above=0.5),
+    "replies_at_cap": CheckLevels(invalid_above=1, min_count=3),
+    "output_in_capped_replies": CheckLevels(invalid_above=10, min_count=3),
+    "looping_replies": CheckLevels(invalid_above=0.5),
     "throughput_collapse": CheckLevels(flag_above=0, invalid_above=2),
     # Reported, not graded: waiting runs to the end of the stream, so a stream held open already costs speed.
     "time_after_last_content": CheckLevels(),
-    "prompt_vs_recorded": CheckLevels(flag_below=-1, flag_above=1, invalid_below=-3, invalid_above=3),
+    "prompt_vs_recorded": CheckLevels(invalid_below=-3, invalid_above=3),
     "failed_requests": CheckLevels(flag_above=0.5, invalid_above=1),
     "length_refusals": CheckLevels(invalid_above=0),
     "cache_misses": CheckLevels(flag_above=5),
     "first_token_wait": WAIT_LEVELS,
-    "burst_delivery": CheckLevels(flag_above=10, invalid_above=50),
+    "burst_delivery": CheckLevels(invalid_above=50),
     # Only a model known to reason has a floor: its settings file states it.
     "reasoning_share": CheckLevels(),
     # Only a dataset known to call tools has a floor: its model's settings file states it.
@@ -929,7 +930,7 @@ def check_first_token_wait(
         "No user sent a request after its first reply."
         if longest is None
         else f"The longest wait for a first token, after each user's first reply, was {longest:,.0f} s; "
-        f"{waits.over_flag:,} requests waited past the warn level and {waits.over_invalid:,} past the fail level."
+        f"{waits.over_5_minutes:,} requests waited over 5 minutes and {waits.over_invalid:,} past the fail level."
         f"{_long_waits_before_measuring(waits)}"
         f"{_requests_behind_longest_wait(waits)}"
         f"{_reply_after_longest_wait(waits, tokens_per_second)}"
@@ -939,10 +940,10 @@ def check_first_token_wait(
 
 def _long_waits_before_measuring(waits: FirstTokenWaits) -> str:
     """What to say of long waits that belong to the start: they count here, and little or not at all in the speed."""
-    before = waits.over_flag_sent_before_measuring
+    before = waits.over_5_minutes_sent_before_measuring
     if not before:
         return ""
-    if before == waits.over_flag:
+    if before == waits.over_5_minutes:
         return f" {'It was' if before == 1 else 'All of them were'} sent before measuring started."
     return f" {before:,} of them {'was' if before == 1 else 'were'} sent before measuring started."
 
