@@ -96,6 +96,16 @@ def _format_services(services: set[str]) -> str:
     return f"{count} services: {', '.join(sorted_services[:2])}, etc."
 
 
+def _without_wrappers(errors: list[ExitErrorInfo]) -> list[ExitErrorInfo]:
+    """The errors, without those that only say that a start or stop failed because of another one listed."""
+
+    def said(error: object) -> str:
+        return str(error).partition("(")[2]
+
+    listed = {said(e.error_details.message) for e in errors} - {""}
+    return [e for e in errors if said(e.error_details.cause) not in listed]
+
+
 def print_exit_errors(
     exit_errors: list[ExitErrorInfo] | None = None, console: Console | None = None
 ) -> None:
@@ -109,11 +119,12 @@ def print_exit_errors(
     if not exit_errors:
         return
 
-    grouped = _group_errors_by_details(exit_errors)
+    grouped = _group_errors_by_details(_without_wrappers(exit_errors))
     wrap_width = max(console.size.width - 15, 20)
 
     def wrap_text(text: str) -> str:
-        return textwrap.fill(text, width=wrap_width, subsequent_indent=" " * 11)
+        # A flag cut at its hyphens cannot be copied.
+        return textwrap.fill(text, width=wrap_width, subsequent_indent=" " * 11, break_on_hyphens=False)  # fmt: skip
 
     summary: list[Text | str] = []
     for i, (details, errors) in enumerate(grouped.items()):
