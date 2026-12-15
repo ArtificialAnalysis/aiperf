@@ -113,7 +113,7 @@ class AgentPerfV2Loader:
         )
 
     def _changed(
-        self, filename: str, path: Path, what: str, found: object, listed: object
+        self, *, filename: str, path: Path, what: str, found: object, listed: object
     ) -> DatasetLoaderError:
         """The error for a file in the local cache that is not the one the dataset revision holds."""
         # A forced download rewrites the cache's copy of the file, but not a snapshot entry that is a plain file
@@ -152,7 +152,11 @@ class AgentPerfV2Loader:
             sha256 = hashlib.sha256(data).hexdigest()
             if sha256 != DATASET_MANIFEST_SHA256:
                 raise self._changed(
-                    MANIFEST_FILE, path, "SHA-256", sha256, DATASET_MANIFEST_SHA256
+                    filename=MANIFEST_FILE,
+                    path=path,
+                    what="SHA-256",
+                    found=sha256,
+                    listed=DATASET_MANIFEST_SHA256,
                 )
             self._manifest_files = orjson.loads(data)["files"]
         return self._manifest_files
@@ -181,10 +185,20 @@ class AgentPerfV2Loader:
         listed = self._listed(filename)
         if size != listed["bytes"]:
             raise self._changed(
-                filename, path, "size", f"{size} bytes", f"{listed['bytes']} bytes"
+                filename=filename,
+                path=path,
+                what="size",
+                found=f"{size} bytes",
+                listed=f"{listed['bytes']} bytes",
             )
         if sha256 != listed["sha256"]:
-            raise self._changed(filename, path, "SHA-256", sha256, listed["sha256"])
+            raise self._changed(
+                filename=filename,
+                path=path,
+                what="SHA-256",
+                found=sha256,
+                listed=listed["sha256"],
+            )
 
     def _read_checked(self, filename: str) -> tuple[Path, bytes]:
         """Download a small file of the dataset revision and check it against the dataset's manifest.
@@ -286,7 +300,11 @@ class AgentPerfV2Loader:
         # The file may have changed after it was checked: what counts is the bytes the parser read.
         if self._dag.file_sha256 != file_sha256:
             raise self._changed(
-                self.filename, path, "SHA-256", self._dag.file_sha256, file_sha256
+                filename=self.filename,
+                path=path,
+                what="SHA-256",
+                found=self._dag.file_sha256,
+                listed=file_sha256,
             )
         self.source = DatasetSource(
             file=self.filename,
