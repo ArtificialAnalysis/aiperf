@@ -215,6 +215,7 @@ def grade(
     graded = {
         "pooled_speed": score.pooled_speed,
         "window_throughput": score.window_throughput,
+        "request_figures": score.request_figures,
         "server_silence": score.server_silence,
         "first_token_waits": score.first_token_waits,
         "run_checks": checks,

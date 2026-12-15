@@ -23,6 +23,7 @@ from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
 from aiperf.common.models.pooled_speed_models import FirstTokenWaits, LoopScore
 from aiperf.common.models.record_models import reply_capped
 from aiperf.common.models.run_check_models import CheckLevels, RunCheck
+from aiperf.metrics.loop_figures import request_figures
 from aiperf.metrics.loop_scoring import (
     WAIT_LEVELS,
     OutputArrivals,
@@ -1185,6 +1186,7 @@ def score_export(
         pooled_speed=pooled_speed(rows, window),
         first_token_waits=waits,
         window_throughput=window_throughput(rows, loop_run),
+        request_figures=request_figures(rows, window),
         server_silence=server_silence(rows, loop_run),
         checks=request_checks(rows, loop_run, levels, waits=waits, arrivals=arrivals)
         + ([unsound] if unsound else []),

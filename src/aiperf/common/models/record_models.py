@@ -44,6 +44,7 @@ from aiperf.common.models.model_endpoint_info import ModelEndpointInfo
 from aiperf.common.models.pooled_speed_models import (
     FirstTokenWaits,
     PooledSpeed,
+    RequestFigures,
     ServerSilence,
     WindowThroughput,
 )
@@ -629,6 +630,11 @@ class ProfileResults(AIPerfBaseModel):
     first_token_waits: FirstTokenWaits | None = Field(
         default=None,
         description="For a loop scenario, how long requests waited for a first token.",
+    )
+    request_figures: RequestFigures | None = Field(
+        default=None,
+        description="Time to first token, output speed, duration and token counts over the requests the all-traffic "
+        "speed counts. None when measuring never started.",
     )
     window_throughput: WindowThroughput | None = Field(
         default=None,

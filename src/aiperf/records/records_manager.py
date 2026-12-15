@@ -2671,6 +2671,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 loop_run=self.loop_run,
                 pooled_speed=score.pooled_speed if score else None,
                 window_throughput=score.window_throughput if score else None,
+                request_figures=score.request_figures if score else None,
                 server_silence=score.server_silence if score else None,
                 request_rows=score.request_rows if score else None,
                 first_token_waits=score.first_token_waits if score else None,

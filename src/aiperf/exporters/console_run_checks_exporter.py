@@ -28,15 +28,6 @@ def _status_cell(check: RunCheck) -> str:
     return f"[{style}]{check.status.replace('_', ' ').upper()}[/{style}]"
 
 
-def _slice_requests_cell(check: RunCheck, twin: RunCheck | None) -> str:
-    """The same check's status on slice requests alone, with its value where the status differs from the verdict's."""
-    if twin is None:
-        return ""
-    if twin.status == check.status or twin.value is None:
-        return _status_cell(twin)
-    return f"{_status_cell(twin)} ({twin.value:.3g})"
-
-
 class ConsoleRunChecksExporter(AIPerfLoggerMixin):
     """Prints the end-of-run checks."""
 
@@ -46,13 +37,7 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         if not run_checks:
             raise ConsoleExporterDisabled("The scenario runs no checks.")
         self.run_checks = run_checks
-        self.slice_requests = {
-            check.name: check
-            for check in getattr(
-                exporter_config.results, "run_checks_slice_requests", None
-            )
-            or []
-        }
+        self.request_figures = getattr(exporter_config.results, "request_figures", None)
         self.measuring_start_s = getattr(
             exporter_config.results, "measuring_start_s", None
         )
@@ -88,18 +73,10 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         table = Table(title="Run Checks")
         table.add_column("Check", style="cyan", no_wrap=True)
         table.add_column("Status", no_wrap=True)
-        if self.slice_requests:
-            # The same check on each user's measured requests alone; not part of the verdict.
-            table.add_column("Slice requests", no_wrap=True)
         table.add_column("Result")
         table.add_column("Limits", style="dim")
         for check in self.run_checks:
-            cells = [check.name, _status_cell(check)]
-            if self.slice_requests:
-                cells.append(
-                    _slice_requests_cell(check, self.slice_requests.get(check.name))
-                )
-            table.add_row(*cells, check.detail, check.limits)
+            table.add_row(check.name, _status_cell(check), check.detail, check.limits)
         return table
 
     def _figures(self) -> list[str]:
@@ -115,18 +92,19 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
                 f"Longest wait for a first token: {waits.longest_s:,.1f} s, the requests up to each user's first "
                 "reply included."
             )
-        speed = self.pooled_speed
-        counts = [
-            ("slice requests", speed and speed.slice_requests),
-            ("all traffic", speed and speed.all_traffic),
-        ]
-        speeds = ", ".join(
-            f"{count.tokens_per_second:,.1f} tokens/s on {name}"
-            for name, count in counts
-            if count and count.tokens_per_second is not None
-        )
-        if speeds:
-            lines.append(f"Pooled speed: {speeds}.")
+        speed = self.pooled_speed and self.pooled_speed.all_traffic
+        if speed and speed.tokens_per_second is not None:
+            lines.append(
+                f"Pooled speed: {speed.tokens_per_second:,.1f} tokens/s on all traffic."
+            )
+        figures = self.request_figures
+        if figures and figures.time_to_first_token_s and figures.output_speed:
+            ttft, output = figures.time_to_first_token_s, figures.output_speed
+            lines.append(
+                f"On the same {figures.requests:,} requests: time to first token {ttft.p50:,.2f} s at the median and "
+                f"{ttft.p90:,.2f} s at the 90th percentile; output speed {output.p50:,.1f} tokens/s at the median. The "
+                "tables above count each user's measured requests only."
+            )
         throughput = self.window_throughput
         if throughput is not None and throughput.tokens_per_second is not None:
             lines.append(

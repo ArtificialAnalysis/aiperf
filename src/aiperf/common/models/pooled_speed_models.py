@@ -160,6 +160,69 @@ class ServerSilence(AIPerfBaseModel):
     )
 
 
+class Spread(AIPerfBaseModel):
+    """How one figure is spread over the requests that have it."""
+
+    count: NonNegativeInt = Field(description="Requests that have the figure.")
+    mean: NonNegativeFloat = Field(description="Mean.")
+    p50: NonNegativeFloat = Field(description="Median.")
+    p90: NonNegativeFloat = Field(description="90th percentile.")
+    p99: NonNegativeFloat = Field(description="99th percentile.")
+
+
+class RepeatSpeed(AIPerfBaseModel):
+    """How fast the server answered turns already sent in the run, against turns it had not seen. Not graded."""
+
+    ratio: NonNegativeFloat = Field(
+        description="Speed on repeats over speed on first-time turns, each output tokens divided by waiting, within "
+        "5-minute periods. Near 1 on a server that treats them alike."
+    )
+    periods: NonNegativeInt = Field(
+        description="Periods that had both kinds, out of 12 in an hour."
+    )
+    compared_waiting_s: NonNegativeFloat = Field(
+        description="Waiting of the scarcer kind over those periods: how much the ratio rests on."
+    )
+    share_of_waiting_pct: NonNegativeFloat = Field(
+        description="Share of the waiting of requests sent while measuring that was on repeats."
+    )
+
+
+class RequestFigures(AIPerfBaseModel):
+    """The figures published beside a point's speed, over the requests that speed counts: every successful request in
+    flight inside the measuring window, each one whole."""
+
+    requests: NonNegativeInt = Field(description="Successful requests counted.")
+    time_to_first_token_s: Spread | None = Field(
+        default=None, description="From sending a request to its first token."
+    )
+    output_speed: Spread | None = Field(
+        default=None,
+        description="Output tokens per second after the first token, of each reply.",
+    )
+    duration_s: Spread | None = Field(
+        default=None, description="From sending a request to its last token."
+    )
+    input_tokens: Spread | None = Field(
+        default=None, description="Prompt tokens, by the server's count."
+    )
+    cached_input_tokens: Spread | None = Field(
+        default=None,
+        description="Prompt tokens the server read from its cache, by its own count.",
+    )
+    output_tokens: Spread | None = Field(
+        default=None, description="Output tokens, reasoning included."
+    )
+    reasoning_tokens: Spread | None = Field(
+        default=None, description="Reasoning tokens, by the server's count."
+    )
+    repeat_speed: RepeatSpeed | None = Field(
+        default=None,
+        description="How fast the server answered turns already sent in the run, against turns it had not seen. "
+        "None when no 5-minute period has both.",
+    )
+
+
 class LoopScore(AIPerfBaseModel):
     """What a loop run's exported records give: its figures, and the checks graded from them."""
 
@@ -170,6 +233,11 @@ class LoopScore(AIPerfBaseModel):
     first_token_waits: FirstTokenWaits | None = Field(
         default=None,
         description="Waits for a first token. None when the export does not name every request's lane.",
+    )
+    request_figures: RequestFigures | None = Field(
+        default=None,
+        description="Time to first token, output speed, duration and token counts over the requests the all-traffic "
+        "speed counts. None when measuring never started.",
     )
     window_throughput: WindowThroughput | None = Field(
         default=None,

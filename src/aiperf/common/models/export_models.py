@@ -16,6 +16,7 @@ from aiperf.common.models.loop_slice_times import LoopRun
 from aiperf.common.models.pooled_speed_models import (
     FirstTokenWaits,
     PooledSpeed,
+    RequestFigures,
     ServerSilence,
     WindowThroughput,
 )
@@ -421,6 +422,11 @@ class JsonExportData(AIPerfBaseModel):
         default=None,
         description="For a loop scenario, how long requests waited for a first token: the longest wait of the run, "
         "and the longest after each lane's first reply, which the wait limit grades.",
+    )
+    request_figures: RequestFigures | None = Field(
+        default=None,
+        description="Time to first token, output speed, duration and token counts over the requests the all-traffic "
+        "speed counts. None when measuring never started.",
     )
     window_throughput: WindowThroughput | None = Field(
         default=None,
