@@ -447,13 +447,12 @@ goes on waiting, so do not stop it.
 At the end of a run, aiperf grades it with the checks below and prints them in a `Run Checks` table. Each check is ok,
 warn or fail, or has no value for one of two reasons:
 
-- `not_reported`: the server left out a field the check reads on every reply: token usage, the prompt token count,
-  the reasoning token count or the finish reason. This is a flag, like a warning, so that leaving a field out does not
-  get a run past a check. A model's settings file can make it a failure for a check, with `field_required`.
-  A field left out on some replies is counted against the server too. A reply with no token count is a failed
-  request, and any one flags `failed_requests`, because no other check can see such a reply. One with no prompt or
-  reasoning count adds none to those checks. A finish reason missing from any reply makes the two cap checks and
-  `looping_replies` `not_reported`, and so does a capped reply with no text to check for a loop.
+- `not_reported`: the server left out something the check reads, and the run declared it with `--server-cannot-report`.
+  It is a flag. Without the declaration the check fails, except in three cases that are flagged too: engine metrics that
+  stopped answering during the run, a run of a model aiperf has no settings file for, and an older run graded again.
+  A reply with no token count is a failed request, and any one flags `failed_requests`, because no other check can see
+  such a reply. One with no prompt or reasoning count adds none to those checks. Up to 0.5% of replies may lack a
+  finish reason.
 - `not_applicable`: the check cannot apply to the run, such as a share of replies in a run with none.
 
 A failed check makes the run an invalid submission:
