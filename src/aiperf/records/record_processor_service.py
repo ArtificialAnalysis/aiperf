@@ -37,6 +37,7 @@ from aiperf.common.models import (
 )
 from aiperf.common.models.error_models import ErrorDetails
 from aiperf.common.models.model_endpoint_info import ModelEndpointInfo
+from aiperf.common.models.record_models import ReplyEnd
 from aiperf.common.models.trace_models import BaseTraceData
 from aiperf.common.pod_lifecycle_structs import (
     GroupManagerToPeerMessage,
@@ -451,6 +452,9 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
         record: RequestRecord,
         worker_id: str,
         last_response_perf_ns: int | None = None,
+        *,
+        finish_reason: str | None = None,
+        first_token_perf_ns: int | None = None,
     ) -> MetricRecordMetadata:
         """Create a metric record metadata based on a parsed response record."""
 
@@ -461,9 +465,15 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
         start_time_ns = record.controller_timestamp_ns
         start_perf_ns = record.start_perf_ns
 
-        end_perf_ns = (
-            last_response_perf_ns or record.end_perf_ns or record.start_perf_ns
-        )
+        # A failed request ends when it failed, not at the last message it had received.
+        if record.has_error:
+            end_perf_ns = (
+                record.end_perf_ns or last_response_perf_ns or record.start_perf_ns
+            )
+        else:
+            end_perf_ns = (
+                last_response_perf_ns or record.end_perf_ns or record.start_perf_ns
+            )
 
         # Convert all timestamps from perf_ns to time_ns for the user
         request_end_ns = compute_time_ns(
@@ -483,8 +493,16 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             request_start_ns=start_time_ns,
             request_ack_ns=request_ack_ns,
             request_end_ns=request_end_ns,
+            first_token_ns=compute_time_ns(
+                start_time_ns, start_perf_ns, first_token_perf_ns
+            ),
             conversation_id=record.request_info.conversation_id,
             turn_index=record.request_info.turn_index,
+            reply_end=ReplyEnd(
+                max_tokens=record.request_info.max_tokens,
+                finish_reason=finish_reason,
+            ),
+            recorded_tokens=record.request_info.recorded_tokens,
             source_trace_id=record.request_info.source_trace_id,
             source_outer_idx=record.request_info.source_outer_idx,
             source_inner_idx=record.request_info.source_inner_idx,
@@ -493,6 +511,7 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             benchmark_phase=record.request_info.credit_phase,
             outside_slice=record.request_info.outside_slice,
             slice_lane=record.request_info.slice_lane,
+            lane=record.request_info.lane,
             phase_index=record.request_info.phase_index,
             profiling_index=record.request_info.profiling_index,
             phase_name=record.request_info.phase_name,
@@ -567,6 +586,11 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
     ) -> None:
         """Parse, produce, observe, and forward the records for a single request."""
         parsed_record = await self.inference_result_parser.parse_request_record(record)
+        first_token_perf_ns = (
+            self.inference_result_parser.first_content_perf_ns(record)
+            if parsed_record.has_error
+            else None
+        )
 
         # Free raw SSE messages now that parsing extracted what it needs.
         # Skip when RAW export is active -- the raw writer needs them.
@@ -574,7 +598,11 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             record.responses = None
 
         metadata = self._create_metric_record_metadata(
-            record, message.service_id, last_response_perf_ns
+            record,
+            message.service_id,
+            last_response_perf_ns,
+            finish_reason=parsed_record.finish_reason,
+            first_token_perf_ns=first_token_perf_ns,
         )
 
         # Flag context-overflow records for the records-side "skip" path when
@@ -684,7 +712,14 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             self.exception(
                 f"Failed to build metric record metadata for error record; using fallback: {meta_exc!r}"
             )
+            # The lane, so that a loop run's wait limit can still place this request.
+            loop_place = {}
             if record.request_info is not None:
+                loop_place = {
+                    "lane": record.request_info.lane,
+                    "slice_lane": record.request_info.slice_lane,
+                    "outside_slice": record.request_info.outside_slice,
+                }
                 session_num = record.request_info.credit_num
                 benchmark_phase = record.request_info.credit_phase
                 phase_index = record.request_info.phase_index
@@ -709,6 +744,7 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
                 profiling_index=profiling_index,
                 phase_name=phase_name,
                 phase_kind=phase_kind,
+                **loop_place,
             )
         error = record.error or ErrorDetails.from_exception(exc)
         # The producers didn't run, so ship a RecordsMessage carrying a single
