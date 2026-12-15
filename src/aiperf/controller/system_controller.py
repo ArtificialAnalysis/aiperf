@@ -67,7 +67,10 @@ from aiperf.common.results_markers import (
     write_processing_marker,
     write_ready_marker,
 )
-from aiperf.common.server_reports import why_metrics_cannot_be_used
+from aiperf.common.server_reports import (
+    HOW_TO_GIVE_METRICS,
+    why_metrics_cannot_be_used,
+)
 from aiperf.common.service_registry import ServiceRegistry
 from aiperf.common.types import ServiceTypeT
 from aiperf.config.artifacts import OutputDefaults
@@ -605,34 +608,31 @@ class SystemController(
             or "metrics" in cfg.server_cannot_report
         ):
             return
-        # Sent while the services were configured, so it is here or about to be. A message that was lost says
-        # nothing of the server: the run goes on, and is flagged at its end.
-        try:
-            await asyncio.wait_for(self._server_metrics_status_arrived.wait(), 30)
-        except TimeoutError:
-            self.warning("Server metrics: no word on whether they can be read")
-            return
-        status = self._server_metrics_status
-        async with self.try_operation_or_stop("Read the server's metrics"):
-            problem = why_metrics_cannot_be_used(
-                collected=bool(status.endpoints_configured),
-                engine_series_found=status.engine_series_found,
-                given_unreachable=status.given_unreachable,
-            )
-            if problem is None:
+        problem = "server metrics are switched off (--no-server-metrics)"
+        if cfg.server_metrics.enabled:
+            # Sent while the services were configured, so it is here or about to be. A message that was lost says
+            # nothing of the server: the run goes on, and its final check still looks at what was collected.
+            try:
+                await asyncio.wait_for(self._server_metrics_status_arrived.wait(), 30)
+            except TimeoutError:
+                self.warning("Server metrics: no word on whether they can be read")
                 return
-            message = (
-                f"Scenario {cfg.scenario!r} needs the serving engine's own metrics, and {problem}. Pass "
-                "--server-metrics with the engine's own address, one for each server behind a router. If the engine "
-                "has no metrics to give, pass --server-cannot-report metrics, and say why in the submission."
+            status = self._server_metrics_status
+            problem = why_metrics_cannot_be_used(
+                engine_metrics_found=status.engine_metrics_found,
+                unanswered=status.unanswered,
             )
-            if not cfg.unsafe_override:
+        if problem is None:
+            return
+        message = f"Scenario {cfg.scenario!r} needs the serving engine's own metrics, and {problem}. {HOW_TO_GIVE_METRICS}"
+        if not cfg.unsafe_override:
+            async with self.try_operation_or_stop("Read the server's metrics"):
                 raise ValueError(message)
-            self.warning(f"{message} Going on, as --unsafe-override asks.")
-            outcome = self.run.resolved.scenario_outcome
-            if outcome is not None:
-                outcome.submission_valid = False
-                outcome.submission_invalid_reasons.append("engine_metrics_not_read")
+        self.warning(f"{message} Going on, as --unsafe-override asks.")
+        outcome = self.run.resolved.scenario_outcome
+        if outcome is not None:
+            outcome.submission_valid = False
+            outcome.submission_invalid_reasons.append("engine_metrics_not_read")
 
     async def _verify_pods_healthy(self) -> None:
         """Gate PROFILE_START on worker-pod health.
@@ -2526,8 +2526,10 @@ class SystemController(
                     per_request and per_request.avg,
                     endpoints_configured=self._server_metrics_endpoints_configured,
                     endpoints_reachable=self._server_metrics_endpoints_reachable,
-                    engine_series_found=self._server_metrics_status is not None
-                    and self._server_metrics_status.engine_series_found,
+                    unanswered=self._server_metrics_status.unanswered
+                    if self._server_metrics_status
+                    else [],
+                    declared="metrics" in self.run.cfg.server_cannot_report,
                 )
             )
 
