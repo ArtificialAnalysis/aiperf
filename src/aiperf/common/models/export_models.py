@@ -13,6 +13,13 @@ from aiperf.common.models.base_models import AIPerfBaseModel
 from aiperf.common.models.branch_stats import BranchStats
 from aiperf.common.models.error_models import ErrorDetailsCount
 from aiperf.common.models.loop_slice_times import LoopRun
+from aiperf.common.models.pooled_speed_models import (
+    FirstTokenWaits,
+    PooledSpeed,
+    RequestFigures,
+    ServerSilence,
+    WindowThroughput,
+)
 from aiperf.common.models.run_check_models import (
     RunCheck,
     RunDiagnostics,
@@ -399,6 +406,36 @@ class JsonExportData(AIPerfBaseModel):
         default=None,
         description="For a loop scenario, the run's lanes, measuring window and idle skips: what its figures need "
         "besides the per-request records.",
+    )
+    pooled_speed: PooledSpeed | None = Field(
+        default=None,
+        description="For a loop scenario, pooled speed: total output tokens divided by the total time users spent "
+        "waiting on the model, time to first token included. Given on two counts, with each lane's share.",
+    )
+    first_token_waits: FirstTokenWaits | None = Field(
+        default=None,
+        description="For a loop scenario, how long requests waited for a first token: the longest wait of the run, "
+        "and the longest after each lane's first reply, which the wait limit grades.",
+    )
+    request_figures: RequestFigures | None = Field(
+        default=None,
+        description="Time to first token, output speed, duration and token counts over the requests the all-traffic "
+        "speed counts. None when measuring never started.",
+    )
+    window_throughput: WindowThroughput | None = Field(
+        default=None,
+        description="For a loop scenario, the server's rate over the measuring window on all traffic: input and "
+        "output tokens per second. None when measuring never started.",
+    )
+    server_silence: ServerSilence | None = Field(
+        default=None,
+        description="For a loop scenario, the longest time inside the measuring window with a request in flight "
+        "and nothing arriving on any request. Reported, not graded. None when measuring never started.",
+    )
+    request_rows: NonNegativeInt | None = Field(
+        default=None,
+        description="For a scenario whose figures come from the per-request file, the profiling requests the run "
+        "wrote to it. Grading a saved export compares this with the file it reads.",
     )
     run_diagnostics: RunDiagnostics | None = Field(
         default=None,

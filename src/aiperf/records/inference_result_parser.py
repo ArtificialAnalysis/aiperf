@@ -175,6 +175,29 @@ class InferenceResultParser(CommunicationMixin):
                 return parsed.perf_ns
         return None
 
+    def last_content_perf_ns(self, request_record: RequestRecord) -> int | None:
+        """When a failed request's last message with content arrived; None if none did.
+
+        With its first, this bounds the time in which the reply was arriving: its row keeps no other chunk.
+        """
+        read_already = getattr(request_record, "_parsed_responses_cache", None)
+        if read_already is not None:
+            return next(
+                (parsed.perf_ns for parsed in reversed(read_already) if parsed.data),
+                None,
+            )
+        for response in reversed(request_record.responses or []):
+            try:
+                parsed = self.endpoint.parse_response(response)
+            except Exception as e:  # noqa: BLE001 - a message that cannot be read carries no content
+                self.debug(
+                    lambda e=e: f"Passing over an unreadable message of a failed request: {e!r}"
+                )
+                continue
+            if parsed is not None and parsed.data:
+                return parsed.perf_ns
+        return None
+
     async def parse_request_record(
         self, request_record: RequestRecord
     ) -> ParsedResponseRecord:

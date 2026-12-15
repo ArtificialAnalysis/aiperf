@@ -1,10 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import (
+    ConfigDict,
     Field,
     NonNegativeInt,
+    model_validator,
 )
 
 from aiperf.common.enums import RunCheckStatus
@@ -71,6 +73,62 @@ class RunDiagnostics(AIPerfBaseModel):
         default_factory=dict,
         description="Capped replies by the part of the reply the cap cut off.",
     )
+
+
+class CheckLevels(AIPerfBaseModel):
+    """The levels outside which one check makes a run invalid, in the unit of the check's value.
+
+    A level left out does not apply: a check with none is only reported.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    invalid_below: FiniteFloat | None = Field(
+        default=None, description="The run is invalid when the value is below this."
+    )
+    invalid_above: FiniteFloat | None = Field(
+        default=None, description="The run is invalid when the value is above this."
+    )
+    field_required: bool = Field(
+        default=False,
+        description="The run is invalid, not only flagged, when the server does not report the field the check "
+        "reads.",
+    )
+    min_count: NonNegativeInt = Field(
+        default=0,
+        description="Grade only when the check counts at least this many: for replies at the cap, capped replies. "
+        "With fewer, the check passes.",
+    )
+
+    @model_validator(mode="after")
+    def _levels_in_order(self) -> Self:
+        """Refuse levels that could not be meant, which no value would pass."""
+        low, high = self.invalid_below, self.invalid_above
+        if low is not None and high is not None and low > high:
+            raise ValueError(f"invalid_below ({low:g}) is over invalid_above ({high:g})")  # fmt: skip
+        return self
+
+    @property
+    def grades(self) -> bool:
+        """Whether the check can make a run invalid at all: a model's file may leave a check with no level."""
+        return self.field_required or (self.invalid_below, self.invalid_above) != (None, None)  # fmt: skip
+
+    def status(self, value: float) -> RunCheckStatus:
+        """Grade a value against the levels."""
+        too_low = self.invalid_below is not None and value < self.invalid_below
+        too_high = self.invalid_above is not None and value > self.invalid_above
+        return RunCheckStatus.FAIL if too_low or too_high else RunCheckStatus.OK
+
+    def in_words(self, unit: str) -> str:
+        """The levels as the Run Checks table shows them, e.g. 'fail < -20% or > 30%'."""
+        sides = [("<", self.invalid_below), (">", self.invalid_above)]
+        levels = [f"{sign} {level:g}{unit}" for sign, level in sides if level is not None]  # fmt: skip
+        words = [f"fail {' or '.join(levels)}"] if levels else []
+        if self.min_count:
+            words.append(f"from {self.min_count} capped replies")
+        if self.field_required:
+            words.append("fail when not reported")
+        return ", ".join(words)
 
 
 class RunCheck(AIPerfBaseModel):
