@@ -68,8 +68,8 @@ from aiperf.common.results_markers import (
     write_ready_marker,
 )
 from aiperf.common.server_reports import (
-    HOW_TO_DECLARE_NO_METRICS,
     HOW_TO_GIVE_METRICS,
+    how_to_declare,
     why_metrics_cannot_be_used,
 )
 from aiperf.common.service_registry import ServiceRegistry
@@ -627,7 +627,7 @@ class SystemController(
             advice = HOW_TO_GIVE_METRICS
         if problem is None:
             return
-        message = f"Scenario {cfg.scenario!r} needs the serving engine's own metrics, and {problem}. {advice} {HOW_TO_DECLARE_NO_METRICS}"
+        message = f"Scenario {cfg.scenario!r} needs the serving engine's own metrics, and {problem}. {advice} If the engine has no metrics to give, {how_to_declare('metrics', cfg.server_cannot_report)}."
         if not cfg.unsafe_override:
             async with self.try_operation_or_stop("Read the server's metrics"):
                 raise ValueError(message)

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Literal
 
 ServerReport = Literal["metrics", "cached_tokens", "reasoning_tokens", "prompt_tokens", "finish_reasons"]  # fmt: skip
@@ -52,4 +53,8 @@ HOW_TO_GIVE_METRICS = (
     "server or worker, not the front end's."
 )
 
-HOW_TO_DECLARE_NO_METRICS = "If the engine has no metrics to give, pass --server-cannot-report metrics, and say why in the submission."
+
+def how_to_declare(report: ServerReport, declared: Iterable[ServerReport]) -> str:
+    """The option that declares one more thing the server cannot report. It names what the run declared already, as the
+    option given again would replace that."""
+    return f"pass --server-cannot-report {' '.join([*declared, report])}, and say why in the submission"
