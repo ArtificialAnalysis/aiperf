@@ -18,6 +18,7 @@ _URL_LOGIN = re.compile(r"://[^/@\s]+@")
 
 _REPLACES_THE_SCENARIOS = {
     "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS": "measure_wait_cap_seconds",
+    "AIPERF_LOOP_MEASURE_MARGIN_SECONDS": "measure_margin_seconds",
 }
 """Settings with no default of their own: each replaces this rule of the scenario's loop."""
 
@@ -27,8 +28,9 @@ def changed_settings(
 ) -> dict[str, dict[str, Any]]:
     """Every setting whose value is not its default, by the name of its environment variable.
 
-    The limit on the start has no default of its own: it replaces the scenario's, so the scenario's is given as
-    its default. Without that a run that tripled the limit would read as one that brought a limit in.
+    The limit on the start and the margin before measuring have no default of their own: each replaces the
+    scenario's, so the scenario's is given as its default. Without that a run that tripled the limit would read as
+    one that brought a limit in.
 
     A run reads these from the environment and its command does not show them, so its results name them. The
     default is the value the setting has with nothing set, after its validators: one of them may set it by the

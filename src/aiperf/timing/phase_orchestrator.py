@@ -252,6 +252,7 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
                     set_hours=settings.SET_HOURS,
                     longest_pass_seconds=settings.LONGEST_PASS_SECONDS,
                     measure_wait_cap_seconds=settings.MEASURE_WAIT_CAP_SECONDS,
+                    measure_margin_seconds=settings.MEASURE_MARGIN_SECONDS,
                 )
             self._conversation_source = TrajectorySource(
                 dataset_metadata=self._dataset_metadata,
@@ -488,7 +489,8 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
 
             # Remove from active runners when fully complete
             # For seamless phases, this happens after returns complete (background task)
-            if not seamless_to_next:
+            # A cancel has already emptied the list.
+            if not seamless_to_next and runner in self._active_runners:
                 self._active_runners.remove(runner)
 
         # Barrier: a seamless phase's return-wait runs detached and
@@ -637,7 +639,10 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
         # Cancel all in-flight credits first
         await self._credit_router.cancel_all_credits()
 
+        cancelled_runners = list(self._active_runners)
         self._cancel_active_runners()
+        for runner in cancelled_runners:
+            await runner.publish_cancelled()
         # If seamless profiling deferred stop, cancel may skip the drain callback.
         await self._stop_server_profiler_warn_only()
 

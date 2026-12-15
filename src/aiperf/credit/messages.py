@@ -69,6 +69,13 @@ class CreditPhaseCompleteMessage(BaseServiceMessage):
     )
 
 
+class CreditPhaseCancelledMessage(CreditPhaseCompleteMessage):
+    """Sent by the TimingManager when a credit phase is cancelled, with what the phase had recorded by then. A
+    cancelled run's results are written without waiting for its phase to complete."""
+
+    message_type: MessageTypeT = MessageType.CREDIT_PHASE_CANCELLED
+
+
 class CreditsCompleteMessage(BaseServiceMessage):
     """Credits complete message sent by the TimingManager to the System controller to signify all Credit Phases
     have been completed."""

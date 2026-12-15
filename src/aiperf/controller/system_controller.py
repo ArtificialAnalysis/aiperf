@@ -58,6 +58,7 @@ from aiperf.common.mixins import PodStateTrackerMixin
 from aiperf.common.models import (
     ErrorDetails,
     ProcessRecordsResult,
+    ProfileResults,
 )
 from aiperf.common.models.error_models import ExitErrorInfo
 from aiperf.common.models.export_models import TelemetryExportData
@@ -102,6 +103,19 @@ _PRE_BENCHMARK_STATES = frozenset(
     {SystemState.INITIALIZING, SystemState.CONFIGURING, SystemState.READY}
 )
 """States in which no benchmark result can legitimately have been produced yet."""
+
+
+def every_request_failed_unreported(results: ProfileResults) -> bool:
+    """Whether every request of a run failed and nothing else has made that an exit error.
+
+    A run stopped by the first-reply cap or as a dead server already carries an exit error for the stop. One that
+    reached its own limit carries none, so a run that failed in full before its limit must not exit as a success.
+    """
+    all_failed = (
+        results.successful_request_count == 0 and results.error_request_count > 0
+    )
+    stopped_by = results.run_stop.reason if results.run_stop else None
+    return all_failed and stopped_by in (None, "run_limit")
 
 
 class SystemController(
@@ -1416,6 +1430,20 @@ class SystemController(
                 for error in reportable_errors
             )
 
+        run_stop = message.results.results and message.results.results.run_stop
+        # A run that reached its own limit did what it was asked: only its verdict marks it.
+        if run_stop and run_stop.reason != "run_limit":
+            # Results are still exported; the exit code marks the run as stopped.
+            self._exit_errors.append(
+                ExitErrorInfo(
+                    error_details=ErrorDetails(
+                        type="RunStopped", message=run_stop.detail
+                    ),
+                    operation=f"run_stopped:{run_stop.reason}",
+                    service_id=message.service_id,
+                )
+            )
+
         self.debug(
             lambda: (
                 f"Error summary: {message.results.results.error_summary if message.results.results else 'N/A'}"
@@ -2304,7 +2332,16 @@ class SystemController(
         aggregation stage reported an error) and still hold a complete,
         exportable record set.
         """
-        return bool(self._profile_results and self._profile_results.results.records)
+        results = self._profile_results and self._profile_results.results
+        if not results:
+            return False
+        # Results with no list of records are a failure to process them, which an interrupt does not make a verdict.
+        interrupted = self._interrupted_at is not None and results.records is not None
+        # A run stopped early, or one the user interrupted, has a verdict to write though nothing was measured.
+        # So has a loop run that measured: its figures are on all traffic, with or without a request in a slice.
+        loop_run = getattr(results, "loop_run", None)
+        measured = loop_run is not None and loop_run.window is not None
+        return bool(results.records or results.run_stop or interrupted or measured)
 
     def _print_degraded_producers(self, console: Console) -> None:
         """Name the producers whose results are missing from this export.
@@ -2356,7 +2393,7 @@ class SystemController(
         if not await self._begin_results_export_transaction():
             return
 
-        if not self._profile_results or not self._profile_results.results.records:
+        if not self._has_exportable_results():
             self.error("No profile results to export")
             # Record the failure in _exit_errors so the caller's
             # ``os._exit(1 if self._exit_errors else 0)`` exits non-zero.
@@ -2376,7 +2413,7 @@ class SystemController(
             return
 
         results = self._profile_results.results
-        if results.successful_request_count == 0 and results.error_request_count > 0:
+        if every_request_failed_unreported(results):
             self.error(
                 f"All {results.error_request_count} inference request(s) failed; "
                 "no successful responses were collected."
@@ -2396,7 +2433,9 @@ class SystemController(
                     service_id=self.id,
                 )
             )
-            return
+            # A stopped or interrupted run is written even when every request failed: its verdict says why.
+            if not results.run_stop and self._interrupted_at is None:
+                return
 
         console = Console()
         if console.width < 100:

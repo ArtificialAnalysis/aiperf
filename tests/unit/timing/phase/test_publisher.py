@@ -4,8 +4,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from aiperf.common.enums import MessageType
 from aiperf.common.models import CreditPhaseStats
 from aiperf.credit.messages import (
+    CreditPhaseCancelledMessage,
     CreditPhaseCompleteMessage,
     CreditPhaseProgressMessage,
     CreditPhaseSendingCompleteMessage,
@@ -65,6 +67,21 @@ class TestPhasePublisher:
         msg = mock_pub_client.publish.call_args[0][0]
         assert isinstance(msg, CreditPhaseCompleteMessage)
         assert msg.service_id == "tm-001"
+        assert msg.stats is sample_phase_stats
+
+    async def test_publish_phase_complete_cancelled_phase_is_published_as_cancelled(
+        self, mock_pub_client: MagicMock, sample_phase_stats: CreditPhaseStats
+    ) -> None:
+        pub = PhasePublisher(
+            pub_client=mock_pub_client,
+            service_id="tm-001",
+            profile_cancel_sender=AsyncMock(),
+        )
+        await pub.publish_phase_complete(sample_phase_stats, cancelled=True)
+        msg = mock_pub_client.publish.call_args[0][0]
+        # Not a phase complete message: services that act on a phase's end must not take a cancel for one.
+        assert msg.message_type == MessageType.CREDIT_PHASE_CANCELLED
+        assert isinstance(msg, CreditPhaseCancelledMessage)
         assert msg.stats is sample_phase_stats
 
     async def test_publish_progress(

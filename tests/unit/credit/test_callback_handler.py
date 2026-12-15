@@ -9,6 +9,7 @@ import asyncio
 import time
 from unittest.mock import AsyncMock, MagicMock
 
+import msgspec
 import pytest
 
 from aiperf.common.enums import CreditPhase
@@ -559,6 +560,83 @@ async def test_root_context_overflow_calls_registry_on_root_terminal(
     registry.on_root_terminal.assert_called_once_with(
         credit.effective_root_correlation_id
     )
+    mock_strategy.handle_credit_return.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_failed_last_turn_of_a_subagent_is_noted_before_its_tree_is_ended(
+    mock_concurrency,
+    mock_progress,
+    mock_lifecycle,
+    mock_stop_checker,
+    mock_strategy,
+):
+    """Ending the tree can start the lane's next session, which must find the failure already noted."""
+    handler = CreditCallbackHandler(mock_concurrency)
+    handler.register_phase(
+        phase=CreditPhase.PROFILING,
+        progress=mock_progress,
+        lifecycle=mock_lifecycle,
+        stop_checker=mock_stop_checker,
+        strategy=mock_strategy,
+    )
+    order: list[str] = []
+    mock_strategy.note_failed_request = MagicMock(
+        side_effect=lambda *_, **__: order.append("noted")
+    )
+    orchestrator = MagicMock()
+    orchestrator.intercept = AsyncMock(return_value=False)
+    orchestrator.set_drain_observer = MagicMock()
+    orchestrator.on_child_errored = AsyncMock(
+        side_effect=lambda *_: order.append("tree ended")
+    )
+    handler.set_branch_orchestrator(orchestrator)
+    credit = make_credit(turn_index=0, num_turns=1, agent_depth=1)
+
+    await handler.on_credit_return(
+        "worker-1", make_credit_return(credit, error="connection refused")
+    )
+
+    assert order == ["noted", "tree ended"]
+    mock_strategy.note_failed_request.assert_called_once_with(credit, cancelled=False)
+
+
+@pytest.mark.asyncio
+async def test_root_context_overflow_is_not_terminal_when_the_session_goes_on(
+    mock_concurrency,
+    mock_progress,
+    mock_lifecycle,
+    mock_stop_checker,
+    mock_strategy,
+):
+    """A scenario that sends the later turns after a length refusal keeps the root's tree open."""
+    registry = MagicMock()
+    registry.has_tree.return_value = True
+    handler = CreditCallbackHandler(mock_concurrency, session_tree_registry=registry)
+    handler.register_phase(
+        phase=CreditPhase.PROFILING,
+        progress=mock_progress,
+        lifecycle=mock_lifecycle,
+        stop_checker=mock_stop_checker,
+        strategy=mock_strategy,
+    )
+    orchestrator = MagicMock()
+    orchestrator.intercept = AsyncMock(return_value=False)
+    orchestrator.set_drain_observer = MagicMock()
+    handler.set_branch_orchestrator(orchestrator)
+    credit = msgspec.structs.replace(
+        make_credit(turn_index=1, num_turns=5), length_refusal_ends_session=False
+    )
+    await handler.on_credit_return(
+        "worker-1",
+        make_credit_return(
+            credit,
+            error="This model's maximum context length is 131072 tokens",
+        ),
+    )
+
+    registry.on_root_terminal.assert_not_called()
+    orchestrator.intercept.assert_awaited_once_with(credit)
     mock_strategy.handle_credit_return.assert_awaited_once()
 
 

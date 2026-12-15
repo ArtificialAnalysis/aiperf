@@ -69,12 +69,15 @@ from aiperf.common.models import (
     WorkerProcessingStats,
 )
 from aiperf.common.models.dataset_models import DatasetSource
+from aiperf.common.models.loop_slice_times import LoopRun
+from aiperf.common.models.run_check_models import RunStop
 from aiperf.common.results_markers import CHECKPOINTS_DIR_NAME
 from aiperf.common.scenario.registry import SCENARIOS
 from aiperf.common.types import MetricTagT
 from aiperf.common.utils import yield_to_event_loop
 from aiperf.config.comm import ZMQDualBindConfig
 from aiperf.credit.messages import (
+    CreditPhaseCancelledMessage,
     CreditPhaseCompleteMessage,
     CreditPhaseProgressMessage,
     CreditPhaseSendingCompleteMessage,
@@ -165,6 +168,8 @@ _SEQ_LENGTH_LABELS: tuple[tuple[str, str], ...] = (
     ("isl", "input_sequence_length"),
     ("osl", "output_sequence_length"),
 )
+# The longest a cancelled run's results wait for what its profiling phase recorded.
+CANCELLED_PHASE_RECORD_WAIT_SECONDS = 2.0
 # Each block line is its own log record (carries its own log prefix), so the
 # continuation rows sit at a small fixed indent under the header line rather
 # than aligning under the old inline "[realtime MM:SS profiling] " text.
@@ -744,6 +749,10 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         # expected record. Propagated onto ProfileResults.incomplete_reason.
         self._incomplete_reason: str | None = None
         self.measuring_start_s: float | None = None
+        self.run_stop: RunStop | None = None
+        self.loop_run: LoopRun | None = None
+        # Set once a profiling phase that started has sent what it recorded; None before any has started.
+        self._profiling_record_arrived: asyncio.Event | None = None
 
         self._telemetry_state = ErrorTrackingState()
         self._telemetry_completion_expected = not self.run.cfg.gpu_telemetry_disabled
@@ -1460,6 +1469,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         """Handle a credit phase start message in order to track the total number of expected requests."""
         self._records_tracker.update_phase_info(phase_start_msg.stats)
         await self._dispatch_record(phase_start_msg.stats, warn_if_unrouted=False)
+        if phase_start_msg.stats.phase == CreditPhase.PROFILING:
+            self._profiling_record_arrived = asyncio.Event()
         self.info(f"Credit phase start: {phase_start_msg.config.phase}")
 
     @on_message(MessageType.CREDIT_PHASE_PROGRESS)
@@ -1490,22 +1501,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         self._records_tracker.update_phase_info(message.stats)
         await self._dispatch_record(message.stats, warn_if_unrouted=False)
         self._complete_credit_phases.add(message.stats.phase)
-        # Capture per-phase BranchStats for any phase that publishes them.
-        if message.branch_stats is not None:
-            self._phase_branch_stats[
-                (message.stats.phase, message.stats.phase_index)
-            ] = message.branch_stats
-        if message.loop_slice_times is not None:
-            self.measuring_start_s = message.loop_slice_times.measuring_start_s
-            for target in self._metric_record_accumulators:
-                set_loop_slice_times = getattr(target, "set_loop_slice_times", None)
-                if callable(set_loop_slice_times):
-                    set_loop_slice_times(message.loop_slice_times)
+        RecordsManager._keep_phase_record(self, message)
         if message.stats.phase == CreditPhase.PROFILING:
-            if message.branch_stats is not None:
-                self._latest_branch_stats = self._aggregate_branch_stats(
-                    CreditPhase.PROFILING
-                )
             phase_stats = self._records_tracker.create_stats_for_phase(
                 message.stats.phase, message.stats.phase_index
             )
@@ -1531,6 +1528,51 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             message.stats.phase
         ) and self._check_all_records_received(message.stats.phase):
             await self._handle_all_records_received_once(message.stats.phase)
+
+    @on_message(MessageType.CREDIT_PHASE_CANCELLED)
+    async def _on_credit_phase_cancelled(
+        self, message: CreditPhaseCancelledMessage
+    ) -> None:
+        """Keep what a cancelled phase had recorded. The phase is not complete: the cancel command writes the results."""
+        RecordsManager._keep_phase_record(self, message)
+
+    def _keep_phase_record(self, message: CreditPhaseCompleteMessage) -> None:
+        """Keep what a phase recorded besides its requests: its branch counters and, on the loop, its record."""
+        profiling = message.stats.phase == CreditPhase.PROFILING
+        # Capture per-phase BranchStats for any phase that publishes them.
+        if message.branch_stats is not None:
+            self._phase_branch_stats[
+                (message.stats.phase, message.stats.phase_index)
+            ] = message.branch_stats
+            if profiling:
+                self._latest_branch_stats = self._aggregate_branch_stats(
+                    CreditPhase.PROFILING
+                )
+        if message.loop_slice_times is not None:
+            self.measuring_start_s = message.loop_slice_times.measuring_start_s
+            # A later phase that ran to its end must not wipe an earlier phase's stop.
+            self.run_stop = RunStop.kept(
+                self.run_stop, message.loop_slice_times.run_stop
+            )
+            self.loop_run = message.loop_slice_times.loop_run
+            for target in self._metric_record_accumulators:
+                set_loop_slice_times = getattr(target, "set_loop_slice_times", None)
+                if callable(set_loop_slice_times):
+                    set_loop_slice_times(message.loop_slice_times)
+        arrived = getattr(self, "_profiling_record_arrived", None)
+        if profiling and arrived is not None:
+            arrived.set()
+
+    async def _wait_for_cancelled_phase_record(self) -> None:
+        """Wait a short time for what the cancelled profiling phase recorded, which the timing manager sends as it
+        cancels. Results written before it comes lack the loop's record: its measuring window and idle skips."""
+        arrived = getattr(self, "_profiling_record_arrived", None)
+        if arrived is None or arrived.is_set():
+            return
+        try:
+            await asyncio.wait_for(arrived.wait(), CANCELLED_PHASE_RECORD_WAIT_SECONDS)
+        except TimeoutError:
+            self.warning("The cancelled phase's record did not come: the results are written without it.")  # fmt: skip
 
     def _snapshot_branch_stats(
         self, phase: CreditPhase, phase_index: int | None = None
@@ -2447,6 +2489,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             )
             artifact_finalize_errors.append(error)
         telemetry_drain_errors = await self._await_telemetry_ingest_complete()
+        if cancelled:
+            await RecordsManager._wait_for_cancelled_phase_record(self)
 
         # Deliver the run-level mean network RTT before summarize() so
         # network_adjusted_* metrics can be injected.
@@ -2524,6 +2568,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 ),
                 run_checks=run_checks,
                 measuring_start_s=self.measuring_start_s,
+                run_stop=self.run_stop,
+                loop_run=self.loop_run,
                 run_diagnostics=run_diagnostics,
                 dataset_source=self._dataset_source,
             ),

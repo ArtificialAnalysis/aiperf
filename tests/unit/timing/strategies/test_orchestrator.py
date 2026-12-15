@@ -123,6 +123,27 @@ class TestCancellation:
         await orch.cancel()
         assert router.cancel_all_credits.call_count == 2
 
+    async def test_cancel_publishes_what_each_running_phase_had_recorded(self) -> None:
+        orch = PhaseOrchestrator(
+            config=make_timing_config(
+                TimingMode.REQUEST_RATE, request_count=5, request_rate=10.0
+            ),
+            phase_publisher=make_publisher(),
+            credit_router=make_router(),
+            dataset_metadata=make_dataset(3, 2),
+        )
+        await orch.initialize()
+        runner = MagicMock(publish_cancelled=AsyncMock())
+        orch._active_runners.append(runner)
+
+        await orch.cancel()
+
+        runner.cancel.assert_called_once()
+        runner.publish_cancelled.assert_awaited_once()
+        # A second cancel finds no phase running, and publishes nothing more.
+        await orch.cancel()
+        runner.publish_cancelled.assert_awaited_once()
+
 
 @pytest.mark.asyncio
 class TestPhaseConfig:
