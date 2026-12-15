@@ -4,6 +4,7 @@ import pytest
 
 from aiperf.common.server_reports import (
     holds_engine_metrics,
+    how_to_declare,
     why_metrics_cannot_be_used,
 )
 
@@ -49,3 +50,9 @@ def test_why_metrics_cannot_be_used(
 
     assert (why is None) is (says is None)
     assert says is None or says in why
+
+
+def test_how_to_declare_keeps_what_was_declared() -> None:
+    # The option given again replaces what it said before.
+    assert "--server-cannot-report metrics cached_tokens," in how_to_declare("cached_tokens", ["metrics"])  # fmt: skip
+    assert "--server-cannot-report metrics," in how_to_declare("metrics", [])

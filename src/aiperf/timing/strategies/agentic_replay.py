@@ -77,6 +77,7 @@ from aiperf.common.models.run_check_models import RunStop
 from aiperf.common.redact import redact_string
 from aiperf.common.scenario.base import TrajectoryWarmupFailedError
 from aiperf.common.scenario.context_overflow import is_context_overflow_response
+from aiperf.common.server_reports import how_to_declare
 from aiperf.credit.structs import TurnToSend
 from aiperf.timing.conversation_source import SampledSession
 from aiperf.timing.dead_server_watch import DeadServerWatch
@@ -242,6 +243,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self._warned_of_length_refusal = False
         self._cached_tokens_missing = False
         self._needs_cached_tokens = _needs_cached_tokens(run)
+        self._declared = run.cfg.server_cannot_report if run else []
         self.phase_started_at: float | None = None
         self.first_replies_wall_ns: int | None = None
         self._margin_passed = False
@@ -1043,8 +1045,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                 "cached_tokens_not_reported",
                 "Loop: the server reports no cached tokens, so a lost cache could not be told; ending the run before "
                 "measuring. Start the server with cache reporting (vLLM --enable-prompt-tokens-details, SGLang "
-                "--enable-cache-report). If it cannot report them, pass --server-cannot-report cached_tokens, and "
-                "say why in the submission",
+                "--enable-cache-report). If it cannot report them, "
+                + how_to_declare("cached_tokens", self._declared),
             )
             return
         self._measuring()
