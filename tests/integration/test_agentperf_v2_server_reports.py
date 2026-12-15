@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from pathlib import Path
 
+import orjson
 import pytest
 
 from tests.harness.utils import AIPerfCLI, AIPerfMockServer
@@ -128,6 +129,13 @@ async def test_run_whose_server_reports_no_cached_tokens_ends_when_measuring_is_
         assert stop is None
         checks = {check.name: check for check in result.json.run_checks}
         assert checks["cache_misses"].status == "not_reported"
+        # The usage block as it was sent, on a first reply and on one that follows on, for each record processor.
+        requests_file = next(result.artifacts_dir.glob("**/profile_export.jsonl"))
+        metadata = [orjson.loads(line)["metadata"] for line in requests_file.read_bytes().splitlines()]  # fmt: skip
+        samples = [m["usage_sample"] for m in metadata if m.get("usage_sample")]
+        processors = {m["record_processor_id"] for m in metadata}
+        assert len(processors) < len(samples) <= 2 * len(processors)
+        assert samples[0] == {"prompt_tokens": 8, "completion_tokens": 1, "total_tokens": 9}  # fmt: skip
     else:
         assert stop.reason == "cached_tokens_not_reported"
         assert result.json.loop_run.window is None

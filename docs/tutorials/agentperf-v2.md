@@ -495,11 +495,14 @@ its users' own slices well and the rest of the hour differently would otherwise 
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. Flagged when none was given and the run does not show whether the server uses speculative decoding: its engine's metrics were not read, stopped answering, or were declared with `--server-cannot-report metrics`. Metrics that were read and hold none are no flag: a server with no speculative decoding has none to report, and the submission says whether it uses any. | engine's metrics not read | – |
 
 A server that leaves out something a check needs fails the run: the engine's own metrics (the run does not start),
-cached tokens, reasoning tokens, prompt tokens, or a finish reason on more than 0.5% of replies. For an engine that has
-no way to report one, pass `--server-cannot-report` with its name (`metrics`, `cached_tokens`, `reasoning_tokens`,
-`prompt_tokens` or `finish_reasons`) and say why in the submission. The run is then valid with a `not_reported` flag,
-and the declaration is in `metadata.server_cannot_report`. `usage_sample` in `profile_export.jsonl`, on the first reply
-each record processor handled, is the server's usage block as it was sent.
+cached tokens, reasoning tokens, prompt tokens, or a finish reason on more than 0.5% of replies. Up to 0.5% may lack
+one, and `replies_at_cap` counts those as capped. For an engine that has no way to report one of these, pass
+`--server-cannot-report` with its name (`metrics`, `cached_tokens`, `reasoning_tokens`, `prompt_tokens` or
+`finish_reasons`) and say why in the submission. The run is then valid with a `not_reported` flag, whose detail says it
+was declared, and the declaration is in `metadata.server_cannot_report`. `aiperf grade` flags an older run for a missing
+field and does not fail it: the client that made it may be what left the field out. `usage_sample` in
+`profile_export.jsonl` is the server's usage block as it was sent, on two replies of each record processor: the first,
+and the first that follows on from a turn it had seen, which should have cached tokens.
 
 `run_checks_slice_requests` in the same file holds the turn-by-turn checks (`output_vs_recorded`, `replies_at_cap`,
 `output_in_capped_replies`, `looping_replies`, `time_after_last_content`, `prompt_vs_recorded`, `burst_delivery`,

@@ -183,7 +183,12 @@ def grade(
     from aiperf.common.scenario.model_settings import scenario_model_settings
     from aiperf.common.scenario.registry import SCENARIOS
     from aiperf.config.artifacts import ArtifactsConfig
-    from aiperf.metrics.loop_grading import levels_for, score_export
+    from aiperf.metrics.loop_grading import (
+        CHECKS_THAT_READ,
+        levels_for,
+        score_export,
+        without_requiring,
+    )
 
     artifacts = ArtifactsConfig(dir=artifact_dir, prefix=profile_export_prefix)
     results_file = artifacts.profile_export_json_file
@@ -201,11 +206,15 @@ def grade(
     settings = scenario_model_settings(metadata.get("scenario"), model)
     pins_settings = scenario is not None and scenario.model_settings_dir is not None
     try:
-        levels = levels_for(settings, metadata.get("server_cannot_report") or ())
+        levels = levels_for(settings)
     except ValueError as e:
         sys.exit(f"Could not read the settings of {model}: {e}")
+    # A run from before a missing field failed a run: what its file lacks, its own client may have left out.
+    if "server_cannot_report" not in metadata:
+        levels = without_requiring(levels, CHECKS_THAT_READ)
+    declared = metadata.get("server_cannot_report") or ()
     try:
-        score = score_export(requests_file, results.loop_run, levels)
+        score = score_export(requests_file, results.loop_run, levels, declared=declared)
     except (orjson.JSONDecodeError, KeyError, TypeError, ValueError) as e:
         sys.exit(f"Could not read {requests_file} as a run's per-request file: {e!r}")
     checks = _checks(score, results)
@@ -230,6 +239,7 @@ def grade(
         "submission_invalid_reasons": reasons,
         # As the run recorded them; None for a run whose aiperf recorded none.
         "changed_settings": metadata.get("changed_settings"),
+        "server_cannot_report": metadata.get("server_cannot_report"),
     }
     sys.stdout.write(
         orjson.dumps(

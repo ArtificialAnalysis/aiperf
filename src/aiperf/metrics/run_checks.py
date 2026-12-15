@@ -29,7 +29,7 @@ from aiperf.common.models.server_metrics_models import (
 )
 from aiperf.common.redact import redact_url
 from aiperf.common.scenario.registry import get_scenario
-from aiperf.common.server_reports import is_engine_metric
+from aiperf.common.server_reports import DECLARED, is_engine_metric
 from aiperf.post_processors.base_metrics_processor import BaseMetricsProcessor
 
 if TYPE_CHECKING:
@@ -112,7 +112,6 @@ _NOT_COLLECTED = "No server metrics were collected"
 _UNREACHABLE = "were unreachable"
 _NOT_THE_ENGINES = "gave none of the serving engine's own metrics while the run went"
 _UNANSWERED = "did not answer"
-DECLARED = "Declared with --server-cannot-report."
 ACCEPTANCE_LENGTH_LIMITS = "flag when the server's metrics were not read"
 
 

@@ -44,6 +44,9 @@ def why_metrics_cannot_be_used(
     return None
 
 
+DECLARED = "Declared with --server-cannot-report."
+"""What a check's detail says when it has nothing to grade because of a declaration."""
+
 HOW_TO_GIVE_METRICS = (
     "Start SGLang with --enable-metrics. Behind a router or Dynamo, pass --server-metrics with the address of every "
     "server or worker, not the front end's. If the engine has no metrics to give, pass --server-cannot-report "

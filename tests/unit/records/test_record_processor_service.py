@@ -57,7 +57,7 @@ def _make_processor_mock(
     mock_self._producers = producers
     mock_self._observers = observers or []
     mock_self._drop_agentic_overflow_records = False
-    mock_self._usage_sample_due = False
+    mock_self._usage_samples_due = False
     return mock_self
 
 

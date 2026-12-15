@@ -103,6 +103,45 @@ def test_grade_run_whose_server_metrics_were_unreachable_is_flagged_for_it(
     assert verdict["submission_valid"] is True
 
 
+def as_kimi_run(directory: Path, **metadata: object) -> None:
+    """Make the run in ``directory`` one of a model whose settings require the reasoning count."""
+    results_file = directory / "profile_export_aiperf.json"
+    results = orjson.loads(results_file.read_bytes())
+    results["metadata"] |= {"dataset": {"hf_subset": "kimi-k3.1-pro/sets"}} | metadata
+    results_file.write_bytes(orjson.dumps(results))
+
+
+@pytest.mark.parametrize(
+    ("metadata", "status", "valid"),
+    [
+        pytest.param({"server_cannot_report": []}, "fail", False, id="nothing-declared"),
+        pytest.param({"server_cannot_report": ["reasoning_tokens"]}, "not_reported", True, id="declared"),
+        # Its own client may have failed to read the field, as one did: the server is not to blame for the file.
+        pytest.param({}, "not_reported", True, id="from-before-a-missing-field-failed-a-run"),
+    ],
+)  # fmt: skip
+def test_grade_run_without_the_reasoning_count(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    metadata: dict[str, object],
+    status: str,
+    valid: bool,
+) -> None:
+    row = orjson.loads(orjson.dumps(REPLY))
+    del row["metrics"]["usage_reasoning_tokens"]
+    write_run(tmp_path, checks=[], reasons=[], rows=orjson.dumps(row) + b"\n")
+    as_kimi_run(tmp_path, **metadata)
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    check = next(c for c in verdict["run_checks"] if c["name"] == "reasoning_share")
+    assert check["status"] == status
+    assert ("Declared with --server-cannot-report" in check["detail"]) is bool(metadata.get("server_cannot_report"))  # fmt: skip
+    assert verdict["submission_valid"] is valid
+    assert verdict["server_cannot_report"] == metadata.get("server_cannot_report")
+
+
 def test_grade_carries_over_what_the_per_request_file_cannot_give(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
