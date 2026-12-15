@@ -8,7 +8,10 @@ import pytest
 
 from aiperf.common.enums import RunCheckStatus
 from aiperf.common.models.loop_slice_times import LoopRun
+from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
+from aiperf.common.scenario.model_settings import load_model_settings
 from aiperf.plugin.enums import StreamExporterType
+from aiperf.records import records_manager
 from aiperf.records.records_manager import RecordsManager
 
 S = 1_000_000_000
@@ -39,6 +42,7 @@ def make_manager(
         RecordsManager._held_to_the_runs_count(manager, score)
     )
     manager.loop_run = LoopRun(lanes=1)
+    manager.run.cfg.server_cannot_report = []
     manager.run.cfg.artifacts.profile_export_jsonl_file = requests_file
     manager._stream_exporters = (
         {} if writer is None else {StreamExporterType.RECORD_EXPORT: writer}
@@ -171,3 +175,26 @@ async def test_score_run_file_that_is_gone_though_rows_were_written_is_not_score
 
     assert await RecordsManager._score_run(manager) is None
     assert manager._not_graded_because == "the per-request file is not there"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("declared", "status"),
+    [([], RunCheckStatus.FAIL), (["reasoning_tokens"], RunCheckStatus.NOT_REPORTED)],
+)
+async def test_score_run_grades_by_what_the_run_declared(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    declared: list[str],
+    status: RunCheckStatus,
+) -> None:
+    # The reply in the file carries no reasoning count, which this model's settings require.
+    kimi = load_model_settings(AGENTPERF_V2.model_settings_dir, "kimi-k3.1-pro")
+    monkeypatch.setattr(records_manager, "run_model_settings", lambda _: kimi)
+    manager = make_manager(tmp_path, writer=MagicMock(write_failed=False))
+    manager.run.cfg.server_cannot_report = declared
+
+    score = await RecordsManager._score_run(manager)
+
+    check = next(c for c in score.checks if c.name == "reasoning_share")
+    assert check.status == status

@@ -206,7 +206,10 @@ server that admits fewer passes every check and reads slower, since time in its 
 
 With a router or proxy in front of the server, give aiperf the router's address as `--url`. aiperf also reads the
 server's metrics from that address. A router that serves none, as SGLang's does not, leaves the run without them:
-the run refuses to start. Pass
+the run refuses to start, and nothing is sent. So it does with `--no-server-metrics`, and when one of several
+addresses does not answer. Start SGLang with `--enable-metrics`. Behind a router, or Dynamo, pass the address of every
+server or worker itself: a router's own metrics do not count. With `--unsafe-override` the run goes on as an invalid
+submission (`engine_metrics_not_read`). Pass
 `--server-metrics <the server's own address>` to read them from the server. A router also has its own time limit for
 a request, 1,800 seconds by default on vllm-router: raise it above `--request-timeout-seconds`. A router that
 sends a failed request again hides the failure: the client then has a success with a long wait for its first token,
@@ -494,14 +497,17 @@ its users' own slices well and the rest of the hour differently would otherwise 
 | `cache_misses` | Share of follow-on turns, sent while measuring, that found under half the previous turn's prompt in the server's cache. A follow-on turn continues a conversation whose previous turn the same user had already sent in the run, with a recorded prompt no shorter. Needs the server to report cached tokens (vLLM `--enable-prompt-tokens-details`, SGLang `--enable-cache-report`). A run whose server has been seen to report none stops when measuring is due to start, with the reason `cached_tokens_not_reported`; one that gets to its end without any fails this check. | > 5% | none reported |
 | `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. The detail gives how many waits were over 5 minutes, and how many of those were sent before measuring started. A request that gets no first token waits until its user's next one, or until sending stops, counting only the time that user had a request waiting: the recorded pauses between its requests are left out, so a request the server refuses at once is not a long wait. A request refused as too long for the context counts as a user's first reply. When the longest wait is of a request that got no first token, the detail says how many of that user's requests in a row it runs over: such a wait is their time added up, not one request's. A reply that fails after its first token has waited only until that token. The detail gives the output tokens of the reply after the longest wait, and its time from first token to end. A reply of 256 tokens or more that came faster than 5,000 tokens/s, as in `burst_delivery`, arrived whole: the server had generated it before sending anything. The detail then gives the time it takes to write that reply at the run's own speed. Where that accounts for the wait, an engine build that streams such replies would not show it; where the wait is much longer, writing does not explain the rest. It is graded the same. | – | > 10 minutes |
 | `completion` | Users who completed no request that was in flight inside the measuring window. A reply sent while measuring and still coming when it stops is left to finish, and counts. | – | any |
-| `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. The run refuses to start when the engine's own metrics cannot be read, so a flag here means it was declared with `--server-cannot-report metrics`. Metrics that were read and hold none are no flag: a server with no speculative decoding has none to report, and the submission says whether it uses any. | metrics not read | – |
+| `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. Flagged when none was given and the run does not show whether the server uses speculative decoding: its engine's metrics were not read, stopped answering, or were declared with `--server-cannot-report metrics`. Metrics that were read and hold none are no flag: a server with no speculative decoding has none to report, and the submission says whether it uses any. | engine's metrics not read | – |
 
 A server that leaves out something a check needs fails the run: the engine's own metrics (the run does not start),
-cached tokens, reasoning tokens, prompt tokens, or a finish reason on more than 0.5% of replies. For an engine that has
-no way to report one, pass `--server-cannot-report` with its name (`metrics`, `cached_tokens`, `reasoning_tokens`,
-`prompt_tokens` or `finish_reasons`) and say why in the submission. The run is then valid with a `not_reported` flag,
-and the declaration is in `metadata.server_cannot_report`. `usage_sample` in `profile_export.jsonl`, on the first reply
-each record processor handled, is the server's usage block as it was sent.
+cached tokens, reasoning tokens, prompt tokens, or a finish reason on more than 0.5% of replies. Up to 0.5% may lack
+one, and `replies_at_cap` counts those as capped. For an engine that has no way to report one of these, pass
+`--server-cannot-report` with its name (`metrics`, `cached_tokens`, `reasoning_tokens`, `prompt_tokens` or
+`finish_reasons`) and say why in the submission. The run is then valid with a `not_reported` flag, whose detail says it
+was declared, and the declaration is in `metadata.server_cannot_report`. `aiperf grade` flags an older run for a missing
+field and does not fail it: the client that made it may be what left the field out. `usage_sample` in
+`profile_export.jsonl` is the server's usage block as it was sent, on two replies of each record processor: the first,
+and the first that follows on from a turn it had seen, which should have cached tokens.
 
 `run_checks_slice_requests` in the same file holds the turn-by-turn checks (`output_vs_recorded`, `replies_at_cap`,
 `output_in_capped_replies`, `looping_replies`, `time_after_last_content`, `prompt_vs_recorded`, `burst_delivery`,

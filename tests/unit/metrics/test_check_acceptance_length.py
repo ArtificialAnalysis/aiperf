@@ -1,5 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+from types import SimpleNamespace
+
 import pytest
 
 from aiperf.common.enums import RunCheckStatus
@@ -17,30 +19,37 @@ def test_check_acceptance_length_per_request_length_is_ok() -> None:
 URL = "http://server:8000/metrics"
 
 
+def collected(*names: str) -> SimpleNamespace:
+    """What the run gathered from one endpoint: only the names matter here."""
+    return SimpleNamespace(endpoint_summaries={URL: SimpleNamespace(metrics=dict.fromkeys(names))})  # fmt: skip
+
+
 @pytest.mark.parametrize(
-    ("configured", "reachable", "status"),
+    ("results", "configured", "reachable", "unanswered", "status"),
     [
         # A server with no speculative decoding has none to report.
-        pytest.param([URL], [URL], RunCheckStatus.NOT_APPLICABLE, id="metrics-read-and-hold-none"),
-        # Nothing then shows whether the server uses it.
-        pytest.param([URL], [], RunCheckStatus.NOT_REPORTED, id="metrics-unreachable"),
-        pytest.param([], [], RunCheckStatus.NOT_REPORTED, id="metrics-not-collected"),
+        pytest.param(collected("vllm:generation_tokens"), [URL], [URL], [], RunCheckStatus.NOT_APPLICABLE, id="the-engines-own-and-none-there"),
+        # In the rest nothing shows whether the server uses it.
+        pytest.param(None, [URL], [], [], RunCheckStatus.NOT_REPORTED, id="unreachable"),
+        pytest.param(None, [], [], [], RunCheckStatus.NOT_REPORTED, id="not-collected"),
+        pytest.param(collected("dynamo_frontend_requests"), [URL], [URL], [], RunCheckStatus.NOT_REPORTED, id="a-front-ends"),
+        pytest.param(collected("vllm:current_qps"), [URL], [URL], [], RunCheckStatus.NOT_REPORTED, id="vllms-routers"),
+        pytest.param(None, [URL], [URL], [], RunCheckStatus.NOT_REPORTED, id="stopped-answering-after-the-start"),
+        pytest.param(collected("vllm:generation_tokens"), [URL], [URL], ["http://b/metrics"], RunCheckStatus.NOT_REPORTED, id="one-of-two-servers"),
     ],
 )  # fmt: skip
-def test_check_acceptance_length_none_is_a_flag_only_when_the_metrics_were_not_read(
-    configured: list[str], reachable: list[str], status: RunCheckStatus
-) -> None:
-    check = check_acceptance_length(
-        None, None, endpoints_configured=configured, endpoints_reachable=reachable
-    )
+def test_check_acceptance_length_none_is_a_flag_unless_every_servers_own_metrics_were_read(
+    results: SimpleNamespace | None, configured: list[str], reachable: list[str], unanswered: list[str], status: RunCheckStatus
+) -> None:  # fmt: skip
+    check = check_acceptance_length(results, None, endpoints_configured=configured, endpoints_reachable=reachable, unanswered=unanswered)  # fmt: skip
 
     assert check.status == status
     assert "should report one" in check.detail
+    assert all(url in check.detail for url in unanswered)
 
 
-def test_check_acceptance_length_metrics_that_are_not_the_engines_are_a_flag() -> None:
-    # As behind Dynamo: its own page was read, while the engine used speculative decoding unseen.
-    check = check_acceptance_length(None, None, endpoints_configured=[URL], endpoints_reachable=[URL], engine_series_found=False)  # fmt: skip
+def test_check_acceptance_length_declared_run_says_so() -> None:
+    check = check_acceptance_length(None, None, endpoints_configured=[URL], endpoints_reachable=[], declared=True)  # fmt: skip
 
     assert check.status == RunCheckStatus.NOT_REPORTED
-    assert "none of the serving engine's own series" in check.detail
+    assert "Declared with --server-cannot-report." in check.detail

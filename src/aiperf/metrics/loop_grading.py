@@ -23,6 +23,7 @@ from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
 from aiperf.common.models.pooled_speed_models import FirstTokenWaits, LoopScore
 from aiperf.common.models.record_models import reply_capped
 from aiperf.common.models.run_check_models import CheckLevels, RunCheck
+from aiperf.common.server_reports import DECLARED
 from aiperf.metrics.loop_figures import request_figures
 from aiperf.metrics.loop_scoring import (
     WAIT_LEVELS,
@@ -45,7 +46,7 @@ ALL_TRAFFIC_REPLIES = "replies in flight while measuring"
 LOOP_COMPRESSION_PCT = 80
 """A capped reply whose text zlib shrinks by more than this is a loop."""
 FINISH_REASON_ODD_PCT = 0.5
-"""The share of replies that may lack a finish reason before a check that requires one fails."""
+"""The share of replies that may lack a finish reason before the checks that read it are not graded on the rest."""
 THROUGHPUT_BIN_SECONDS = 300
 COLLAPSE_FLAG_SHARE = 0.6
 """A bin whose output for each request in flight is under this share of the median bin's is a low bin, and a flag.
@@ -97,23 +98,39 @@ CHECKS_THAT_READ: dict[str, tuple[str, ...]] = {
 """The checks that fail when the server leaves out what they read, by what a server may declare it cannot report."""
 
 
-def levels_for(
-    settings: ModelSettings | None, cannot_report: Iterable[str] = ()
+def without_requiring(
+    levels: dict[str, CheckLevels], reports: Iterable[str]
 ) -> dict[str, CheckLevels]:
-    """A model's levels: the ones its settings file states, over the ones the client ships with.
+    """The levels, with the checks that read these reports flagged for their absence instead of failed."""
+    lifted = {check for report in reports for check in CHECKS_THAT_READ.get(report, ())}
+    return {
+        name: level.model_copy(update={"field_required": False})
+        if name in lifted
+        else level
+        for name, level in levels.items()
+    }
 
-    ``cannot_report`` is what the run declared its server unable to report: a check that reads it is then flagged
-    for its absence, as not reported, instead of failed."""
+
+def _say_declared(checks: list[RunCheck], declared: Iterable[str]) -> list[RunCheck]:
+    """The checks, with the declaration named on each that has nothing to grade because of it."""
+    excused = {check for report in declared for check in CHECKS_THAT_READ.get(report, ())}  # fmt: skip
+    return [
+        check.model_copy(update={"detail": f"{check.detail} {DECLARED}"})
+        if check.name in excused and check.status == NOT_REPORTED
+        else check
+        for check in checks
+    ]
+
+
+def levels_for(settings: ModelSettings | None) -> dict[str, CheckLevels]:
+    """A model's levels: the ones its settings file states, over the ones the client ships with."""
     stated = settings.checks if settings else {}
     unknown = sorted(stated.keys() - DEFAULT_LEVELS.keys())
     if unknown:
         raise ValueError(
             f"The settings of {settings.model} give levels for checks that do not exist: {', '.join(unknown)}"
         )
-    levels = {**DEFAULT_LEVELS, **stated}
-    for name in (check for what in cannot_report for check in CHECKS_THAT_READ.get(what, ())):  # fmt: skip
-        levels[name] = levels[name].model_copy(update={"field_required": False})
-    return levels
+    return {**DEFAULT_LEVELS, **stated}
 
 
 def is_capped(row: RequestRow) -> bool:
@@ -179,8 +196,12 @@ def check_output_vs_recorded(
 def check_replies_at_cap(
     replies: list[RequestRow], levels: CheckLevels, noun: str = SLICE_REPLIES
 ) -> RunCheck:
-    """Share of replies that ran until their cap."""
+    """Share of replies that ran until their cap. Where a few replies carry no finish reason, each counts as capped:
+    leaving the reason out of the replies it cut must not hide them from a limit smaller than that allowance."""
     capped = [row for row in replies if is_capped(row)]
+    unsaid = [row for row in replies if row.finish_reason is None and not is_capped(row)]  # fmt: skip
+    if not _few_lack_a_finish_reason(replies):
+        unsaid = []
     recording_capped = sum(
         row.max_tokens is not None and (row.recorded_output or 0) >= row.max_tokens
         for row in capped
@@ -189,7 +210,12 @@ def check_replies_at_cap(
         f"{len(capped):,.0f} of {len(replies):,.0f} {noun} ran until their cap; the recording reached it "
         f"on {recording_capped:,.0f} of those turns.{_cut_by_the_server(capped)}"
     )
-    check = _share("replies_at_cap", len(capped), len(replies), levels, detail=detail, counted=len(capped))  # fmt: skip
+    if unsaid:
+        detail += (
+            f" {len(unsaid):,} more carried no finish reason, and count as capped."
+        )
+    cut = len(capped) + len(unsaid)
+    check = _share("replies_at_cap", cut, len(replies), levels, detail=detail, counted=cut)  # fmt: skip
     return _needing_finish_reasons(check, replies, levels)
 
 
@@ -276,10 +302,15 @@ def _needing_finish_reasons(
         f"{missing:,} of {len(replies):,} replies carried no finish reason, so a cap the server applied itself "
         "would not show on them."
     )
-    # A few odd replies among thousands are no server that leaves the field out, and must not end a run.
-    if levels.field_required and 100 * missing <= FINISH_REASON_ODD_PCT * len(replies):
+    # A few odd replies among thousands are no server that leaves the field out. replies_at_cap counts them as capped.
+    if _few_lack_a_finish_reason(replies):
         return check.model_copy(update={"detail": f"{check.detail} {note}"})
     return _at_least_unreported(check, levels, note)
+
+
+def _few_lack_a_finish_reason(replies: list[RequestRow]) -> bool:
+    missing = sum(row.finish_reason is None for row in replies)
+    return 0 < 100 * missing <= FINISH_REASON_ODD_PCT * len(replies)
 
 
 def check_looping_replies(
@@ -1160,14 +1191,18 @@ def score_export(
     requests_file: Path,
     loop_run: LoopRun | None,
     levels: dict[str, CheckLevels] | None = None,
+    *,
+    declared: Iterable[str] = (),
 ) -> LoopScore:
     """A run's figures and checks, from its profile_export.jsonl and the loop_run in its results file.
+
+    ``declared`` is what the run declared its server unable to report, with --server-cannot-report.
 
     ``loop_run`` is None for a run that exported none. ``levels`` are the model's; left out, the checks use the
     levels the client ships with. A run in which no request ended wrote no profile_export.jsonl, and is graded
     on no requests.
     """
-    levels = levels or DEFAULT_LEVELS
+    levels = without_requiring(levels or DEFAULT_LEVELS, declared)
     window = loop_run.window if loop_run else None
     arrivals = OutputArrivals()
     rows = (
@@ -1188,7 +1223,10 @@ def score_export(
         window_throughput=window_throughput(rows, loop_run),
         request_figures=request_figures(rows, window),
         server_silence=server_silence(rows, loop_run),
-        checks=request_checks(rows, loop_run, levels, waits=waits, arrivals=arrivals)
+        checks=_say_declared(
+            request_checks(rows, loop_run, levels, waits=waits, arrivals=arrivals),
+            declared,
+        )
         + ([unsound] if unsound else []),
         checks_slice_requests=slice_checks(rows, loop_run, levels),
     )
