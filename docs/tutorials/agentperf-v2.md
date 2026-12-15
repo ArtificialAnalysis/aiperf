@@ -448,7 +448,8 @@ At the end of a run, aiperf grades it with the checks below and prints them in a
 warn or fail, or has no value for one of two reasons:
 
 - `not_reported`: the server left out something the check reads, and the run declared it with `--server-cannot-report`.
-  It is a flag. Without the declaration the check fails.
+  It is a flag. Without the declaration the check fails, except in three cases that are flagged too: engine metrics that
+  stopped answering during the run, a run of a model aiperf has no settings file for, and an older run graded again.
   A reply with no token count is a failed request, and any one flags `failed_requests`, because no other check can see
   such a reply. One with no prompt or reasoning count adds none to those checks. Up to 0.5% of replies may lack a
   finish reason.
