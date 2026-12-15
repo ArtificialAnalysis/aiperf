@@ -90,13 +90,15 @@ class AgentPerfV2Loader:
     def _find_rung(self) -> tuple[str, float, int] | None:
         """Read rungs.json beside a ``sets`` file and find the rung this run's user count replays.
 
+        That is the rung of the lowest point at or above the user count: 2 users replay the rung of 4.
+
         Returns the repo commit rungs.json came from, the rung's loop length in hours and its number of requests.
         None for a run whose scenario replays no loop, or that has no single user count.
 
         Raises:
-            DatasetLoaderError: the user count is not one of the dataset's points; or, under a scenario that replays
-                a loop, the file is not a ``sets`` file or the dataset has no rungs.json. Such a run would replay
-                another loop than the rung, and still read as a valid submission.
+            DatasetLoaderError: the user count is above the dataset's largest point; or, under a scenario that
+                replays a loop, the file is not a ``sets`` file or the dataset has no rungs.json. Such a run would
+                replay another loop than the rung, and still read as a valid submission.
         """
         users = self._users()
         loop_scenario = self._loop_scenario()
@@ -127,20 +129,24 @@ class AgentPerfV2Loader:
             ) from e
         try:
             rungs = orjson.loads(path.read_bytes())["rungs"]
-            for rung in rungs:
-                if users in rung["points"]:
+            by_point = sorted(
+                ((point, rung) for rung in rungs for point in rung["points"]),
+                key=lambda listed: listed[0],
+            )
+            largest = by_point[-1][0]
+            # A count between two points replays the next point's rung: sized for more users, so no slice is shorter.
+            for point, rung in by_point:
+                if users <= point:
                     commit = _cache_revision(path, rungs_file)
                     return commit, rung["hours"], rung["requests"]
-            points = ", ".join(
-                str(p) for p in sorted(p for r in rungs for p in r["points"])
-            )
-        except (KeyError, TypeError, orjson.JSONDecodeError) as e:
+        except (IndexError, KeyError, TypeError, orjson.JSONDecodeError) as e:
             raise DatasetLoaderError(
                 f"{rungs_file} of {self.hf_dataset_name} is not a list of rungs with points, hours and requests: "
                 f"{e!r}"
             ) from e
         raise DatasetLoaderError(
-            f"{users} users is not a point of {rungs_file}. Pass --concurrency with one of its points: {points}."
+            f"{users} users is above {largest}, the largest point of {rungs_file}. Pass --concurrency {largest} or "
+            f"lower."
         )
 
     async def load_dataset(self) -> dict[str, list[Conversation]]:

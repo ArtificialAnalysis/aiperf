@@ -95,12 +95,14 @@ With `--local-dir`, the same command fetches a file to read, and does not fill t
 
 ## Running a point
 
-A point is one number of users, `N`. It must be one of the `points` in `rungs.json`: 1, 4, 8, 16, 32, 64, 128, 256, 512
-or 1024. Run `aiperf profile` as in the quick start, with `--concurrency N`. Below 16 users, pass
-`--benchmark-duration 43200` in place of 10800.
+A point is one number of users, `N`, from 1 to 1024. Run `aiperf profile` as in the quick start, with
+`--concurrency N`. Below 16 users, pass `--benchmark-duration 43200` in place of 10800.
 
-aiperf reads `rungs.json` itself. It finds the rung whose `points` contains `N` and replays that rung, and it refuses an
-`N` that is in no rung. For Kimi K3.1 Pro at 16 users, the rung is 21.339 hours. The rung's hours and request count are
+aiperf reads `rungs.json` itself. Its `points` are 1, 4, 8, 16, 32, 64, 128, 256, 512 and 1024, and aiperf replays the
+rung whose `points` contains `N`. For an `N` between two points it replays the rung of the next point up: 2 users
+replay the rung of 4, and 300 users the rung of 512. That rung was sized for more users, so each user's slice is longer
+than at the point itself, never shorter. aiperf refuses an `N` above the largest point. For Kimi K3.1 Pro at 16 users,
+the rung is 21.339 hours. The rung's hours and request count are
 in `metadata.dataset` of `profile_export_aiperf.json`, as `rung_hours` and `rung_requests`.
 
 Earlier versions of this page set `AIPERF_LOOP_SET_HOURS` and `AIPERF_LOOP_LONGEST_PASS_SECONDS` by hand. Leave them
@@ -274,7 +276,8 @@ then the last replies. The start takes as long as the server needs to read every
 1 user and minutes from 16: on one GB300 tray, 8 minutes at 16 users and 24 at 64. A start near 30 minutes, or
 first-token waits of many minutes, says the server has too many users. A 10-minute trial run may end before
 measuring starts. Below 16 users, a run lasts as long as its slices take. On real servers DeepSeek took 1 to 4 hours
-at 1 user, 1 to 2 hours at 4, and 50 to 80 minutes at 8. Kimi took about 5 hours at 1 user and over 3 hours at 4.
+at 1 user, 1 to 2 hours at 4, and 50 to 80 minutes at 8. Kimi took about 5 hours at 1 user and over 3 hours at 4. From 9 to
+15 users a run replays the rung of 16 whole, in slices of nearly 2 hours of recorded time, so allow more than at 8.
 
 Fewer users replay a shorter loop. `sets.dag.jsonl` starts with the shortest rung's sessions, and each longer rung adds
 sessions to the one before. The longest rung holds every session, and for some models a second copy of each, whose first
