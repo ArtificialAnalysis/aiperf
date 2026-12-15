@@ -80,17 +80,21 @@ of the four folders holds three files:
 | `rungs.json` | The rungs. Each has `points`, the user counts that replay it, and `hours`, its length on the loop. |
 | `public.dag.jsonl` | Every published session for the model, which the rungs are drawn from. Runs do not need it. |
 
-`--public-dataset agentperf_v2 --hf-subset <model>/sets` downloads `<model>/sets.dag.jsonl` and `<model>/rungs.json` into
-the Hugging Face cache. The scenario refuses another subset, such as `<model>/public`: it has no rung, so its loop
-would not be the one every other run replays.
+`--public-dataset agentperf_v2 --hf-subset <model>/sets` downloads `<model>/sets.dag.jsonl`, `<model>/rungs.json` and the
+dataset's `manifest.json` into the Hugging Face cache. The scenario refuses another subset, such as `<model>/public`: it
+has no rung, so its loop would not be the one every other run replays.
+
+aiperf checks each file it reads against `manifest.json`, which gives every file's SHA-256 and size, and the manifest
+against a hash aiperf holds. A file that differs, such as one edited in the cache, is refused, and the message gives the
+command that downloads it again.
 
 aiperf replays one version of the dataset: commit `462a8ffbe2ea37475d03d40774e1b32b6cf364a6` of the repository. The
 run checks' levels were set on that version, and results from two versions do not compare, so a newer version of the
 dataset comes with a newer aiperf. `metadata.dataset.hf_revision` in the results names it.
 
 To run on a machine with no network access, fill the cache first, on a machine that has it, with that version:
-`uv run hf download ArtificialAnalysis/agentperf-v2 <model>/sets.dag.jsonl <model>/rungs.json --repo-type dataset
---revision 462a8ffbe2ea37475d03d40774e1b32b6cf364a6`.
+`uv run hf download ArtificialAnalysis/agentperf-v2 <model>/sets.dag.jsonl <model>/rungs.json manifest.json
+--repo-type dataset --revision 462a8ffbe2ea37475d03d40774e1b32b6cf364a6`.
 With `--local-dir`, the same command fetches a file to read, and does not fill the cache.
 
 ## Running a point
@@ -102,8 +106,8 @@ aiperf reads `rungs.json` itself. Its `points` are 1, 4, 8, 16, 32, 64, 128, 256
 rung whose `points` contains `N`. For an `N` between two points it replays the rung of the next point up: 2 users
 replay the rung of 4, and 300 users the rung of 512. That rung was sized for more users, so each user's slice is longer
 than at the point itself, never shorter. aiperf refuses an `N` above the largest point. For Kimi K3.1 Pro at 16 users,
-the rung is 21.339 hours. The rung's hours and request count are
-in `metadata.dataset` of `profile_export_aiperf.json`, as `rung_hours` and `rung_requests`.
+the rung is 21.339 hours. The point whose rung was replayed, and the rung's hours and request count, are
+in `metadata.dataset` of `profile_export_aiperf.json`, as `rung_point`, `rung_hours` and `rung_requests`.
 
 Earlier versions of this page set `AIPERF_LOOP_SET_HOURS` and `AIPERF_LOOP_LONGEST_PASS_SECONDS` by hand. Leave them
 out: a value that differs from the dataset's rung is refused. They still set the loop for a file of your own, which has
@@ -422,7 +426,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   sent. Its waiting counts in pooled speed, as
   any failed request's does, and it is in no latency or token figure.
 - `profile_export_aiperf.json` names exactly what ran. `metadata.dataset` gives the file, the commit of the dataset repo it
-  came from (`hf_revision`) and the file's `file_sha256`; a run from a file of your own has no `metadata.dataset`. `metadata.aiperf_git_commit` gives aiperf's commit when it runs
+  came from (`hf_revision`), the SHA-256 of the file's bytes (`file_sha256`) and of `rungs.json` (`rungs_sha256`); a run
+  from a file of your own has no `metadata.dataset`. `metadata.aiperf_git_commit` gives aiperf's commit when it runs
   from a git checkout, ending in `-dirty` when the checkout has local edits. `metadata.model_settings` gives the model
   whose settings the run was held to, the `file_sha256` of that settings file, the `sampling` values the run sent and
   `max_output_tokens`. `metadata.changed_settings` lists every `AIPERF_*` environment setting whose value was not its
@@ -612,4 +617,6 @@ The dataset is `dag_jsonl` with these additions on each turn:
   server counted them. They are not sent; the run checks compare the server's counts with them.
 
 To run your own file, use `--input-file <file> --custom-dataset-type dag_jsonl` in place of `--public-dataset` and
-`--hf-subset`. Every turn needs a `timestamp`.
+`--hf-subset`. Every turn needs a `timestamp`. Such a run is not a valid submission: it has `dataset_not_published` in
+`metadata.submission_invalid_reasons`, and so does a run whose results name another version of the dataset, when
+`aiperf grade` grades it.

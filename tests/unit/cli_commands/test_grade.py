@@ -10,8 +10,11 @@ from aiperf.cli_commands.grade import grade
 from aiperf.common.enums import RunCheckStatus
 from aiperf.common.models.export_models import JsonExportData
 from aiperf.common.models.run_check_models import RunCheck
+from aiperf.dataset.loader.agentperf_v2 import DATASET_REVISION
 
 S = 1_000_000_000
+# What the published dataset's loader records of a run, besides the subset.
+PUBLISHED = {"loader": "agentperf_v2", "hf_revision": DATASET_REVISION}
 REPLY = {
     "metadata": {
         "benchmark_phase": "profiling",
@@ -50,7 +53,7 @@ def write_run(
             "submission_valid": not reasons,
             "submission_invalid_reasons": reasons,
         }
-        | ({"dataset": {"hf_subset": subset}} if subset else {}),
+        | ({"dataset": PUBLISHED | {"hf_subset": subset}} if subset else {}),
         **results_fields,
     )
     (directory / "profile_export_aiperf.json").write_bytes(
@@ -107,7 +110,9 @@ def as_kimi_run(directory: Path, **metadata: object) -> None:
     """Make the run in ``directory`` one of a model whose settings require the reasoning count."""
     results_file = directory / "profile_export_aiperf.json"
     results = orjson.loads(results_file.read_bytes())
-    results["metadata"] |= {"dataset": {"hf_subset": "kimi-k3.1-pro/sets"}} | metadata
+    results["metadata"] |= {
+        "dataset": PUBLISHED | {"hf_subset": "kimi-k3.1-pro/sets"}
+    } | metadata
     results_file.write_bytes(orjson.dumps(results))
 
 
@@ -226,7 +231,7 @@ def test_grade_uses_the_levels_of_the_runs_model(
     write_run(tmp_path, checks=[], reasons=[], rows=orjson.dumps(REPLY) + b"\n")
     results_file = tmp_path / "profile_export_aiperf.json"
     results = orjson.loads(results_file.read_bytes())
-    results["metadata"]["dataset"] = {"hf_subset": "kimi-k3.1-pro/sets"}
+    results["metadata"]["dataset"] = PUBLISHED | {"hf_subset": "kimi-k3.1-pro/sets"}
     results_file.write_bytes(orjson.dumps(results))
 
     grade(tmp_path)
@@ -376,7 +381,7 @@ def test_grade_run_that_changed_a_setting_that_shapes_it_is_invalid(
             "scenario": "agentperf-v2",
             "submission_valid": True,
             "submission_invalid_reasons": [],
-            "dataset": {"hf_subset": "deepseek-v4.1-flash-1017/sets"},
+            "dataset": PUBLISHED | {"hf_subset": "deepseek-v4.1-flash-1017/sets"},
             "changed_settings": {
                 "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS": {"value": 5400.0, "default": 1800},
                 "AIPERF_HTTP_TCP_USER_TIMEOUT": {"value": 900000, "default": 30000},
@@ -419,7 +424,7 @@ def test_grade_run_from_a_file_of_the_users_own_names_no_model_and_is_not_valid(
 
     verdict = graded(capsys)
     assert verdict["graded_with"] == {"model": None, "levels": "default"}
-    assert verdict["submission_invalid_reasons"] == ["model_settings_missing"]
+    assert verdict["submission_invalid_reasons"] == ["dataset_not_published", "model_settings_missing"]  # fmt: skip
 
 
 def test_grade_model_option_grades_such_a_run_with_that_models_levels(
@@ -435,7 +440,7 @@ def test_grade_model_option_grades_such_a_run_with_that_models_levels(
     assert verdict["graded_with"] == {"model": "kimi-k3.1-pro", "levels": "model"}
     limits = {check["name"]: check["limits"] for check in verdict["run_checks"]}
     assert limits["replies_at_cap"].startswith("fail > 0.25%")
-    assert verdict["submission_valid"] is True
+    assert verdict["submission_invalid_reasons"] == ["dataset_not_published"]
 
 
 def test_grade_results_file_with_no_metadata_is_graded_without_a_verdict(
@@ -510,3 +515,43 @@ def test_grade_failure_the_run_stored_and_one_found_in_the_rows_are_one_check_wi
     assert "1 rows repeat a request" in records[0]["detail"]
     assert "As the run left it." in records[0]["detail"]
     assert verdict["submission_invalid_reasons"] == ["run_check_failed:request_records"]
+
+
+@pytest.mark.parametrize(
+    "dataset",
+    [
+        pytest.param(PUBLISHED | {"hf_revision": "0" * 40}, id="another-version-of-the-dataset"),
+        pytest.param({"loader": "dag_jsonl", "hf_revision": DATASET_REVISION}, id="another-loader"),
+    ],
+)  # fmt: skip
+def test_grade_run_of_another_dataset_than_the_published_one_is_invalid(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], dataset: dict[str, str]
+) -> None:
+    # Made by an aiperf that did not give the reason, so the run's own verdict was valid.
+    write_run(tmp_path, checks=[], reasons=[], rows=orjson.dumps(REPLY) + b"\n")
+    results_file = tmp_path / "profile_export_aiperf.json"
+    results = orjson.loads(results_file.read_bytes())
+    results["metadata"]["dataset"] |= dataset
+    results_file.write_bytes(orjson.dumps(results))
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    assert verdict["submission_invalid_reasons"] == ["dataset_not_published"]
+    assert verdict["submission_valid"] is False
+
+
+def test_grade_reason_the_run_gave_is_not_given_twice(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_run(
+        tmp_path,
+        checks=[],
+        reasons=["dataset_not_published"],
+        rows=orjson.dumps(REPLY) + b"\n",
+        subset=None,
+    )
+
+    grade(tmp_path, model="kimi-k3.1-pro")
+
+    assert graded(capsys)["submission_invalid_reasons"] == ["dataset_not_published"]

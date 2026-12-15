@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import hashlib
 from pathlib import Path
 
 import orjson
@@ -1026,3 +1027,19 @@ def test_spawn_target_with_payload_isolation_allowed(tmp_path):
         by_id["child"].context_mode
         == ConversationContextMode.MESSAGE_ARRAY_WITH_RESPONSES
     )
+
+
+def test_load_records_the_sha256_of_every_byte_parsed(tmp_path):
+    # A BOM and blank lines are skipped by the parser but are still the file's bytes.
+    data = (
+        b"\xef\xbb\xbf"
+        + orjson.dumps({"session_id": "a", "turns": [_turn("p")]})
+        + b"\n\n"
+    )
+    path = tmp_path / "dag.jsonl"
+    path.write_bytes(data)
+    loader = DagJsonlLoader(filename=path)
+
+    loader.load()
+
+    assert loader.file_sha256 == hashlib.sha256(data).hexdigest()

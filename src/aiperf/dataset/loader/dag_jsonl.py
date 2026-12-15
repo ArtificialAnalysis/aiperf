@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -183,6 +184,8 @@ class DagJsonlLoader(BaseFileLoader):
         self._inline_pre_session_spawns: dict[str, list[str]] = {}
         self._roots: set[str] = set()
         self._loaded: bool = False
+        self.file_sha256: str | None = None
+        """SHA-256 of the bytes the file was parsed from, set by ``load_dataset``."""
 
     @classmethod
     def can_load(
@@ -278,8 +281,10 @@ class DagJsonlLoader(BaseFileLoader):
     # --- Internal parsing ----------------------------------------------------
 
     def _parse_lines(self) -> None:
+        sha256 = hashlib.sha256()
         with self._path.open("rb") as f:
             for lineno, raw in enumerate(f, start=1):
+                sha256.update(raw)
                 # Tolerate a UTF-8 BOM on the first line (common from
                 # Windows/Excel exports). Bare bytes everywhere else.
                 if lineno == 1 and raw.startswith(b"\xef\xbb\xbf"):
@@ -288,6 +293,7 @@ class DagJsonlLoader(BaseFileLoader):
                 if not raw:
                     continue
                 self._parse_one_line(lineno, raw)
+        self.file_sha256 = sha256.hexdigest()
         if not self._conversations:
             raise DagLoadError(
                 f"DAG JSONL file '{self._path}' is empty (no conversations "

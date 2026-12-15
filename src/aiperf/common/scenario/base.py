@@ -228,6 +228,11 @@ class ScenarioSpec(AIPerfBaseModel):
             "data (e.g. file-based vs HF-hosted variants)."
         )
     )
+    published_loader: str | None = Field(
+        default=None,
+        description="The loader of ``require_loader`` that reads the published dataset. A run whose dataset another "
+        "of them read, such as a file of the user's own, still runs, as an invalid submission.",
+    )
     min_benchmark_duration_seconds: int = Field(
         gt=0, description="Floor on --benchmark-duration in seconds."
     )

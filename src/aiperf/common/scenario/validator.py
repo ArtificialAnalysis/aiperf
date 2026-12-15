@@ -48,6 +48,9 @@ if TYPE_CHECKING:
 
 _logger = AIPerfLogger(__name__)
 
+DATASET_NOT_PUBLISHED_REASON = "dataset_not_published"
+"""The reason given for a run whose dataset is not the published one the scenario replays."""
+
 _AGENTX_SCENARIO = "inferencex-agentx-mvp"
 
 # Phase types that only arise from an explicit scheduling request
@@ -101,6 +104,7 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
     _apply_use_think_time_only(run, spec, violations, applied)
     _apply_forbid_input_truncation(run, spec, violations, applied)
     _apply_require_loader(run, spec, violations, applied)
+    _apply_published_loader(run, spec, applied, invalid_reasons=invalid_reasons)
     _apply_require_cache_bust(run, spec, violations, applied)
     _apply_duration(run, spec, violations, applied)
     _apply_trajectory_ratios(run, spec, applied)
@@ -439,6 +443,32 @@ def _detect_loader(run: BenchmarkRun) -> str | None:
         if detected is not None:
             return str(detected)
     return None
+
+
+def _apply_published_loader(
+    run: BenchmarkRun,
+    spec: ScenarioSpec,
+    applied: list[str],
+    *,
+    invalid_reasons: list[str],
+) -> None:
+    """Make the run an invalid submission when its dataset is not the published one.
+
+    The run is not refused: a file of one's own is how a server is studied on other sessions, and its results say
+    so.
+    """
+    if spec.published_loader is None:
+        return
+    detected = _detect_loader(run)
+    if detected != spec.published_loader:
+        _logger.warning(
+            "Scenario %r: the dataset was read by loader %s, not %s, so the run is not a valid submission.",
+            spec.name,
+            detected,
+            spec.published_loader,
+        )
+        invalid_reasons.append(DATASET_NOT_PUBLISHED_REASON)
+    applied.append("published_loader")
 
 
 def _apply_require_loader(

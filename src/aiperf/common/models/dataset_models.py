@@ -174,10 +174,19 @@ class DatasetSource(AIPerfBaseModel):
 
     file: str = Field(description="Path of the file within the dataset repo.")
     hf_revision: str = Field(description="Commit hash of the dataset repo revision.")
-    file_sha256: str | None = Field(
+    file_sha256: str = Field(
+        description="SHA-256 of the file's bytes as the run read them. The loader checks it against the dataset's "
+        "manifest.json before the run starts.",
+    )
+    rungs_sha256: str | None = Field(
         default=None,
-        description="SHA-256 of the file, when the Hugging Face cache stores it as an "
-        "LFS blob named by its hash.",
+        description="SHA-256 of the dataset's rungs.json, checked the same way. None when the dataset names no rung.",
+    )
+    rung_point: int | None = Field(
+        default=None,
+        ge=1,
+        description="The point of rungs.json whose rung the run replays: the lowest one at or above the run's user "
+        "count. None when the dataset names no rung.",
     )
     rung_hours: float | None = Field(
         default=None,
