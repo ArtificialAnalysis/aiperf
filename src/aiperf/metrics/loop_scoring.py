@@ -75,6 +75,11 @@ class RequestRow:
     answered: bool = False
     """A failed request the server refused with an HTTP 4xx status: an answer, where a 5xx or a broken connection
     is none."""
+    conversation_id: str | None = None
+    turn_index: int | None = None
+    """The conversation the request belongs to and its turn in it, as the dataset numbers them."""
+    cached_tokens: float | None = None
+    """Prompt tokens the server says it read from its cache; None when it does not say."""
 
     @classmethod
     def from_export(cls, row: dict[str, Any]) -> RequestRow | None:
@@ -125,6 +130,9 @@ class RequestRow:
             compression_pct=value("capped_reply_compression"),
             context_overflow=bool(metadata.get("context_overflow_skip")),
             request_id=metadata.get("x_request_id"),
+            conversation_id=metadata.get("conversation_id"),
+            turn_index=metadata.get("turn_index"),
+            cached_tokens=None if failed else value("usage_prompt_cache_read_tokens"),
             quiet_spans=_quiet_spans_of_a_failure(
                 start_ns,
                 max(metadata["request_end_ns"], start_ns),

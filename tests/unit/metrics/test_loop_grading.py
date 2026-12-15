@@ -15,6 +15,7 @@ from aiperf.common.scenario.model_settings import ModelSettings
 from aiperf.metrics.loop_grading import (
     DEFAULT_LEVELS,
     check_burst_delivery,
+    check_cache_misses,
     check_completion_in_slices,
     check_completion_in_window,
     check_failed_requests,
@@ -1273,6 +1274,96 @@ def test_request_checks_requests_sent_for_load_count_only_as_requests() -> None:
     assert checks["failed_requests"].value == approx(100 / 3)
 
 
+def turn(index: int, *, cached: float | None, prompt: int, start_s: float | None = None, conversation: str = "main", **fields: object) -> RequestRow:  # fmt: skip
+    """One turn of a conversation whose prompt grows with each turn, sent ten seconds after the one before."""
+    start_s = 10.0 * index if start_s is None else start_s
+    return reply(start_s=start_s, end_s=start_s + 5, conversation_id=conversation, turn_index=index, recorded_input=prompt, cached_tokens=cached, **fields)  # fmt: skip
+
+
+CACHE_LEVELS = DEFAULT_LEVELS["cache_misses"]
+
+
+@pytest.mark.parametrize(
+    ("cached", "status", "value"),
+    [
+        param([0, 10_000, 20_000, 30_000], OK, 0.0, id="each-turn-finds-the-one-before-in-the-cache"),
+        param([0, 0, 0, 0], WARN, 100.0, id="cache-lost-on-every-turn"),
+        param([0, 10_000, 9_999, 30_000], WARN, approx(100 / 3), id="under-half-the-turn-before-is-a-miss"),
+    ],
+)  # fmt: skip
+def test_check_cache_misses_grades_the_follow_on_turns(cached: list[float], status: RunCheckStatus, value: float) -> None:  # fmt: skip
+    rows = [turn(i, cached=c, prompt=10_000 * (i + 1)) for i, c in enumerate(cached)]
+
+    check = check_cache_misses(rows, None, CACHE_LEVELS)
+
+    assert status_and_value(check) == (status, value)
+
+
+def test_check_cache_misses_users_first_request_is_no_follow_on_turn() -> None:
+    # The user enters the session at turn 7: the server has never seen that history, and no check should say so.
+    rows = [turn(7, cached=0, prompt=80_000), turn(8, cached=80_000, prompt=90_000)]
+
+    check = check_cache_misses(rows, None, CACHE_LEVELS)
+
+    assert status_and_value(check) == (OK, 0.0)
+    assert "0 of 1 follow-on turns" in check.detail
+
+
+def test_check_cache_misses_turn_whose_history_was_rewritten_is_no_follow_on_turn() -> (
+    None
+):
+    rows = [turn(0, cached=0, prompt=50_000), turn(1, cached=0, prompt=20_000)]
+
+    check = check_cache_misses(rows, None, CACHE_LEVELS)
+
+    assert check.status == NOT_APPLICABLE
+
+
+def test_check_cache_misses_turn_another_user_sent_before_is_no_follow_on_turn() -> (
+    None
+):
+    rows = [replace(turn(0, cached=0, prompt=10_000), lane=1), turn(1, cached=0, prompt=20_000)]  # fmt: skip
+
+    check = check_cache_misses(rows, None, CACHE_LEVELS)
+
+    assert check.status == NOT_APPLICABLE
+
+
+def test_check_cache_misses_turn_after_a_failed_one_is_no_follow_on_turn() -> None:
+    failed = replace(turn(0, cached=None, prompt=10_000), failed=True, replied=False)
+    rows = [failed, turn(1, cached=0, prompt=20_000)]
+
+    check = check_cache_misses(rows, None, CACHE_LEVELS)
+
+    assert check.status == NOT_APPLICABLE
+
+
+def test_check_cache_misses_server_that_reports_no_cached_tokens_is_not_reported() -> (
+    None
+):
+    rows = [turn(i, cached=None, prompt=10_000 * (i + 1)) for i in range(3)]
+
+    check = check_cache_misses(rows, None, CACHE_LEVELS)
+
+    assert check.status == NOT_REPORTED
+    assert "reported no cached tokens" in check.detail
+
+
+def test_check_cache_misses_counts_the_turns_sent_inside_the_window() -> None:
+    # The miss at 10 s is before measuring; the turn before it still makes the one at 20 s a follow-on turn.
+    window = MeasuringWindow(start_ns=15 * S, end_ns=100 * S, ended_by="time")
+    rows = [
+        turn(0, cached=0, prompt=10_000),
+        turn(1, cached=0, prompt=20_000),
+        turn(2, cached=20_000, prompt=30_000),
+    ]
+
+    check = check_cache_misses(rows, window, CACHE_LEVELS)
+
+    assert status_and_value(check) == (OK, 0.0)
+    assert "0 of 1 follow-on turns" in check.detail
+
+
 def test_request_checks_one_request_refused_as_too_long_makes_the_run_invalid() -> None:
     # Under the 0.5% at which failed requests flag, and far under the 1% at which they fail.
     rows = [reply(100, recorded_output=100) for _ in range(999)]
@@ -1557,6 +1648,7 @@ def test_score_export_reads_the_requests_file(tmp_path: Path) -> None:
         "tool_call_share",
         "failed_requests",
         "length_refusals",
+        "cache_misses",
         "first_token_wait",
         "completion",
     ]

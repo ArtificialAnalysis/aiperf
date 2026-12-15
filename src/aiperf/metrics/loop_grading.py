@@ -65,6 +65,7 @@ DEFAULT_LEVELS: dict[str, CheckLevels] = {
     "prompt_vs_recorded": CheckLevels(flag_below=-1, flag_above=1, invalid_below=-3, invalid_above=3),
     "failed_requests": CheckLevels(flag_above=0.5, invalid_above=1),
     "length_refusals": CheckLevels(invalid_above=0),
+    "cache_misses": CheckLevels(flag_above=5),
     "first_token_wait": WAIT_LEVELS,
     "burst_delivery": CheckLevels(flag_above=10, invalid_above=50),
     # Only a model known to reason has a floor: its settings file states it.
@@ -653,6 +654,46 @@ def check_length_refusals(requests: list[RequestRow], levels: CheckLevels) -> Ru
     return _graded("length_refusals", refused, levels, unit=" requests", detail=detail)  # fmt: skip
 
 
+def check_cache_misses(
+    rows: list[RequestRow], window: MeasuringWindow | None, levels: CheckLevels
+) -> RunCheck:
+    """Share of follow-on turns that found under half the previous turn's prompt in the server's cache.
+
+    A follow-on turn continues a conversation whose previous turn the same user had sent, and had answered, earlier
+    in the run, with a recorded prompt no shorter than that turn's: the server has seen all of it but the newest
+    part. A user's first request is none, nor is a turn whose history was rewritten, nor a main conversation picked
+    up after a subagent the user began in: nothing says the server has seen those.
+
+    Counted over the turns sent inside the measuring window, or the measured ones when the export gives no window.
+    A server that loses its cache as it runs, or sends a user's turns to a replica that has not seen them, reads
+    high here while every reply still looks right.
+    """
+    sent: dict[tuple[int | None, str | None, int], int] = {}
+    follow_ons = misses = 0
+    reported = replies = False
+    for row in sorted(rows, key=lambda row: (row.start_ns, row.end_ns)):
+        if row.failed or row.turn_index is None:
+            continue
+        previous = sent.get((row.lane, row.conversation_id, row.turn_index - 1))
+        if row.recorded_input:
+            sent[(row.lane, row.conversation_id, row.turn_index)] = row.recorded_input
+        counted = row.measured if window is None else window.start_ns <= row.start_ns < window.end_ns  # fmt: skip
+        if not counted:
+            continue
+        replies = True
+        if row.cached_tokens is None:
+            continue
+        reported = True
+        if previous and row.recorded_input and row.recorded_input >= previous:
+            follow_ons += 1
+            misses += row.cached_tokens < previous / 2
+    if replies and not reported:
+        detail = "The server reported no cached tokens, so its cache cannot be checked."
+        return _graded("cache_misses", None, levels, unit="%", detail=detail, missing=NOT_REPORTED)  # fmt: skip
+    detail = f"{misses:,.0f} of {follow_ons:,.0f} follow-on turns had under half the previous turn's prompt cached."
+    return _share("cache_misses", misses, follow_ons, levels, detail=detail)
+
+
 def check_burst_delivery(
     replies: list[RequestRow], levels: CheckLevels, noun: str = SLICE_REPLIES
 ) -> RunCheck:
@@ -954,6 +995,7 @@ def request_checks(
         *checks,
         check_failed_requests(rows, levels["failed_requests"]),
         check_length_refusals(rows, levels["length_refusals"]),
+        check_cache_misses(rows, window, levels["cache_misses"]),
         check_first_token_wait(
             waits, levels["first_token_wait"], tokens_per_second=_writing_speed(rows)
         ),
