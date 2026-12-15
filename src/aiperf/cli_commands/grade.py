@@ -66,14 +66,21 @@ def _kept_if_not_graded_again(again: RunCheck, stored: RunCheck | None) -> RunCh
 
 
 def _carried_over(check: RunCheck) -> RunCheck:
-    """A check the run stored, by today's rule: a run that reported no acceptance length is not flagged for it."""
+    """A check the run stored, by today's rule: with no acceptance length, the flag is for metrics not read."""
     from aiperf.common.enums import RunCheckStatus
+    from aiperf.metrics.run_checks import (
+        ACCEPTANCE_LENGTH_LIMITS,
+        status_without_acceptance_length,
+    )
 
-    unreported = check.status == RunCheckStatus.NOT_REPORTED
-    if check.name != "acceptance_length" or not unreported:
+    gave_none = (RunCheckStatus.NOT_REPORTED, RunCheckStatus.NOT_APPLICABLE)
+    if check.name != "acceptance_length" or check.status not in gave_none:
         return check
     return check.model_copy(
-        update={"status": RunCheckStatus.NOT_APPLICABLE, "limits": "no level"}
+        update={
+            "status": status_without_acceptance_length(check.detail or ""),
+            "limits": ACCEPTANCE_LENGTH_LIMITS,
+        }
     )
 
 

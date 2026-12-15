@@ -85,6 +85,22 @@ def test_grade_run_flagged_for_reporting_no_acceptance_length_loses_that_flag(
     assert statuses["acceptance_length"] == "not_applicable"
 
 
+def test_grade_run_whose_server_metrics_were_unreachable_is_flagged_for_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # As candidates 14 and 15 stored it: no flag, and the reason in the detail alone.
+    stored = stored_check("acceptance_length", RunCheckStatus.NOT_APPLICABLE)
+    stored = stored.model_copy(update={"detail": "Server metrics at http://router:1/metrics were unreachable."})  # fmt: skip
+    write_run(tmp_path, [stored], [], rows=orjson.dumps(REPLY) + b"\n")
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    statuses = {check["name"]: check["status"] for check in verdict["run_checks"]}
+    assert statuses["acceptance_length"] == "not_reported"
+    assert verdict["submission_valid"] is True
+
+
 def test_grade_carries_over_what_the_per_request_file_cannot_give(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

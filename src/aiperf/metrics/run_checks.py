@@ -106,6 +106,11 @@ def summarize_lengths(lengths: np.ndarray) -> LengthSummary:
     )
 
 
+_NOT_COLLECTED = "No server metrics were collected"
+_UNREACHABLE = "were unreachable"
+ACCEPTANCE_LENGTH_LIMITS = "flag when the server's metrics were not read"
+
+
 def check_acceptance_length(
     server_metrics_results: ServerMetricsResults | None,
     per_request_length: float | None,
@@ -115,8 +120,9 @@ def check_acceptance_length(
 ) -> RunCheck:
     """The acceptance length the server's metrics or its replies give; no flag when they give none.
 
-    A server with no speculative decoding has none to report, and the client cannot tell which a server is: the
-    submission says whether it uses speculative decoding.
+    A server with no speculative decoding has none to report, so metrics that were read and hold none are no flag:
+    the submission says whether it uses speculative decoding. Metrics that could not be read are a flag: nothing
+    in the run then shows whether the server does.
     """
     found = [(per_request_length, "per-request stats")] if per_request_length else []
     summaries = server_metrics_results and server_metrics_results.endpoint_summaries
@@ -156,17 +162,23 @@ def check_acceptance_length(
             "profiling phase."
         )
     elif not endpoints_configured:
-        detail = "No server metrics were collected, and no reply carried an acceptance length."
+        detail = f"{_NOT_COLLECTED}, and no reply carried an acceptance length."
     elif not endpoints_reachable:
-        detail = f"Server metrics at {configured} were unreachable, and no reply carried an acceptance length."
+        detail = f"Server metrics at {configured} {_UNREACHABLE}, and no reply carried an acceptance length."
     else:
         detail = f"Server metrics from {reachable} had no acceptance-length series, and no reply carried one."
     return RunCheck(
         name="acceptance_length",
-        status=RunCheckStatus.OK if found else RunCheckStatus.NOT_APPLICABLE,
+        status=RunCheckStatus.OK if found else status_without_acceptance_length(detail),
         value=length,
-        limits="no level",
+        limits=ACCEPTANCE_LENGTH_LIMITS,
         detail=detail
         if found
         else f"{detail} A server that uses speculative decoding should report one.",
     )
+
+
+def status_without_acceptance_length(detail: str) -> RunCheckStatus:
+    """The status of a run that gives no acceptance length, from why it gives none. A saved run keeps only that."""
+    unread = _UNREACHABLE in detail or _NOT_COLLECTED in detail
+    return RunCheckStatus.NOT_REPORTED if unread else RunCheckStatus.NOT_APPLICABLE
