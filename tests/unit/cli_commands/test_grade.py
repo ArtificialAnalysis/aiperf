@@ -9,6 +9,7 @@ import pytest
 from aiperf.cli_commands.grade import grade
 from aiperf.common.enums import RunCheckStatus
 from aiperf.common.models.export_models import JsonExportData
+from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
 from aiperf.common.models.run_check_models import RunCheck
 
 S = 1_000_000_000
@@ -100,6 +101,57 @@ def test_grade_run_whose_server_metrics_were_unreachable_is_flagged_for_it(
     statuses = {check["name"]: check["status"] for check in verdict["run_checks"]}
     assert statuses["acceptance_length"] == "not_reported"
     assert verdict["submission_valid"] is True
+
+
+def test_grade_works_the_power_out_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    window = MeasuringWindow(start_ns=10 * S, end_ns=12 * S, ended_by="slices")
+    loop_run = LoopRun(lanes=1, window=window)
+    write_run(tmp_path, [], [], rows=orjson.dumps(REPLY) + b"\n", loop_run=loop_run)
+    (tmp_path / "gpu_telemetry_export.jsonl").write_bytes(
+        b"\n".join(
+            orjson.dumps(
+                {
+                    "timestamp_ns": 9 * S,
+                    "gpu_index": index,
+                    "gpu_uuid": uuid,
+                    "gpu_model_name": "B300",
+                    "telemetry_data": {"nvidia_power_usage": watts},
+                }
+            )
+            for index, (uuid, watts) in enumerate([("GPU-a", 800), ("GPU-b", 200)])
+        )
+    )
+
+    grade(tmp_path)
+
+    assert graded(capsys)["window_throughput"]["power"]["mean_power_w"] == 1_000
+
+
+def test_grade_with_a_power_file_it_cannot_use_still_grades_the_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    window = MeasuringWindow(start_ns=10 * S, end_ns=12 * S, ended_by="slices")
+    loop_run = LoopRun(lanes=1, window=window)
+    write_run(tmp_path, [], [], rows=orjson.dumps(REPLY) + b"\n", loop_run=loop_run)
+    row = {
+        "timestamp_ns": 9 * S,
+        "gpu_index": -1,
+        "gpu_uuid": "GPU-a",
+        "gpu_model_name": "B300",
+        "telemetry_data": {"nvidia_power_usage": 800},
+    }
+    (tmp_path / "gpu_telemetry_export.jsonl").write_bytes(orjson.dumps(row))
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    assert verdict["submission_valid"] is True
+    assert verdict["window_throughput"]["tokens_per_second"] > 0
+    power = verdict["window_throughput"]["power"]
+    assert power["tokens_per_second_per_megawatt"] is None
+    assert "could not be worked out" in power["no_figure_because"]
 
 
 def as_kimi_run(directory: Path, **metadata: object) -> None:

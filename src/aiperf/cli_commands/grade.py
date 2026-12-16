@@ -161,8 +161,8 @@ def grade(
 ) -> None:
     """Grade a run again from the files it exported.
 
-    Reads ``profile_export.jsonl`` and ``profile_export_aiperf.json``, and prints as JSON the run's figures, its
-    checks and whether it is a valid submission. The run grades itself the same way, from the same file, so the
+    Reads ``profile_export.jsonl``, ``profile_export_aiperf.json`` and, for the power, ``gpu_telemetry_export.jsonl``.
+    Prints as JSON the run's figures, its checks and whether it is a valid submission. The run grades itself the same way, from the same file, so the
     two agree; a later aiperf grades an older run by its own rules.
 
     Taken from the results file as the run left them: the measuring window and idle skips, a check that is not
@@ -216,7 +216,13 @@ def grade(
         levels = without_requiring(levels, CHECK_THAT_READS)
     declared = metadata.get("server_cannot_report") or ()
     try:
-        score = score_export(requests_file, results.loop_run, levels, declared=declared)
+        score = score_export(
+            requests_file,
+            results.loop_run,
+            levels,
+            declared=declared,
+            telemetry_file=artifacts.profile_export_gpu_telemetry_jsonl_file,
+        )
     except (orjson.JSONDecodeError, KeyError, TypeError, ValueError) as e:
         sys.exit(f"Could not read {requests_file} as a run's per-request file: {e!r}")
     checks = _checks(score, results)

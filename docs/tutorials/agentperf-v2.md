@@ -330,6 +330,9 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
     and `requests_without_recorded_input` counts those requests.
   - Output tokens are spread evenly from the first token to the end of the reply, as for pooled speed.
   - The time is the window's length plus the idle time the run skipped inside it (`window_s` and `idle_skipped_s`).
+- `window_throughput.power` in `profile_export_aiperf.json` is the GPUs' power and `tokens_per_second_per_megawatt`, the throughput for
+  each megawatt. It is the mean over the measuring window, so the start of the run is not in it, worked out from
+  `gpu_telemetry_export.jsonl`. `gpus` gives each GPU's own.
 - `first_token_waits` in `profile_export_aiperf.json` holds the longest wait for a first token: `longest_s` over every
   request, and `longest_after_first_s` over the requests after each user's first reply, which the `first_token_wait`
   check grades. A user's first request carries its whole history and is sent with every other user's, so it is left
@@ -375,8 +378,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   - Its length alone does not tell a stall from a long read: on one system a 50-second freeze through which some
     chunks came read 19.5 seconds, and a healthy server reading long prompts read 22 to 28.
   - It covers the measuring window only. A freeze before measuring starts is not in it.
-- `aiperf grade <artifact dir>` grades a run again from `profile_export.jsonl` and `profile_export_aiperf.json`. It
-  prints pooled speed, the waits, the longest silence, the run checks and whether the run is a valid submission. The run grades itself
+- `aiperf grade <artifact dir>` grades a run again from `profile_export.jsonl` and `profile_export_aiperf.json`, and
+  works its power out again from `gpu_telemetry_export.jsonl`. It prints pooled speed, the waits, the longest silence, the run checks and whether the run is a valid submission. The run grades itself
   the same way, from the same file, so the two agree.
   - It takes these from the results file as the run left them: the measuring window and idle skips in `loop_run`,
     `acceptance_length`, and any reason that is not a failed check or a stop. A stop is read from `run_stop`.

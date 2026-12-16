@@ -2371,12 +2371,22 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 self.loop_run,
                 levels,
                 declared=self.run.cfg.server_cannot_report,
+                telemetry_file=self._telemetry_file(),
             )
         except Exception as e:  # noqa: BLE001 - a run that cannot be graded must still write its results
             self._not_graded_because = f"the per-request file could not be read as written ({e!r})"  # fmt: skip
             self.error(f"Could not grade the run from {requests_file}: {e!r}")
             return None
         return self._held_to_the_runs_count(score)
+
+    def _telemetry_file(self) -> Path | None:
+        """The run's GPU readings. None when it wrote none: a file there is then an earlier run's."""
+        writer = self._stream_exporters.get(
+            StreamExporterType.GPU_TELEMETRY_JSONL_WRITER
+        )
+        if not getattr(writer, "lines_written", 0):
+            return None
+        return self.run.cfg.artifacts.profile_export_gpu_telemetry_jsonl_file
 
     def _held_to_the_runs_count(self, score: LoopScore) -> LoopScore:
         """The score with the run's own count of profiling requests in place of the rows read back, and a failed

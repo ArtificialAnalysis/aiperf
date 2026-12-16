@@ -29,6 +29,10 @@ SCALING_FACTORS = {
 }
 
 
+SAME_PAGE_SECONDS = 60
+"""How long a page with no energy counter may stay the same and still count as new readings."""
+
+
 class DCGMTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
     """Collects GPU telemetry metrics from DCGM exporter HTTP endpoints.
 
@@ -74,6 +78,8 @@ class DCGMTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
         self._scaling_factors = SCALING_FACTORS
         # Without a user name and password, which an address may hold.
         self._address = urlsplit(dcgm_url).netloc.rpartition("@")[2]
+        self._page_counts_energy = False
+        self._page_changed_s = 0.0
         super().__init__(
             endpoint_url=dcgm_url,
             collection_interval=collection_interval,
@@ -97,9 +103,21 @@ class DCGMTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
             Exception: Any exception from fetch or parse is logged and re-raised
         """
         fetch_result = await self._fetch_metrics_text()
-        if fetch_result.is_duplicate:
+        # A page the same as the last is an old one when it has an energy counter, which moves with every reading.
+        # With none, a GPU that draws the same power gives the same page. That is a reading too, but not for long:
+        # an exporter that hangs goes on serving its last page.
+        now_s = time.monotonic()
+        if not fetch_result.is_duplicate:
+            self._page_changed_s = now_s
+        elif (
+            self._page_counts_energy or now_s - self._page_changed_s > SAME_PAGE_SECONDS
+        ):
             return
         records = self._parse_metrics_to_records(fetch_result.text)
+        self._page_counts_energy = any(
+            record.telemetry_data.nvidia_energy_consumption is not None
+            for record in records
+        )
         await self._send_records_via_callback(records)
 
     def _parse_metrics_to_records(self, metrics_data: str) -> list[TelemetryRecord]:

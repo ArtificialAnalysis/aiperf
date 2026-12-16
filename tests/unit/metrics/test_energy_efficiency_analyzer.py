@@ -255,3 +255,15 @@ class TestEnergyEfficiencyAnalyzer:
         summary = _metrics_summary(total_osl=1000.0)
         results = await _analyzer(concurrency=None).analyze(_ctx(gpu, summary))
         assert "nvidia_energy_per_user" not in {r.tag for r in results}
+
+
+@pytest.mark.asyncio
+async def test_run_of_a_loop_scenario_gives_none_of_these_figures() -> None:
+    """Its power is worked out over its measuring window, and two per-watt figures that disagree help nobody."""
+    run = MagicMock()
+    run.cfg.scenario = "agentperf-v2"
+    context = MagicMock()
+
+    assert await EnergyEfficiencyAnalyzer(run=run).analyze(context) == []
+
+    context.get_accumulator.assert_not_called()

@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from aiperf.common.constants import NANOS_PER_SECOND
 from aiperf.common.logging import AIPerfLogger
 from aiperf.common.models import MetricResult
+from aiperf.common.scenario.registry import SCENARIOS
 from aiperf.gpu_telemetry.constants import (
     AMD_GPU_TELEMETRY_PLATFORM,
     NVIDIA_GPU_TELEMETRY_PLATFORM,
@@ -154,7 +155,17 @@ class EnergyEfficiencyAnalyzer:
             return raw
         return None
 
+    def _run_has_its_own_power(self) -> bool:
+        """A loop run's power is worked out over its measuring window: these figures, over the whole run, would not
+        agree with it."""
+        if self.run is None:
+            return False
+        scenario = SCENARIOS.get(self.run.cfg.scenario or "")
+        return scenario is not None and scenario.loop is not None
+
     async def analyze(self, ctx: SummaryContext) -> list[MetricResult]:
+        if self._run_has_its_own_power():
+            return []
         gpu = ctx.get_accumulator(AccumulatorType.GPU_TELEMETRY)
         summary = ctx.get_output(AccumulatorType.METRIC_RESULTS)
         if gpu is None or summary is None:

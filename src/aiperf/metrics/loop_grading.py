@@ -26,6 +26,7 @@ from aiperf.common.models.run_check_models import CheckLevels, RunCheck
 from aiperf.common.server_reports import DECLARED
 from aiperf.metrics.loop_fairness import LEAST_REQUESTS, fairness
 from aiperf.metrics.loop_figures import request_figures
+from aiperf.metrics.loop_power import run_power
 from aiperf.metrics.loop_scoring import (
     WAIT_LEVELS,
     RequestRow,
@@ -658,10 +659,12 @@ def score_export(
     levels: dict[str, CheckLevels] | None = None,
     *,
     declared: Iterable[str] = (),
+    telemetry_file: Path | None = None,
 ) -> LoopScore:
     """A run's figures and checks, from its profile_export.jsonl and the loop_run in its results file.
 
     ``declared`` is what the run declared its server unable to report, with --server-cannot-report.
+    ``telemetry_file`` is the run's gpu_telemetry_export.jsonl, which its power is worked out from.
 
     ``loop_run`` is None for a run that exported none. ``levels`` are the model's; left out, the checks use the
     levels the client ships with. A run in which no request ended wrote no profile_export.jsonl, and is graded
@@ -676,11 +679,14 @@ def score_export(
         rows, window, levels["first_token_wait"], every_row_names_its_lane=named
     )
     unsound = check_rows_sound(rows, every_row_names_its_lane=named)
+    throughput = window_throughput(rows, loop_run)
+    if throughput is not None:
+        throughput.power = run_power(telemetry_file, loop_run, throughput)
     return LoopScore(
         request_rows=len(rows),
         pooled_speed=pooled_speed(rows, window),
         first_token_waits=waits,
-        window_throughput=window_throughput(rows, loop_run),
+        window_throughput=throughput,
         request_figures=request_figures(rows, window),
         server_silence=server_silence(rows, loop_run),
         checks=_say_declared(

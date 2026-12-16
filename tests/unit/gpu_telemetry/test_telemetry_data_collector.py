@@ -712,6 +712,57 @@ class TestExporterWithoutModelOrUuidLabels:
         assert records[0].hostname == ("node1" if host_label else None)
 
 
+class TestPageThatDoesNotChange:
+    """An exporter that serves the same page again: an old reading, or a GPU that draws the same power."""
+
+    POWER = 'DCGM_FI_DEV_POWER_USAGE{gpu="0",UUID="GPU-a",modelName="B300"} 220.0\n'
+    ENERGY = 'DCGM_FI_DEV_TOTAL_ENERGY_CONSUMPTION{gpu="0",UUID="GPU-a",modelName="B300"} 5000\n'
+
+    @pytest.mark.parametrize(
+        ("page", "rows"), [(POWER, 3), (POWER + ENERGY, 1)], ids=["power-alone", "energy-counter-stands-still"]
+    )  # fmt: skip
+    @pytest.mark.asyncio
+    async def test_is_a_reading_unless_its_energy_counter_stands_still(
+        self, page: str, rows: int
+    ) -> None:
+        sent: list[TelemetryRecord] = []
+
+        async def keep(records: list[TelemetryRecord], _: str) -> None:
+            sent.extend(records)
+
+        collector = DCGMTelemetryCollector(
+            "http://localhost:9401/metrics", record_callback=keep
+        )
+        response = AsyncMock(headers={"content-type": "text/plain"})
+        response.text.return_value = page
+        response.raise_for_status = MagicMock()
+        with patch("aiohttp.ClientSession.get") as get:
+            get.return_value.__aenter__.return_value = response
+            await collector.initialize()
+            for _ in range(3):
+                await collector.collect_and_process_metrics()
+            await collector.stop()
+
+        assert [r.telemetry_data.nvidia_power_usage for r in sent] == [220.0] * rows
+
+    @pytest.mark.asyncio
+    async def test_of_an_exporter_that_hangs_stops_counting_after_a_minute(
+        self,
+    ) -> None:
+        collector = DCGMTelemetryCollector("http://localhost:9401/metrics")
+        collector._send_records_via_callback = AsyncMock()
+        page = MagicMock(text=self.POWER, is_duplicate=False)
+        collector._fetch_metrics_text = AsyncMock(return_value=page)
+        await collector._collect_and_process_metrics()
+        page.is_duplicate = True
+
+        await collector._collect_and_process_metrics()
+        collector._page_changed_s -= 61
+        await collector._collect_and_process_metrics()
+
+        assert collector._send_records_via_callback.await_count == 2
+
+
 def test_gpu_with_no_uuid_is_not_named_with_the_addresss_password() -> None:
     collector = DCGMTelemetryCollector("http://user:secret@node1:9400/metrics")
 
