@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import time
+from urllib.parse import urlsplit
 
 from prometheus_client.parser import text_string_to_metric_families
 
@@ -71,6 +72,8 @@ class DCGMTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
         collector_id: str = "telemetry_collector",
     ) -> None:
         self._scaling_factors = SCALING_FACTORS
+        # Without a user name and password, which an address may hold.
+        self._address = urlsplit(dcgm_url).netloc.rpartition("@")[2]
         super().__init__(
             endpoint_url=dcgm_url,
             collection_interval=collection_interval,
@@ -148,15 +151,19 @@ class DCGMTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
                         continue
 
                     if gpu_index not in gpu_metadata:
+                        # Exporters write this label either way.
+                        hostname = labels.get("Hostname") or labels.get("hostname")
                         gpu_metadata[gpu_index] = GpuMetadata(
                             gpu_index=gpu_index,
                             # Not every exporter writes these two labels. Without a stand-in the reading
                             # is refused, and with it every GPU's power and utilisation.
                             gpu_model_name=labels.get("modelName") or "unknown",
-                            gpu_uuid=labels.get("UUID") or f"gpu-{gpu_index}",
+                            # Named by its node too: GPUs are told apart by this across nodes.
+                            gpu_uuid=labels.get("UUID")
+                            or f"{hostname or self._address}-gpu-{gpu_index}",
                             pci_bus_id=labels.get("pci_bus_id"),
                             device=labels.get("device"),
-                            hostname=labels.get("Hostname"),
+                            hostname=hostname,
                             namespace=labels.get("namespace"),
                             pod_name=labels.get("pod"),
                             platform=NVIDIA_GPU_TELEMETRY_PLATFORM,

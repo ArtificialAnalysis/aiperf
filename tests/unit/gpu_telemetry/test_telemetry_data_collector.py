@@ -689,10 +689,34 @@ class TestExporterWithoutModelOrUuidLabels:
         assert [r.gpu_uuid for r in records] == ["GPU-aaaa", "GPU-bbbb"]
         assert records[0].telemetry_data.nvidia_power_usage == 412.5
 
-    def test_reading_with_no_uuid_label_gets_one_from_the_gpus_index(self) -> None:
-        data = 'DCGM_FI_DEV_POWER_USAGE{gpu="3",modelName="B200"} 400.0\n'
+    @pytest.mark.parametrize(
+        ("host_label", "name"),
+        [
+            (',Hostname="node1"', "node1-gpu-3"),
+            (',hostname="node1"', "node1-gpu-3"),
+            ("", "localhost:9401-gpu-3"),
+        ],
+    )
+    def test_reading_with_no_uuid_label_gets_one_from_its_node_and_index(
+        self, host_label: str, name: str
+    ) -> None:
+        """Two nodes can each have a GPU 3, and a GPU's UUID is what tells them apart."""
+        data = (
+            f'DCGM_FI_DEV_POWER_USAGE{{gpu="3",modelName="B200"{host_label}}} 400.0\n'
+        )
         collector = DCGMTelemetryCollector("http://localhost:9401/metrics")
 
         records = collector._parse_metrics_to_records(data)
 
-        assert [(r.gpu_uuid, r.gpu_model_name) for r in records] == [("gpu-3", "B200")]
+        assert [(r.gpu_uuid, r.gpu_model_name) for r in records] == [(name, "B200")]
+        assert records[0].hostname == ("node1" if host_label else None)
+
+
+def test_gpu_with_no_uuid_is_not_named_with_the_addresss_password() -> None:
+    collector = DCGMTelemetryCollector("http://user:secret@node1:9400/metrics")
+
+    (record,) = collector._parse_metrics_to_records(
+        'DCGM_FI_DEV_POWER_USAGE{gpu="0",modelName="B300"} 220.0\n'
+    )
+
+    assert record.gpu_uuid == "node1:9400-gpu-0"

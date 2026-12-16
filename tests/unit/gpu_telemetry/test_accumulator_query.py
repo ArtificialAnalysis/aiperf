@@ -112,3 +112,28 @@ class TestQueryTimeRange:
         await accumulator.process_record(make_telemetry_record(timestamp_ns=100))
         mask = accumulator.query_time_range(100, 100)
         assert mask.sum() == 0
+
+
+class TestGpusCounted:
+    @pytest.mark.asyncio
+    async def test_gpu_read_at_two_addresses_counts_once(
+        self, accumulator: GPUTelemetryAccumulator
+    ) -> None:
+        for url in ("http://localhost:9400/metrics", "http://node1:9400/metrics"):
+            for gpu in ("GPU-a", "GPU-b"):
+                record = make_telemetry_record(
+                    timestamp_ns=5_000, telemetry_source_url=url, gpu_uuid=gpu
+                )
+                await accumulator.process_record(record)
+
+        assert accumulator.total_power_watts(0, 10_000) == (200.0, 2)
+
+    @pytest.mark.asyncio
+    async def test_gpu_counts_from_the_address_that_gives_its_power(
+        self, accumulator: GPUTelemetryAccumulator
+    ) -> None:
+        for port, power_w in ((9400, None), (9401, 100.0)):
+            record = make_telemetry_record(timestamp_ns=5_000, telemetry_source_url=f"http://localhost:{port}/metrics", gpu_uuid="GPU-a", nvidia_power_usage=power_w)  # fmt: skip
+            await accumulator.process_record(record)
+
+        assert accumulator.total_power_watts(0, 10_000) == (100.0, 1)

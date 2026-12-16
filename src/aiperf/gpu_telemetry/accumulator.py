@@ -419,10 +419,16 @@ class GPUTelemetryAccumulator(BaseMetricsProcessor):
             summary=summary, endpoints=endpoints, error_summary=error_summary
         )
 
-    def _iter_gpus_for_platform(self, platform: str):
-        """Yield (gpu_uuid, gpu_data) for GPUs whose metadata.platform matches."""
+    def _iter_gpus_for_platform(self, platform: str, counted: set[str]):
+        """Yield (gpu_uuid, gpu_data) for GPUs whose metadata.platform matches.
+
+        A GPU may be read at two addresses, such as localhost and the node's name. The caller adds it to ``counted``
+        once it has a value from one, and the other is then left out.
+        """
         for gpu_data_dict in self._hierarchy.telemetry_source_endpoints.values():
             for gpu_uuid, gpu_data in gpu_data_dict.items():
+                if gpu_uuid in counted:
+                    continue
                 if gpu_data.metadata.platform == platform:
                     yield gpu_uuid, gpu_data
 
@@ -436,8 +442,8 @@ class GPUTelemetryAccumulator(BaseMetricsProcessor):
             (NoMetricValue or None avg) are skipped.
         """
         total_power_w = 0.0
-        gpu_count = 0
-        for gpu_uuid, gpu_data in self._iter_gpus_for_platform(platform):
+        counted: set[str] = set()
+        for gpu_uuid, gpu_data in self._iter_gpus_for_platform(platform, counted):
             try:
                 result = gpu_data.get_metric_result(
                     power_field,
@@ -460,8 +466,8 @@ class GPUTelemetryAccumulator(BaseMetricsProcessor):
                 )
             )
             total_power_w += result.avg
-            gpu_count += 1
-        return total_power_w, gpu_count
+            counted.add(gpu_uuid)
+        return total_power_w, len(counted)
 
     def _sum_gpu_energy_joules(
         self, time_filter: TimeRangeFilter, platform: str, energy_field: str
@@ -483,8 +489,8 @@ class GPUTelemetryAccumulator(BaseMetricsProcessor):
             (NoMetricValue or None avg) are skipped.
         """
         total_energy_j = 0.0
-        gpu_count = 0
-        for gpu_uuid, gpu_data in self._iter_gpus_for_platform(platform):
+        counted: set[str] = set()
+        for gpu_uuid, gpu_data in self._iter_gpus_for_platform(platform, counted):
             try:
                 result = gpu_data.get_metric_result(
                     energy_field,
@@ -509,8 +515,8 @@ class GPUTelemetryAccumulator(BaseMetricsProcessor):
                 )
             )
             total_energy_j += energy_j
-            gpu_count += 1
-        return total_energy_j, gpu_count
+            counted.add(gpu_uuid)
+        return total_energy_j, len(counted)
 
     def available_platforms(self) -> set[str]:
         """Return the set of GPU platforms (e.g. ``"nvidia"``, ``"amd"``) that
