@@ -23,6 +23,7 @@ from aiperf.common.models.pooled_speed_models import (
 )
 from aiperf.common.models.record_models import reply_capped
 from aiperf.common.models.run_check_models import CheckLevels, RunCheck
+from aiperf.common.models.run_power_models import RunPower
 from aiperf.common.server_reports import DECLARED
 from aiperf.metrics.loop_fairness import LEAST_REQUESTS, fairness
 from aiperf.metrics.loop_figures import request_figures
@@ -63,6 +64,7 @@ DEFAULT_LEVELS: dict[str, CheckLevels] = {
     "first_token_wait": WAIT_LEVELS,
     "fairness": CheckLevels(invalid_below=90),
     "completion": CheckLevels(invalid_above=0),
+    "power_coverage": CheckLevels(),
 }
 """The levels of each check graded from the records, for a model whose settings file states none."""
 
@@ -76,6 +78,7 @@ That keeps a failed request_records: a file the run found short of records is st
 CHECK_THAT_READS = {
     "prompt_tokens": "prompt_vs_recorded",
     "finish_reasons": "replies_at_cap",
+    "power": "power_coverage",
 }
 """The check that fails when the server leaves out what it reads, by what a server may declare it cannot report."""
 
@@ -653,6 +656,25 @@ def check_rows_sound(
     )
 
 
+def check_power_coverage(power: RunPower | None, levels: CheckLevels) -> RunCheck:
+    """Whether the power of every GPU that serves the model is known for the time the throughput covers."""
+    status, gap_s = RunCheckStatus.OK, None
+    if power is None:
+        status, detail = NOT_APPLICABLE, "Measuring never started."
+    elif power.mean_power_w is None:
+        status, detail = _unreported(levels), power.no_figure_because
+    else:
+        gap_s = max(gpu.longest_gap_s for gpu in power.gpus)
+        detail = f"GPUs named as serving and read all through the measuring window: {len(power.gpus)}. The longest time with no new reading was {gap_s:,.0f} s."
+    return RunCheck(
+        name="power_coverage",
+        status=status,
+        value=gap_s,
+        limits=levels.in_words(" s"),
+        detail=detail,
+    )
+
+
 def score_export(
     requests_file: Path,
     loop_run: LoopRun | None,
@@ -698,7 +720,13 @@ def score_export(
         request_figures=request_figures(rows, window),
         server_silence=server_silence(rows, loop_run),
         checks=_say_declared(
-            request_checks(rows, loop_run, levels, waits=waits), declared
+            [
+                *request_checks(rows, loop_run, levels, waits=waits),
+                check_power_coverage(
+                    throughput.power if throughput else None, levels["power_coverage"]
+                ),
+            ],
+            declared,
         )
         + ([unsound] if unsound else []),
         checks_slice_requests=slice_checks(rows, loop_run, levels),

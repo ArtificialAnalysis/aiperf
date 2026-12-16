@@ -6,9 +6,12 @@ import orjson
 import pytest
 from pytest import approx
 
+from aiperf.common.enums import RunCheckStatus
 from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
 from aiperf.common.models.pooled_speed_models import WindowThroughput
+from aiperf.common.models.run_check_models import CheckLevels
 from aiperf.common.models.run_power_models import RunPower
+from aiperf.metrics.loop_grading import check_power_coverage
 from aiperf.metrics.loop_power import mean_power, run_power
 
 S = 1_000_000_000
@@ -151,10 +154,14 @@ def test_run_power_none_named_gives_no_figure_and_lists_them(tmp_path: Path) -> 
 
 @pytest.mark.parametrize(
     "lines",
-    [[], [reading(at, "GPU-b", None) for at in range(940, 5_600, 30)]],
-    ids=["never-read", "reports-no-power"],
+    [
+        [],
+        [reading(at, "GPU-b", 800) for at in range(940, 3_000, 30)],
+        [reading(at, "GPU-b", None) for at in range(940, 5_600, 30)],
+    ],
+    ids=["never-read", "stopped-part-way", "reports-no-power"],
 )
-def test_run_power_serving_gpu_with_no_reading_is_named(
+def test_run_power_serving_gpu_not_read_all_through_is_named(
     tmp_path: Path, lines: list[bytes]
 ) -> None:
     power = power_of(tmp_path, served("GPU-a"), lines, serving=["GPU-a", "GPU-b"])
@@ -162,6 +169,29 @@ def test_run_power_serving_gpu_with_no_reading_is_named(
     assert power.gpus_without_readings == ["GPU-b"]
     assert power.tokens_per_second_per_megawatt is None
     assert "GPU-b" in power.no_figure_because
+
+
+def test_run_power_short_outage_of_the_exporter_keeps_the_figure(
+    tmp_path: Path,
+) -> None:
+    lines = [
+        line
+        for line in served("GPU-a")
+        if not 3_000 * S < orjson.loads(line)["timestamp_ns"] < 3_120 * S
+    ]
+
+    power = power_of(tmp_path, lines)
+
+    assert power.mean_power_w == 800
+    assert power.gpus[0].longest_gap_s == 150
+
+
+def test_run_power_none_read_says_so(tmp_path: Path) -> None:
+    power = power_of(tmp_path, [], serving=["GPU-a"])
+
+    assert power.tokens_per_second_per_megawatt is None
+    assert power.no_figure_because == "No GPU power was read."
+    assert power.gpus_without_readings == ["GPU-a"]
 
 
 def test_run_power_skipped_pauses_draw_idle_power(tmp_path: Path) -> None:
@@ -213,3 +243,84 @@ def test_run_power_a_second_skipped_needs_no_idle_reading(tmp_path: Path) -> Non
 
 def test_run_power_measuring_never_started_has_none() -> None:
     assert run_power(None, LoopRun(lanes=1), None) is None
+
+
+def test_run_power_gpu_that_reads_0_w_gives_no_reading(tmp_path: Path) -> None:
+    power = power_of(tmp_path, served("GPU-a", idle=0, busy=0))
+
+    assert power.gpus_without_readings == ["GPU-a"]
+    assert power.mean_power_w is None
+
+
+@pytest.mark.parametrize("watts", [0, -400, "N/A"])
+def test_run_power_what_is_no_power_part_of_the_time_is_a_gap(
+    tmp_path: Path, watts: object
+) -> None:
+    half = [reading(at, "GPU-a", 800 if at < 3_800 else watts) for at in range(940, 5_600, 30)]  # fmt: skip
+
+    power = power_of(tmp_path, half)
+
+    assert power.gpus_without_readings == ["GPU-a"]
+    assert power.mean_power_w is None
+
+
+def test_run_power_of_an_amd_gpu(tmp_path: Path) -> None:
+    uuid = "a2ff75a1-0000-1000-80d3-5a1b2c3d4e5f"
+    lines = served(uuid, telemetry_data={"amd_power": 900})
+
+    assert power_of(tmp_path, lines, serving=[uuid]).mean_power_w == 900
+
+
+@pytest.mark.parametrize(("gap_s", "known"), [(180, True), (181, False)])
+def test_run_power_gap_of_over_3_minutes_is_too_long(
+    tmp_path: Path, gap_s: int, known: bool
+) -> None:
+    every_s = [*range(960, 3_001, 30), *range(3_000 + gap_s, 5_600, 30)]
+
+    power = power_of(tmp_path, [reading(at, "GPU-a", 800) for at in every_s])
+
+    assert (power.mean_power_w is not None) is known
+
+
+def test_run_power_file_that_is_not_there_is_named(tmp_path: Path) -> None:
+    window = MeasuringWindow(start_ns=0, end_ns=S, ended_by="time")
+    throughput = WindowThroughput(input_tokens=0, output_tokens=0, window_s=1, idle_skipped_s=0, requests=0)  # fmt: skip
+
+    power = run_power(tmp_path / "gpu.jsonl", LoopRun(lanes=1, window=window), throughput)  # fmt: skip
+
+    assert power.no_figure_because == "No GPU power was read: there is no gpu.jsonl."
+
+
+REQUIRED = CheckLevels(field_required=True)
+
+
+def test_check_power_coverage_every_serving_gpu_read_passes(tmp_path: Path) -> None:
+    check = check_power_coverage(power_of(tmp_path, served("GPU-a")), REQUIRED)
+
+    assert (check.status, check.value) == (RunCheckStatus.OK, 30)
+
+
+@pytest.mark.parametrize(
+    ("serving", "skipped_s", "says"),
+    [
+        pytest.param([], 0, "--serving-gpus", id="none-named"),
+        pytest.param(["GPU-a", "GPU-b"], 0, "GPU-b", id="one-not-read"),
+        pytest.param(["GPU-late"], 10_800, "idle power was not read", id="no-idle-power"),
+    ],
+)  # fmt: skip
+def test_check_power_coverage_power_not_known_fails_unless_declared(
+    tmp_path: Path, serving: list[str], skipped_s: float, says: str
+) -> None:
+    late = [reading(at, "GPU-late", 800) for at in range(1_000, 5_600, 30)]
+    power = power_of(tmp_path, served("GPU-a"), late, serving=serving, skipped_s=skipped_s)  # fmt: skip
+
+    check = check_power_coverage(power, REQUIRED)
+    declared = check_power_coverage(power, CheckLevels())
+
+    assert check.status == RunCheckStatus.FAIL
+    assert says in check.detail
+    assert declared.status == RunCheckStatus.NOT_REPORTED
+
+
+def test_check_power_coverage_run_that_never_measured_has_nothing_to_grade() -> None:
+    assert check_power_coverage(None, REQUIRED).status == RunCheckStatus.NOT_APPLICABLE

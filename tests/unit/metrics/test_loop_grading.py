@@ -820,6 +820,7 @@ def test_score_export_reads_the_requests_file(tmp_path: Path) -> None:
         "first_token_wait",
         "fairness",
         "completion",
+        "power_coverage",
     ]
 
 

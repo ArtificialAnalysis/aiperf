@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+import time
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
@@ -13,7 +14,7 @@ from aiperf.common.messages import (
     TelemetryRecordsMessage,
     TelemetryStatusMessage,
 )
-from aiperf.common.models import ErrorDetails
+from aiperf.common.models import ErrorDetails, TelemetryMetrics
 from aiperf.config.flags.cli_config import CLIConfig
 from aiperf.gpu_telemetry.constants import (
     AMDSMI_SOURCE_IDENTIFIER,
@@ -1463,21 +1464,33 @@ class TestAmdsmiCollectorIntegration:
 
 
 class TestPowerBeforeTheStart:
-    """What the manager reads of power before a run whose scenario counts it."""
+    """What the manager reads of power, and tells the controller, before a run whose scenario counts it."""
 
-    def _manager(self, *, required: bool = True) -> GPUTelemetryManager:
+    def _manager(
+        self, *, required: bool = True, serving: list[str] | None = None
+    ) -> GPUTelemetryManager:
         manager = object.__new__(GPUTelemetryManager)
+        manager._serving_gpus = serving or []
         manager._power_required = required
-        manager._collectors = {}
-        manager.info = MagicMock()
-        manager.error = MagicMock()
+        manager._power_read_ns = {uuid: self._read_for(60) for uuid in serving or []}
+        manager._collectors = {"http://node1:9400/metrics": AsyncMock()}
+        manager._given_endpoints = []
+        manager.service_id = "telemetry"
+        manager.publish = AsyncMock()
+        for log in ("debug", "info", "warning", "error"):
+            setattr(manager, log, MagicMock())
         return manager
+
+    @staticmethod
+    def _read_for(seconds: float) -> tuple[int, int]:
+        """The first and last reading of a GPU read for this long, up to now."""
+        now_ns = time.time_ns()
+        return now_ns - round(seconds * 1e9), now_ns
 
     @pytest.mark.asyncio
     async def test_gpus_are_read_for_the_idle_time_before_the_start(self) -> None:
-        manager = self._manager()
-        collector = AsyncMock()
-        manager._collectors = {"http://node1:9400/metrics": collector}
+        manager = self._manager(serving=["GPU-a"])
+        (collector,) = manager._collectors.values()
 
         with patch("aiperf.gpu_telemetry.manager.asyncio.sleep", AsyncMock()) as sleep:
             await manager._read_idle_power()
@@ -1488,9 +1501,116 @@ class TestPowerBeforeTheStart:
     @pytest.mark.asyncio
     async def test_scenario_that_counts_no_power_is_not_held_up(self) -> None:
         manager = self._manager(required=False)
-        manager._collectors = {"http://node1:9400/metrics": AsyncMock()}
 
         with patch("aiperf.gpu_telemetry.manager.asyncio.sleep", AsyncMock()) as sleep:
             await manager._read_idle_power()
 
         sleep.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_start_waits_for_an_exporter_that_renews_its_page_less_often(
+        self,
+    ) -> None:
+        manager = self._manager(serving=["GPU-a", "GPU-slow"])
+        manager._power_read_ns["GPU-slow"] = self._read_for(0)
+
+        async def pass_time(seconds: float) -> None:
+            if seconds < 60:
+                manager._power_read_ns["GPU-slow"] = self._read_for(65)
+
+        with patch("aiperf.gpu_telemetry.manager.asyncio.sleep", AsyncMock(side_effect=pass_time)) as sleep:  # fmt: skip
+            await manager._read_idle_power()
+
+        assert [call.args[0] for call in sleep.await_args_list] == [60, 5]
+        assert manager._power_problem() is None
+
+    @pytest.mark.asyncio
+    async def test_gpu_that_stops_giving_power_before_the_start_is_a_problem(
+        self,
+    ) -> None:
+        manager = self._manager(serving=["GPU-a", "GPU-b"])
+        first_ns, _ = self._read_for(180)
+        manager._power_read_ns["GPU-b"] = (first_ns, first_ns)
+
+        with patch("aiperf.gpu_telemetry.manager.asyncio.sleep", AsyncMock()) as sleep:
+            await manager._read_idle_power()
+
+        assert sum(call.args[0] for call in sleep.await_args_list) == 180
+        assert "too few power readings" in manager._power_problem()
+        assert manager._power_problem().endswith(": GPU-b")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("another_is_read", [True, False])
+    async def test_run_that_names_no_gpus_needs_the_idle_power_of_one(
+        self, another_is_read: bool
+    ) -> None:
+        manager = self._manager()
+        manager._power_read_ns = {"GPU-stopped": self._read_for(0)}
+        if another_is_read:
+            manager._power_read_ns["GPU-a"] = self._read_for(60)
+
+        with patch("aiperf.gpu_telemetry.manager.asyncio.sleep", AsyncMock()) as sleep:
+            await manager._read_idle_power()
+
+        held_s = sum(call.args[0] for call in sleep.await_args_list)
+        assert held_s == (60 if another_is_read else 180)
+        assert (manager._power_problem() is None) is another_is_read
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("watts", "problem"),
+        [(180.0, None), (-5.0, "no GPU gave a power reading"), (0.0, "no GPU gave a power reading"), (None, "no GPU gave a power reading")],
+    )  # fmt: skip
+    async def test_status_says_whether_power_can_be_read(
+        self, watts: float | None, problem: str | None
+    ) -> None:
+        manager = self._manager()
+        manager._records_push_lock = asyncio.Lock()
+        manager._telemetry_records_closed = True
+        records = [
+            MagicMock(gpu_uuid="GPU-a", timestamp_ns=at_ns)
+            for at_ns in self._read_for(60)
+        ]
+        for record in records:
+            record.telemetry_data = TelemetryMetrics(nvidia_power_usage=watts)
+
+        # The later one first: scrapes overlap, so they can come in out of order.
+        await manager._on_telemetry_records(records[::-1], "collector")
+        await manager._send_telemetry_status(enabled=True)
+
+        assert manager.publish.call_args.args[0].power_problem == problem
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("read", [True, False])
+    async def test_run_of_no_scenario_is_told_of_a_named_gpu_that_gives_none(
+        self, read: bool
+    ) -> None:
+        manager = self._manager(required=False, serving=["GPU-a"])
+        manager._telemetry_disabled = False
+        manager._collector_id_to_url = {}
+        manager._collector_candidates = MagicMock(return_value=[])
+        manager._send_configure_status = AsyncMock()
+
+        async def configure(_: list) -> tuple[list[str], str | None]:
+            if read:
+                manager._power_read_ns["GPU-a"] = self._read_for(0)
+            return [], None
+
+        manager._configure_reachable_collectors = configure
+
+        await manager._profile_configure_command(MagicMock())
+
+        assert manager.warning.called is not read
+
+    @pytest.mark.parametrize("declared", [False, True])
+    def test_run_that_declares_it_has_no_power_is_not_held_up_for_it(
+        self, declared: bool
+    ) -> None:
+        run = make_run_from_cli(
+            _create_cfg().model_copy(update={"scenario": "agentperf-v2"})
+        )
+        run.cfg.server_cannot_report = ["power"] if declared else []
+
+        manager = GPUTelemetryManager(run=run)
+
+        assert manager._power_required is not declared

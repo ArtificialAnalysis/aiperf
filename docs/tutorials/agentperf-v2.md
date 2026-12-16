@@ -16,11 +16,14 @@ https://huggingface.co/datasets/ArtificialAnalysis/agentperf-v2. Set `HF_TOKEN` 
 aiperf runs on Python 3.11, 3.12 or 3.13; `uv sync` picks one of them.
 
 Before a long run, check your server against [Running a point](#running-a-point): the cap and the prompt size it
-must accept, the token counts it must report, and any switch it needs to reason as the recording did. The quick
-start below is for Kimi; for DeepSeek on SGLang, pass the `--extra-inputs` given there.
+must accept, the token counts it must report, any switch it needs to reason as the recording did, and how aiperf
+reads the power of its GPUs. The quick start below is for Kimi; for DeepSeek on SGLang, pass the `--extra-inputs`
+given there.
 
 This runs one point, 16 users against a server of Kimi K3.1 Pro. Set `url` to your server's address, and `served` to
-the name your server gives the model:
+the name your server gives the model. `gpus.txt` lists the GPUs that serve it. The `nvidia-smi` line makes that list
+on the server's own machine, with the model loaded, and a GPU exporter has to run there. When aiperf runs on another
+machine, add the exporter's address too, with `--gpu-telemetry http://<server>:9400/metrics`:
 
 ```bash
 git clone https://github.com/ArtificialAnalysis/aiperf.git
@@ -32,6 +35,7 @@ model=kimi-k3.1-pro    # the model's folder in the dataset
 users=16
 url=localhost:8000
 served=kimi-k3.1-pro   # the name your server gives the model
+nvidia-smi --query-compute-apps=gpu_uuid --format=csv,noheader | sort -u > gpus.txt
 
 AIPERF_HTTP_TCP_USER_TIMEOUT=900000 \
 uv run aiperf profile \
@@ -43,6 +47,7 @@ uv run aiperf profile \
     --endpoint-type chat \
     --tokenizer builtin \
     --use-server-token-count \
+    --serving-gpus gpus.txt \
     --request-timeout-seconds 7200 \
     --concurrency $users \
     --benchmark-duration 10800 \
@@ -216,6 +221,14 @@ a request, 1,800 seconds by default on vllm-router: raise it above `--request-ti
 sends a failed request again hides the failure: the client then has a success with a long wait for its first token,
 and the server counts more errors than the client has failed requests.
 
+aiperf reads the GPUs' power from a DCGM exporter at `localhost:9400` or `localhost:9401`. Run one on every node that
+serves the model, and pass the address of each with `--gpu-telemetry http://<node>:9400/metrics`. When aiperf runs on
+the only machine that serves, `--gpu-telemetry pynvml` reads its GPUs with no exporter. A valid run needs the
+power of every GPU that serves the model. When no power can be read before the start, or not enough from one of the GPUs
+you name, the run refuses to start, and nothing is sent. If the hardware has no way to report its power, pass
+`--server-cannot-report power` and say why in the submission: the run then starts, and is valid with a flag and no
+throughput per megawatt.
+
 Name the GPUs that serve the model, so that the run's power counts them and no others. An exporter reports every GPU of
 its node, idle ones and other people's included. On each node that serves, with the model loaded, add its GPUs to one
 file:
@@ -226,7 +239,9 @@ nvidia-smi --query-compute-apps=gpu_uuid --format=csv,noheader | sort -u >> gpus
 
 That lists every GPU with work on it. On a node that others use too, `nvidia-smi
 --query-compute-apps=gpu_uuid,pid,process_name --format=csv` shows what runs on each: take out the ones that are not
-your server's. Then pass the file with `--serving-gpus gpus.txt`.
+your server's. If it lists nothing, as can happen in a container, and every GPU of the machine serves the model, use
+`nvidia-smi --query-gpu=uuid --format=csv,noheader` instead. Then pass the file with `--serving-gpus gpus.txt`. A run that names no GPUs starts with a warning, and
+fails the `power_coverage` check until `aiperf grade <artifact dir> --serving-gpus gpus.txt` names them.
 
 Your server must reason as the recording did, or replies come out much shorter: if it needs another switch to think,
 pass it with `--extra-inputs`. For DeepSeek V4.1 Flash on SGLang that is
@@ -351,8 +366,11 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   - With few users the run skips the pauses in which no request is in flight, and its throughput counts them as if it
     had waited. So does its power: the GPUs are taken to have drawn their idle power for that time
     (`idle_power_w`). `mean_power_w` is over both.
+  - A GPU that gave no reading for over 3 minutes of the window is in `gpus_without_readings`, and the run has no
+    throughput per megawatt. `no_figure_because` says why a run has none, and the `power_coverage` check fails.
   - aiperf reads the idle power before it sends anything, with the model loaded. It holds the start until it has read
-    the GPUs for 60 seconds. Give the server no other work in that time.
+    the GPUs for 60 seconds, or for up to 3 minutes when the exporter renews its readings less often than every 30
+    seconds or so. Give the server no other work in that time.
 - `first_token_waits` in `profile_export_aiperf.json` holds the longest wait for a first token: `longest_s` over every
   request, and `longest_after_first_s` over the requests after each user's first reply, which the `first_token_wait`
   check grades. A user's first request carries its whole history and is sent with every other user's, so it is left
@@ -399,7 +417,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
     chunks came read 19.5 seconds, and a healthy server reading long prompts read 22 to 28.
   - It covers the measuring window only. A freeze before measuring starts is not in it.
 - `aiperf grade <artifact dir>` grades a run again from `profile_export.jsonl` and `profile_export_aiperf.json`, and
-  works its power out again from `gpu_telemetry_export.jsonl`. It prints pooled speed, the waits, the longest silence, the run checks and whether the run is a valid submission. The run grades itself
+  works its power out again from `gpu_telemetry_export.jsonl`. It prints pooled speed, the waits, the longest silence,
+  the run checks and whether the run is a valid submission. The run grades itself
   the same way, from the same file, so the two agree.
   - It takes these from the results file as the run left them: the measuring window and idle skips in `loop_run`,
     `acceptance_length`, and any reason that is not a failed check or a stop. A stop is read from `run_stop`.
@@ -491,7 +510,8 @@ A failed check makes the run an invalid submission:
 `run_check_failed:<check>` entry in `metadata.submission_invalid_reasons` per failed check. The checks themselves are under
 `run_checks` in the same file. A failed check does not change aiperf's exit code.
 
-Every check but `acceptance_length` is graded from `profile_export.jsonl`, the per-request records. A run whose
+Every check but two is graded from `profile_export.jsonl`, the per-request records: `acceptance_length` comes from the
+server's metrics, and `power_coverage` from `gpu_telemetry_export.jsonl`, so keep both files with the results. A run whose
 records are missing or cannot be read fails the `request_records` check, and its detail says why. So does a run whose
 file holds another number of requests than the run counted, a request twice, or a row that names no user. The results
 file gives the number the run counted, `request_rows`, and `aiperf grade` fails the same check when the file it reads
@@ -516,16 +536,18 @@ its users' own slices well and the rest of the hour differently would otherwise 
 | `first_token_wait` | The longest wait for a first token among requests after each user's first reply, measured or not. The detail gives how many waits were over 5 minutes, and how many of those were sent before measuring started. A request that gets no first token waits until its user's next one, or until sending stops, counting only the time that user had a request waiting: the recorded pauses between its requests are left out, so a request the server refuses at once is not a long wait. A request refused as too long for the context counts as a user's first reply. When the longest wait is of a request that got no first token, the detail says how many of that user's requests in a row it runs over: such a wait is their time added up, not one request's. A reply that fails after its first token has waited only until that token. The detail gives the output tokens of the reply after the longest wait, and its time from first token to end. A long reply that came in milliseconds arrived whole: the server had generated it before sending anything, so the wait holds the time to write it. | > 10 minutes |
 | `fairness` | How evenly the server treated the users, out of 100. Each user's waiting is set against what requests of similar size took on average in the same run. Graded on a run of two users or more that measured to its end. See below. | < 90 |
 | `completion` | Users who completed no request that was in flight inside the measuring window. A reply sent while measuring and still coming when it stops is left to finish, and counts. | any |
+| `power_coverage` | Whether the power of every GPU named with `--serving-gpus` is known for the time the throughput covers. When it is, `value` is the longest time in the measuring window with no new reading from one of them, in seconds. It fails when no GPU is named, when one gave no reading for over 3 minutes of the window, or when the run skipped pauses and the GPUs' idle power was not read before its first request. | not known |
 | `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. Flagged when none was given and the run does not show whether the server uses speculative decoding: its engine's metrics were not read, stopped answering a minute or more before the run ended, or were declared with `--server-cannot-report metrics`. Metrics that were read and hold none are no flag: a server with no speculative decoding has none to report, and the submission says whether it uses any. | – |
 
-A server that leaves out something a check needs fails the run: the engine's own metrics (the run does not start),
-prompt tokens, or a finish reason on more than 0.5% of replies. Up to 0.5% may lack one, and `replies_at_cap` counts
-those as capped. For an engine that has no way to report one of these, pass `--server-cannot-report` with its name
-(`metrics`, `prompt_tokens` or `finish_reasons`) and say why in the submission. The run is then valid with a
-`not_reported` flag, whose detail says it was declared, and the declaration is in `metadata.server_cannot_report`.
-`aiperf grade` flags an older run for a missing field and does not fail it: the client that made it may be what left
-the field out. `usage_sample` in `profile_export.jsonl` is the server's usage block as it was sent, on two replies of
-each record processor: the first, and the first that follows on from a turn it had seen.
+A server that leaves out something a check needs fails the run: the engine's own metrics or the power of its GPUs
+(the run does not start), prompt tokens, or a finish reason on more than 0.5% of replies. Up to 0.5% may lack one, and
+`replies_at_cap` counts those as capped. For an engine or hardware that has no way to report one of these, pass
+`--server-cannot-report` with its name (`metrics`, `power`, `prompt_tokens` or `finish_reasons`) and say why in the
+submission. The run is then valid with a `not_reported` flag, whose detail says it was declared, and the declaration
+is in `metadata.server_cannot_report`. `aiperf grade` flags an older run for a missing field and does not fail it: the
+client that made it may be what left the field out. `usage_sample` in `profile_export.jsonl` is the server's usage
+block as it was sent, on two replies of each record processor: the first, and the first that follows on from a turn it
+had seen.
 
 `run_checks_slice_requests` in the same file holds the turn-by-turn checks (`output_vs_recorded`, `replies_at_cap`,
 `time_after_last_content` and `prompt_vs_recorded`) graded a second time, on each user's measured requests alone: the

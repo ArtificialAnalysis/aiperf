@@ -104,7 +104,7 @@ async def test_turns_after_a_length_refusal_are_sent_and_counted_as_failed(
                 --custom-dataset-type dag_jsonl
                 --model test-model
                 --url {url}
-                --server-cannot-report metrics
+                --server-cannot-report metrics power
                 --endpoint-type chat
                 --streaming
                 --use-server-token-count
@@ -161,7 +161,7 @@ async def test_one_long_session_past_the_context_does_not_stop_the_run_as_a_dead
                 --custom-dataset-type dag_jsonl
                 --model test-model
                 --url {url}
-                --server-cannot-report metrics
+                --server-cannot-report metrics power
                 --endpoint-type chat
                 --streaming
                 --use-server-token-count
@@ -207,7 +207,7 @@ async def test_first_request_refused_for_length_does_not_hold_the_start(
                 --custom-dataset-type dag_jsonl
                 --model test-model
                 --url {url}
-                --server-cannot-report metrics
+                --server-cannot-report metrics power
                 --endpoint-type chat
                 --streaming
                 --use-server-token-count

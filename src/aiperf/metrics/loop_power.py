@@ -17,6 +17,9 @@ from aiperf.common.models.run_power_models import GpuPower, RunPower
 from aiperf.gpu_telemetry.constants import AMD_POWER_FIELD, NVIDIA_POWER_USAGE_FIELD
 from aiperf.gpu_telemetry.idle_power import IDLE_READ_SECONDS, enough_idle_readings
 
+LONGEST_GAP_SECONDS = 180
+"""A GPU with no reading for longer than this inside the window was not read all through it. A shorter gap, as when an
+exporter restarts, hardly moves a mean over an hour: 0.2% on average on real runs, and 2.2% at the very worst."""
 LITTLE_SKIPPED = 0.01
 """Skipped time up to this share of the window needs no idle reading: it counts at the window's power, which moves the
 mean by under 1%. From 16 users a run skips a second or two."""
@@ -143,14 +146,13 @@ def run_power(
     first_request_ns: int | None = None,
     serving_gpus: Collection[str] = (),
 ) -> RunPower | None:
-    """The run's power and its throughput per megawatt. None when measuring never started, or no power was read.
+    """The run's power and its throughput per megawatt. None when measuring never started.
 
     ``first_request_ns`` is when the run sent its first request: the readings before it are of idle GPUs.
     ``serving_gpus`` are the UUIDs the run named with --serving-gpus. With none named there is no figure: idle GPUs among
     the ones that were read would make it too low, and a node that was not read too high.
 
-    Power is no part of the verdict, so nothing in its file may leave the run ungraded: a fault here is the reason there
-    is no figure.
+    Nothing in the power file may leave the run's other figures ungraded: a fault here is the reason there is no figure.
     """
     try:
         return _run_power(
@@ -180,7 +182,13 @@ def _run_power(
         return None
     read = read_power(telemetry_file) if telemetry_file else {}
     if not read:
-        return None
+        return RunPower(
+            gpus_named=bool(serving_gpus),
+            gpus_without_readings=list(serving_gpus),
+            no_figure_because=f"No GPU power was read: there is no {telemetry_file.name}."
+            if telemetry_file and not telemetry_file.is_file()
+            else "No GPU power was read.",
+        )
     gpus = [
         _gpu_power(uuid, gpu, loop_run.window, first_request_ns)
         for uuid, gpu in read.items()
@@ -188,7 +196,11 @@ def _run_power(
     ]
     gpus.sort(key=lambda gpu: (gpu.hostname or "", gpu.gpu_index))
     unread = [uuid for uuid in serving_gpus if uuid not in read]
-    unread += [gpu.gpu_uuid for gpu in gpus if gpu.window_w is None]
+    unread += [
+        gpu.gpu_uuid
+        for gpu in gpus
+        if gpu.window_w is None or gpu.longest_gap_s > LONGEST_GAP_SECONDS
+    ]
     known = bool(serving_gpus) and not unread
     power = RunPower(
         window_power_w=_all_of(gpu.window_w for gpu in gpus) if known else None,
@@ -211,7 +223,7 @@ def _with_figures(power: RunPower, throughput: WindowThroughput) -> RunPower:
     if not power.gpus_named:
         why_not = "The run did not name the GPUs that serve the model. Name them with --serving-gpus, which `aiperf grade` takes too."
     elif power.gpus_without_readings:
-        why_not = f"These GPUs gave no power reading in the measuring window: {', '.join(power.gpus_without_readings)}."
+        why_not = f"These GPUs gave no power reading for over {LONGEST_GAP_SECONDS // 60} minutes of the measuring window: {', '.join(power.gpus_without_readings)}."
     elif idle_w is None:
         why_not = f"The run skipped {skipped_s:,.0f} s of pauses, and the GPUs' idle power was not read before its first request."
     if why_not is not None:

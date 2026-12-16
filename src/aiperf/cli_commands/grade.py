@@ -230,6 +230,9 @@ def grade(
     # A run from before a missing field failed a run: what its file lacks, its own client may have left out.
     if "server_cannot_report" not in metadata:
         levels = without_requiring(levels, CHECK_THAT_READS)
+    # One from before power was checked read no idle power, and said nothing when it had none.
+    if all(check.name != "power_coverage" for check in results.run_checks or ()):
+        levels = without_requiring(levels, ["power"])
     declared = metadata.get("server_cannot_report") or ()
     try:
         gpus = read_gpu_list(serving_gpus) if serving_gpus else _named_gpus(results)

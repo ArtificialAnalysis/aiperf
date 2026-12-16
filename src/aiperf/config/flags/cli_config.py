@@ -2425,9 +2425,9 @@ class CLIConfig(BaseConfig):
         list[ServerReport] | None,
         Field(
             default=None,
-            description="What the server cannot report, of: metrics, prompt_tokens, finish_reasons. "
-            "A scenario that needs one then starts and stays valid with a flag instead of being refused or failed; "
-            "a submission has to say why. No-op without --scenario.",
+            description="What the server cannot report, of: metrics, prompt_tokens, finish_reasons, power (that of its "
+            "GPUs). A scenario that needs one then starts and stays valid with a flag instead of being refused or "
+            "failed; a submission has to say why. No-op without --scenario.",
         ),
         BeforeValidator(parse_str_or_list),
         CLIParameter(

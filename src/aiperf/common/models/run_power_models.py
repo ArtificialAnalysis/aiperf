@@ -14,7 +14,7 @@ class GpuPower(AIPerfBaseModel):
     gpu_model_name: str = Field(description="Its model.")
     window_w: NonNegativeFloat | None = Field(
         default=None,
-        description="Mean power over the measuring window, in watts. None with no reading inside it.",
+        description="Mean power over the measuring window, in watts. None with no reading by its end.",
     )
     idle_w: NonNegativeFloat | None = Field(
         default=None,
@@ -76,5 +76,5 @@ class RunPower(AIPerfBaseModel):
     )
     gpus_without_readings: list[str] = Field(
         default_factory=list,
-        description="UUIDs of GPUs named as serving that gave no power reading in the measuring window.",
+        description="UUIDs of GPUs that did not give power readings all through the measuring window.",
     )

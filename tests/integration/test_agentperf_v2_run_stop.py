@@ -70,6 +70,7 @@ async def test_first_reply_cap_writes_invalid_result_with_reason(
                 --model test-model
                 --url {server.url}
                 --server-metrics {server.url}/vllm/metrics
+                --server-cannot-report power
                 --endpoint-type chat
                 --streaming
                 --use-server-token-count
@@ -118,6 +119,7 @@ async def test_dead_server_stops_run_and_writes_invalid_result_with_reason(
                 --model test-model
                 --url {server.url}
                 --server-metrics {server.url}/vllm/metrics
+                --server-cannot-report power
                 --endpoint-type chat
                 --streaming
                 --use-server-token-count
@@ -162,6 +164,7 @@ async def test_run_interrupted_before_measuring_says_on_screen_that_it_is_invali
                 --model test-model
                 --url {server.url}
                 --server-metrics {server.url}/vllm/metrics
+                --server-cannot-report power
                 --endpoint-type chat
                 --streaming
                 --use-server-token-count

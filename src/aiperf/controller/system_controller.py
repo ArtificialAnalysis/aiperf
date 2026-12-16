@@ -69,6 +69,7 @@ from aiperf.common.results_markers import (
 )
 from aiperf.common.server_reports import (
     HOW_TO_GIVE_METRICS,
+    HOW_TO_GIVE_POWER,
     how_to_declare,
     why_metrics_cannot_be_used,
 )
@@ -280,6 +281,8 @@ class SystemController(
         self._api_enabled = False
         self._telemetry_endpoints_configured: list[str] = []
         self._telemetry_endpoints_reachable: list[str] = []
+        self._telemetry_status: TelemetryStatusMessage | None = None
+        self._telemetry_status_arrived = asyncio.Event()
         self._server_metrics_endpoints_configured: list[str] = []
         self._server_metrics_endpoints_reachable: list[str] = []
         self._server_metrics_status: ServerMetricsStatusMessage | None = None
@@ -561,6 +564,7 @@ class SystemController(
         await self._set_system_state(SystemState.READY)
         self.info("AIPerf System is CONFIGURED")
         await self._verify_engine_metrics_readable()
+        await self._verify_gpu_power_readable()
         await self._verify_pods_healthy()
         await self._wait_for_dispatchable_worker_pods()
         if isinstance(self.service_manager, KubernetesServiceManagerProtocol):
@@ -611,14 +615,55 @@ class SystemController(
         if problem is None:
             return
         message = f"Scenario {cfg.scenario!r} needs the serving engine's own metrics, and {problem}. {advice} If the engine has no metrics to give, {how_to_declare('metrics', cfg.server_cannot_report)}."
-        if not cfg.unsafe_override:
-            async with self.try_operation_or_stop("Read the server's metrics"):
-                raise ValueError(message)
-        self.warning(f"{message} Going on, as --unsafe-override asks.")
+        await self._refuse_unless_overridden("Read the server's metrics", message)
         outcome = self.run.resolved.scenario_outcome
         if outcome is not None:
             outcome.submission_valid = False
             outcome.submission_invalid_reasons.append("engine_metrics_not_read")
+
+    async def _refuse_unless_overridden(self, operation: str, message: str) -> None:
+        """Stop before anything is sent, saying why. With --unsafe-override, say it and go on."""
+        if not self.run.cfg.unsafe_override:
+            async with self.try_operation_or_stop(operation):
+                raise ValueError(message)
+        self.warning(f"{message} Going on, as --unsafe-override asks.")
+
+    async def _verify_gpu_power_readable(self) -> None:
+        """Refuse to send anything when the scenario needs the power of the GPUs that serve the model and it cannot
+        be read.
+
+        A run that goes on without it, by --unsafe-override, is failed by its power_coverage check. One that declares
+        the hardware cannot give it goes on and is flagged.
+        """
+        from aiperf.common.scenario.registry import SCENARIOS
+
+        cfg = self.run.cfg
+        scenario = SCENARIOS.get(cfg.scenario or "")
+        if (
+            scenario is None
+            or not scenario.require_power
+            or "power" in cfg.server_cannot_report
+        ):
+            return
+        problem = "GPU telemetry is switched off"
+        advice = "Leave out --no-gpu-telemetry."
+        if cfg.gpu_telemetry.enabled:
+            # As for the server's metrics: a message that was lost says nothing of the GPUs.
+            try:
+                await asyncio.wait_for(self._telemetry_status_arrived.wait(), 30)
+            except TimeoutError:
+                self.warning("GPU telemetry: no word on whether power can be read")
+                return
+            problem = self._telemetry_status.power_problem
+            advice = HOW_TO_GIVE_POWER
+        if problem is not None:
+            message = f"Scenario {cfg.scenario!r} needs the power of the GPUs that serve the model, and {problem}. {advice} If the hardware has no way to report its power, {how_to_declare('power', cfg.server_cannot_report)}."
+            await self._refuse_unless_overridden("Read the GPUs' power", message)
+        elif not cfg.gpu_telemetry.serving_gpus:
+            self.warning(
+                "--serving-gpus is not given, so this run will not be a valid submission as it ends. `aiperf grade "
+                "<artifact dir> --serving-gpus <file>` can name the GPUs that served the model afterwards."
+            )
 
     async def _verify_pods_healthy(self) -> None:
         """Gate PROFILE_START on worker-pod health.
@@ -1079,6 +1124,8 @@ class SystemController(
 
         self._telemetry_endpoints_configured = message.endpoints_configured
         self._telemetry_endpoints_reachable = message.endpoints_reachable
+        self._telemetry_status = message
+        self._telemetry_status_arrived.set()
 
         if not message.enabled:
             # Advertised the capability at registration but won't actually produce;

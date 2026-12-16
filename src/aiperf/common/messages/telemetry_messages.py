@@ -88,6 +88,11 @@ class TelemetryStatusMessage(BaseServiceMessage):
         default_factory=list,
         description="List of DCGM endpoint URLs that were reachable and will provide data",
     )
+    power_problem: str | None = Field(
+        default=None,
+        description="Why the power of the GPUs that serve the model cannot be read; None when it can. Only looked "
+        "for when the run's scenario asks",
+    )
 
 
 class RealtimeTelemetryMetricsMessage(BaseServiceMessage):

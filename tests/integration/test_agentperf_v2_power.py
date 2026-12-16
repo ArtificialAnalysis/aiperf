@@ -9,7 +9,7 @@ import pytest
 from pytest import approx
 
 from aiperf.metrics.loop_grading import score_export
-from tests.harness.utils import AIPerfCLI
+from tests.harness.utils import AIPerfCLI, AIPerfMockServer
 from tests.integration.test_agentperf_v2_run_stop import write_loop_dataset
 
 
@@ -68,6 +68,8 @@ async def test_power_in_the_results_is_reproduced_from_the_saved_export(
         power.window_power_w * throughput.window_s
         + power.idle_power_w * throughput.idle_skipped_s
     )
+    checks = {check.name: check.status for check in result.json.run_checks}
+    assert checks["power_coverage"] == "ok"
     assert power.tokens_per_second_per_megawatt == approx(
         throughput.tokens_per_second * 1e6 / power.mean_power_w
     )
@@ -82,6 +84,66 @@ async def test_power_in_the_results_is_reproduced_from_the_saved_export(
     assert score.window_throughput == throughput
     # The older per-watt figures cover another time and another count of tokens.
     assert getattr(result.json, "nvidia_output_tps_per_watt", None) is None
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "says"),
+    [
+        pytest.param("--gpu-telemetry http://127.0.0.1:9/metrics", "no GPU gave a power reading", id="no-exporter"),
+        pytest.param("--gpu-telemetry {dcgm} --serving-gpus GPU-on-another-node", "gave no power reading: GPU-on-another-node", id="one-node-not-read"),
+        pytest.param("--no-gpu-telemetry", "Leave out --no-gpu-telemetry.", id="switched-off"),
+        pytest.param("--no-gpu-telemetry --server-cannot-report power", None, id="declared"),
+    ],
+)  # fmt: skip
+async def test_run_whose_power_cannot_be_read_sends_nothing_unless_declared(
+    cli: AIPerfCLI,
+    aiperf_mock_server: AIPerfMockServer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    options: str,
+    says: str | None,
+) -> None:
+    monkeypatch.setenv("AIPERF_LOOP_MEASURE_MARGIN_SECONDS", "0")
+    # So that an exporter on the machine that runs the tests is not read.
+    monkeypatch.setenv("AIPERF_GPU_DEFAULT_DCGM_ENDPOINTS", "http://127.0.0.1:9/metrics")  # fmt: skip
+    dataset = tmp_path / "loop.dag.jsonl"
+    write_loop_dataset(dataset)
+    url = aiperf_mock_server.url
+
+    result = await cli.run(
+        f"""
+        aiperf profile
+            --scenario agentperf-v2
+            --input-file {dataset}
+            --custom-dataset-type dag_jsonl
+            --model test-model
+            --url {url}
+            --server-metrics {url}/vllm/metrics
+            --endpoint-type chat
+            --streaming
+            --use-server-token-count
+            --concurrency 2
+            --benchmark-duration 60
+            --ui none
+            {options.format(dcgm=aiperf_mock_server.dcgm_urls[0])}
+        """,
+        timeout=120.0,
+        assert_success=False,
+    )
+
+    if says is not None:
+        assert result.exit_code == 1
+        assert "needs the power of the GPUs that serve the model" in result.log
+        assert says in result.log
+        assert not list(result.artifacts_dir.glob("**/profile_export.jsonl"))
+    else:
+        checks = {check.name: check for check in result.json.run_checks}
+        assert result.exit_code == 0
+        assert checks["power_coverage"].status == "not_reported"
+        assert "Declared with --server-cannot-report." in checks["power_coverage"].detail  # fmt: skip
+        assert result.json.metadata["server_cannot_report"] == ["power"]
 
 
 async def _uuids(exporter: str) -> list[str]:

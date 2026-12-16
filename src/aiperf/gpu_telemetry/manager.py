@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import asyncio
+import time
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -24,8 +26,15 @@ from aiperf.common.messages import (
 from aiperf.common.mixins import BaselineCollectorMixin
 from aiperf.common.models import ErrorDetails, TelemetryRecord
 from aiperf.common.protocols import PushClientProtocol
+from aiperf.common.redact import redact_url
 from aiperf.common.scenario.registry import SCENARIOS
-from aiperf.gpu_telemetry.idle_power import IDLE_READ_SECONDS
+from aiperf.common.server_reports import why_power_cannot_be_used
+from aiperf.gpu_telemetry.constants import AMD_POWER_FIELD, NVIDIA_POWER_USAGE_FIELD
+from aiperf.gpu_telemetry.idle_power import (
+    IDLE_READ_LIMIT_SECONDS,
+    IDLE_READ_SECONDS,
+    enough_idle_readings,
+)
 from aiperf.gpu_telemetry.protocols import GPUTelemetryCollectorProtocol
 from aiperf.plugin import plugins
 from aiperf.plugin.enums import GPUTelemetryCollectorType, PluginType
@@ -41,6 +50,15 @@ class _CollectorCandidate:
     collector_type: GPUTelemetryCollectorType
     collector_id: str
     kwargs: dict[str, Any]
+
+
+def _gives_power(record: TelemetryRecord) -> bool:
+    """Whether the record holds a power reading. A GPU draws some even when idle, so 0 W is none."""
+    data = record.telemetry_data
+    return any(
+        (getattr(data, name, None) or 0) > 0
+        for name in (NVIDIA_POWER_USAGE_FIELD, AMD_POWER_FIELD)
+    )
 
 
 class GPUTelemetryManager(BaselineCollectorMixin, BaseComponentService):
@@ -66,7 +84,10 @@ class GPUTelemetryManager(BaselineCollectorMixin, BaseComponentService):
         make_result_producer_capability("telemetry"),
     )
     _power_required: bool = False
-    """Whether the scenario needs the power of the GPUs that serve the model."""
+    """Whether the scenario needs the power of the GPUs that serve the model, and the run has not declared that the
+    hardware cannot give it."""
+    _serving_gpus: Collection[str] = ()
+    """The UUIDs the run named with --serving-gpus."""
 
     def __init__(
         self,
@@ -106,6 +127,7 @@ class GPUTelemetryManager(BaselineCollectorMixin, BaseComponentService):
 
         valid_endpoints = [self._normalize_dcgm_url(url) for url in user_endpoints]
 
+        self._given_endpoints = valid_endpoints
         # Store user-provided endpoints separately for display filtering (excluding auto-inserted defaults)
         self._user_provided_endpoints = [
             ep
@@ -125,7 +147,13 @@ class GPUTelemetryManager(BaselineCollectorMixin, BaseComponentService):
 
         scenario = SCENARIOS.get(self.run.cfg.scenario or "")
         if scenario is not None:
-            self._power_required = scenario.require_power
+            self._power_required = (
+                scenario.require_power
+                and "power" not in self.run.cfg.server_cannot_report
+            )
+        self._serving_gpus = self.run.cfg.gpu_telemetry.serving_gpus
+        # When each GPU gave its first and its last power reading.
+        self._power_read_ns: dict[str, tuple[int, int]] = {}
 
         # Task for delayed shutdown, created when no endpoints are reachable
         self._shutdown_task: asyncio.Task[None] | None = None
@@ -211,19 +239,59 @@ class GPUTelemetryManager(BaselineCollectorMixin, BaseComponentService):
 
         self._collectors.clear()
         self._collector_id_to_url.clear()
+        self._power_read_ns = {}
 
         candidates = self._collector_candidates()
         configured_sources, failure_reason = await self._configure_reachable_collectors(
             candidates
         )
-        await self._send_configure_status(configured_sources, failure_reason)
         await self._read_idle_power()
+        await self._send_configure_status(configured_sources, failure_reason)
+        named = self._serving_gpus and not self._power_required
+        if named and (problem := self._why_power_is_missing()):
+            self.warning(f"GPU Telemetry: {problem}. The power totals leave it out.")
+
+    def _power_problem(self) -> str | None:
+        """Why the scenario cannot have the power it needs. None when it can, or needs none."""
+        return self._why_power_is_missing() if self._power_required else None
+
+    def _why_power_is_missing(self) -> str | None:
+        return why_power_cannot_be_used(
+            gave_power=self._power_read_ns,
+            serving=self._serving_gpus,
+            too_few_readings=self._gpus_read_too_little()
+            if self._power_required
+            else (),
+            unanswered=[
+                redact_url(url)
+                for url in self._given_endpoints
+                if url not in self._collectors
+            ],
+        )
+
+    def _note_power_read(self, records: list[TelemetryRecord]) -> None:
+        for record in records:
+            if _gives_power(record):
+                at_ns = record.timestamp_ns
+                # Scrapes overlap, so an earlier reading can come in after a later one.
+                first_ns, last_ns = self._power_read_ns.get(record.gpu_uuid, (at_ns, at_ns))  # fmt: skip
+                self._power_read_ns[record.gpu_uuid] = (min(first_ns, at_ns), max(last_ns, at_ns))  # fmt: skip
+
+    def _gpus_read_too_little(self) -> list[str]:
+        """The serving GPUs, or with none named all that were read, whose idle power the readings do not show yet."""
+        now_ns = time.time_ns()
+        return [
+            uuid
+            for uuid, (first_ns, last_ns) in self._power_read_ns.items()
+            if (not self._serving_gpus or uuid in self._serving_gpus)
+            and not enough_idle_readings(first_ns, last_ns, now_ns)
+        ]
 
     async def _read_idle_power(self) -> None:
-        """Read the GPUs from now on, and hold the start until they have been read for long enough.
+        """Read the GPUs from now on, and hold the start until their idle power is known.
 
         Nothing is sent while the services are configured, so this is what the GPUs draw with the model loaded and no
-        work. The dataset loads meanwhile.
+        work. The dataset loads meanwhile. A minute is enough, but for an exporter that renews its page less often.
         """
         if not self._power_required or not self._collectors:
             return
@@ -234,6 +302,10 @@ class GPUTelemetryManager(BaselineCollectorMixin, BaseComponentService):
                 self.error(f"Failed to start collector for {source}: {e}")
         self.info(f"GPU Telemetry: Reading idle power for {IDLE_READ_SECONDS} s")
         await asyncio.sleep(IDLE_READ_SECONDS)
+        for _ in range(IDLE_READ_SECONDS, IDLE_READ_LIMIT_SECONDS, 5):
+            if not self._gpus_read_too_little() or self._power_problem() is None:
+                return
+            await asyncio.sleep(5)
 
     def _collector_candidates(self) -> list[_CollectorCandidate]:
         collector_name = str(self._collector_type)
@@ -519,6 +591,8 @@ class GPUTelemetryManager(BaselineCollectorMixin, BaseComponentService):
 
         if not records:
             return
+        if self._power_required or self._serving_gpus:
+            self._note_power_read(records)
 
         try:
             async with self._records_push_lock:
@@ -645,6 +719,7 @@ class GPUTelemetryManager(BaselineCollectorMixin, BaseComponentService):
                 reason=reason,
                 endpoints_configured=endpoints_configured or [],
                 endpoints_reachable=endpoints_reachable or [],
+                power_problem=self._power_problem(),
             )
 
             await self.publish(status_message)

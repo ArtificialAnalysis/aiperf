@@ -316,8 +316,9 @@ class ScenarioSpec(AIPerfBaseModel):
     )
     require_power: bool = Field(
         default=False,
-        description="Read the GPUs' power for a minute before anything is sent: what they draw with no work counts for "
-        "the pauses a run skips.",
+        description="Refuse to start when the power of the GPUs that serve the model cannot be read, and read them for "
+        "a minute before anything is sent: what they draw with no work counts for the pauses a run skips. A run that "
+        "declares it cannot give its power (--server-cannot-report power) starts, and carries a flag.",
     )
     require_server_token_count: bool = Field(
         default=False,

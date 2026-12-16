@@ -6,6 +6,8 @@ from aiperf.common.constants import NANOS_PER_SECOND
 
 IDLE_READ_SECONDS = 60
 """Idle power is the mean over this long before the run's first request."""
+IDLE_READ_LIMIT_SECONDS = 180
+"""The longest a run waits for enough readings, from an exporter that renews its page less often than most."""
 
 
 def enough_idle_readings(first_ns: int, last_ns: int, until_ns: int) -> bool:

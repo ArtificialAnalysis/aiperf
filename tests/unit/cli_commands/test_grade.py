@@ -103,13 +103,12 @@ def test_grade_run_whose_server_metrics_were_unreachable_is_flagged_for_it(
     assert verdict["submission_valid"] is True
 
 
-def test_grade_works_the_power_out_again_and_lets_the_serving_gpus_be_named(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def write_run_with_power(directory: Path, checks: list[RunCheck]) -> None:
+    """A run of two seconds on GPU-a, with an idle GPU-b on the same exporter."""
     window = MeasuringWindow(start_ns=10 * S, end_ns=12 * S, ended_by="slices")
     loop_run = LoopRun(lanes=1, window=window)
-    write_run(tmp_path, [], [], rows=orjson.dumps(REPLY) + b"\n", loop_run=loop_run)
-    (tmp_path / "gpu_telemetry_export.jsonl").write_bytes(
+    write_run(directory, checks, [], rows=orjson.dumps(REPLY) + b"\n", loop_run=loop_run, request_rows=1)  # fmt: skip
+    (directory / "gpu_telemetry_export.jsonl").write_bytes(
         b"\n".join(
             orjson.dumps(
                 {
@@ -124,14 +123,54 @@ def test_grade_works_the_power_out_again_and_lets_the_serving_gpus_be_named(
         )
     )
 
+
+def power_check(verdict: dict[str, Any]) -> dict[str, Any]:
+    return next(c for c in verdict["run_checks"] if c["name"] == "power_coverage")
+
+
+def test_grade_run_that_named_no_gpus_is_valid_once_they_are_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_run_with_power(
+        tmp_path, [stored_check("power_coverage", RunCheckStatus.FAIL)]
+    )
+    as_kimi_run(tmp_path, server_cannot_report=[])
+
     grade(tmp_path)
-    unnamed = graded(capsys)["window_throughput"]["power"]
+    unnamed = graded(capsys)
     (tmp_path / "gpus.txt").write_text("GPU-a\n")
     grade(tmp_path, serving_gpus=[str(tmp_path / "gpus.txt")])
-    named = graded(capsys)["window_throughput"]["power"]
+    named = graded(capsys)
 
-    assert (unnamed["gpus_named"], unnamed["mean_power_w"]) == (False, None)
-    assert (named["gpus_named"], named["mean_power_w"]) == (True, 800)
+    assert "run_check_failed:power_coverage" in unnamed["submission_invalid_reasons"]
+    assert unnamed["window_throughput"]["power"]["mean_power_w"] is None
+    assert "run_check_failed:power_coverage" not in named["submission_invalid_reasons"]
+    assert named["window_throughput"]["power"]["mean_power_w"] == 800
+    assert power_check(named)["status"] == "ok"
+
+
+@pytest.mark.parametrize(
+    ("checks", "cannot_report"),
+    [
+        pytest.param([stored_check("power_coverage", RunCheckStatus.NOT_REPORTED)], ["power"], id="declared"),
+        pytest.param([], [], id="from-before-power-was-checked"),
+    ],
+)  # fmt: skip
+def test_grade_run_with_no_power_is_flagged_and_not_failed_when(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    checks: list[RunCheck],
+    cannot_report: list[str],
+) -> None:
+    write_run_with_power(tmp_path, checks)
+    (tmp_path / "gpu_telemetry_export.jsonl").unlink()
+    as_kimi_run(tmp_path, server_cannot_report=cannot_report)
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    assert power_check(verdict)["status"] == "not_reported"
+    assert "run_check_failed:power_coverage" not in verdict["submission_invalid_reasons"]  # fmt: skip
 
 
 def test_grade_takes_several_gpus_after_one_option() -> None:
