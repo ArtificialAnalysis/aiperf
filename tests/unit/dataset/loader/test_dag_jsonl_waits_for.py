@@ -74,6 +74,7 @@ def test_waits_for_becomes_the_turns_replay_predecessors(tmp_path: Path) -> None
         # The main agent joins the subagent at a turn that the subagent waits for.
         param([spawn(1), {}, {}], [{}, waits("main", 1)], "wait for each other", id="against-a-join"),
         param([spawn(2), waits("sub", 0) | {"timestamp": 1}, {}], [{"timestamp": 2}], "recorded after it", id="recorded-later"),
+        param([spawn(2) | {"timestamp": 5}, waits("sub", 0) | {"timestamp": 9}, {}], [{"timestamp": 3}], "before the turn that starts", id="recorded-before-it-starts"),
         param([spawn(1), waits("sub", 0), spawn(3), {}], [{}], "'sub' is not", id="started-twice"),
         param([spawn(2), waits("sub", 0), {}], [{"spawns": ["other"]}, {}], "'other' is not", id="a-subagents-subagent"),
     ],

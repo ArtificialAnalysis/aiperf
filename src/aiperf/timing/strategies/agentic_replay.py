@@ -855,6 +855,23 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.first_requests_out.add((turn.x_correlation_id, turn.turn_index))
         return True
 
+    def _release_turns_that_wait_for(self, credit: Credit, *, failed: bool) -> None:
+        """Send the turns that waited for this request. After a failed one they wait out the lane's pause first, as any
+        next request of the lane does."""
+        gate = self.credit_issuer.replay_gate
+        pause_s = 0.0
+        if failed and gate.is_awaited(credit):
+            lane = self._lane_of(credit.effective_root_correlation_id, credit.x_correlation_id)  # fmt: skip
+            pause_s = self._pause_left(lane) if lane is not None else 0.0
+        if pause_s == 0:
+            gate.complete(credit)
+            return
+
+        async def complete() -> None:
+            gate.complete(credit)
+
+        self.scheduler.schedule_later(pause_s, complete())
+
     def _first_request_back(
         self, credit: Credit, failed: bool, error: str | None
     ) -> None:
@@ -1356,7 +1373,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         """Track the next live turn for the warmup-to-profile handoff, and each lane's first reply of the phase.
         A failed first request lets the lane's requests through the hold until its next root request is sent.
         Stops the run once failed requests show the server is dead."""
-        self.credit_issuer.replay_gate.complete(credit)
+        self._release_turns_that_wait_for(credit, failed=failed and not cancelled)
         # A request the client cut off, or never sent, says nothing about the server.
         if not cancelled and not credit.no_request:
             if failed:

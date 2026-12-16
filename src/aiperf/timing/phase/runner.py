@@ -187,7 +187,13 @@ class PhaseRunner(TaskManagerMixin):
             counter=self._progress.counter,
         )
         self._replay_barrier = (
-            ReplayBarrierCoordinator(self._conversation_source.dataset_metadata)
+            ReplayBarrierCoordinator(
+                self._conversation_source.dataset_metadata,
+                refuse_after_cancel=getattr(
+                    self._conversation_source, "loop_rules", None
+                )
+                is not None,
+            )
             if (
                 self._config.timing_mode == TimingMode.AGENTIC_REPLAY
                 and self._conversation_source.dataset_metadata is not None

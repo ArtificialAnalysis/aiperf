@@ -156,7 +156,12 @@ class _RootBarrierState:
 class ReplayBarrierCoordinator:
     """Release requests only after their recorded frontier has completed."""
 
-    def __init__(self, dataset_metadata: DatasetMetadata) -> None:
+    def __init__(
+        self, dataset_metadata: DatasetMetadata, *, refuse_after_cancel: bool = False
+    ) -> None:
+        """``refuse_after_cancel`` refuses a turn that still waits when it is submitted after ``cancel_pending``. A
+        loop's requests stop when sending does, so what it waits for may never be sent."""
+        self._refuse_after_cancel = refuse_after_cancel
         self._predecessors: dict[ReplayTurnKey, tuple[ReplayTurnKey, ...]] = {}
         for conversation in dataset_metadata.conversations:
             for turn_index, turn in enumerate(conversation.turns):
@@ -165,6 +170,7 @@ class ReplayBarrierCoordinator:
                     ReplayTurnKey(ref.conversation_id, ref.turn_index)
                     for ref in turn.replay_predecessors
                 )
+        self._awaited = {ref for refs in self._predecessors.values() for ref in refs}
         self._roots: dict[str, _RootBarrierState] = {}
         self._dispatch_tasks: set[asyncio.Task] = set()
         self._active = False
@@ -210,8 +216,7 @@ class ReplayBarrierCoordinator:
         key = ReplayTurnKey(turn.conversation_id, turn.turn_index)
         if self._ready(state, key) and not self._releases_paused:
             return await issue()
-        if self._cancelled:
-            # Sending has stopped, so what this turn waits for may never be sent.
+        if self._cancelled and self._refuse_after_cancel:
             if on_refused is not None:
                 await on_refused()
             return False
@@ -231,6 +236,10 @@ class ReplayBarrierCoordinator:
         if state is None:
             return not self._predecessors.get(key)
         return self._ready(state, key)
+
+    def is_awaited(self, credit: Credit) -> bool:
+        """Whether some turn of the dataset waits for this request."""
+        return ReplayTurnKey(credit.conversation_id, credit.turn_index) in self._awaited
 
     def complete(self, credit: Credit) -> None:
         """Record any terminal request outcome and release newly ready work."""
@@ -385,6 +394,10 @@ class ReplayIssueGate:
     def is_ready(self, turn: TurnToSend) -> bool:
         """Whether every request that this turn waits for has ended."""
         return self._coordinator is None or self._coordinator.is_ready(turn)
+
+    def is_awaited(self, credit: Credit) -> bool:
+        """Whether some turn of the dataset waits for this request."""
+        return self._coordinator is not None and self._coordinator.is_awaited(credit)
 
     def set_child_refused(self, callback: Callable[[str], Awaitable[None]]) -> None:
         self._child_refused = callback

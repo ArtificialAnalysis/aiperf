@@ -299,7 +299,7 @@ async def _record_issue(issued: list[str], name: str) -> bool:
 @pytest.mark.asyncio
 async def test_submit_after_cancel_refuses_a_turn_that_still_waits() -> None:
     """Sending has stopped, so what it waits for may never be sent. Kept, it would hold the end of the run."""
-    coordinator = ReplayBarrierCoordinator(_metadata())
+    coordinator = ReplayBarrierCoordinator(_metadata(), refuse_after_cancel=True)
     coordinator.activate()
     issued: list[str] = []
     await coordinator.cancel_pending(notify_refused=True)
@@ -314,6 +314,19 @@ async def test_submit_after_cancel_refuses_a_turn_that_still_waits() -> None:
     # A turn that waits for nothing is the issuer's to refuse, as before.
     assert await coordinator.submit(_turn("a"), lambda: _record_issue(issued, "a"))
     assert issued == ["a"]
+
+
+@pytest.mark.asyncio
+async def test_submit_after_cancel_keeps_a_turn_that_waits_unless_told_to_refuse() -> (
+    None
+):
+    """As before for other replays, where a subagent may still finish what its parent began."""
+    coordinator = ReplayBarrierCoordinator(_metadata())
+    coordinator.activate()
+    await coordinator.cancel_pending(notify_refused=True)
+
+    assert await coordinator.submit(_turn("d"), lambda: _record_issue([], "d"))
+    assert len(coordinator.pending_turns("root")) == 1
 
 
 def test_is_ready_follows_the_requests_that_have_ended() -> None:

@@ -68,17 +68,34 @@ def main_with_resumed_subagent() -> DatasetMetadata:
     )
 
 
+def subagent_with_more_work() -> DatasetMetadata:
+    """The same session the other way round. At 6 s the main agent is about to send the request, at 7 s, that gives the
+    subagent the work it sends at 10 s."""
+    dataset = main_with_resumed_subagent()
+    main, sub = dataset.conversations
+    main.turns[1].timestamp_ms, main.turns[1].replay_predecessors = 7_000, []
+    sub.turns[1].timestamp_ms = 10_000
+    sub.turns[1].replay_predecessors = [
+        ReplayTurnReference(conversation_id="main", turn_index=1)
+    ]
+    return dataset
+
+
 class Wire:
     """The strategy's second user, with the real gate; ``sent`` is what reached the server, in order."""
 
-    def __init__(self) -> None:
-        dataset = main_with_resumed_subagent()
+    def __init__(
+        self, dataset: DatasetMetadata | None = None, pause_after_failure_s: float = 0.0
+    ) -> None:
+        dataset = dataset or main_with_resumed_subagent()
         source = TrajectorySource(
             dataset_metadata=dataset,
             dataset_sampler=SequentialSampler(["main"]),
             concurrency=2,
             random_seed=0,
-            loop=HELD_START,
+            loop=HELD_START.model_copy(
+                update={"pause_after_failure_seconds": pause_after_failure_s}
+            ),
         )
         self.strategy: AgenticReplayStrategy = make_loop_strategy(2, source=source)
         self.gate = ReplayIssueGate(ReplayBarrierCoordinator(dataset))
@@ -209,6 +226,43 @@ async def test_retry_that_waits_lets_the_lanes_subagents_go_on_until_it_is_back(
 
     assert not strategy.lanes_retrying_first_request
     assert strategy.measuring_started_at is not None
+
+
+@pytest.mark.asyncio
+async def test_start_while_a_subagent_waits_sends_the_main_agents_request_first() -> (
+    None
+):
+    wire = Wire(subagent_with_more_work())
+
+    await wire.start()
+    assert wire.requests() == [("main", 1)]
+
+    await wire.reply(wire.sent[0])
+    assert wire.requests() == [("main", 1), ("sub", 1)]
+
+
+@pytest.mark.asyncio
+async def test_turn_that_waited_for_a_failed_request_waits_out_the_lanes_pause() -> (
+    None
+):
+    wire = Wire(pause_after_failure_s=1.0)
+    strategy = wire.strategy
+    await wire.start()
+    root = wire.sent[0].root_correlation_id
+    strategy._root_to_lane[root] = 1
+    strategy._lane_failed_at[1] = time.monotonic()
+
+    await wire.reply(wire.sent[0], error="Internal server error")
+
+    assert wire.requests() == [("sub", 1)]
+    pause_s, rest_of_the_pause = strategy.scheduler.schedule_later.call_args.args
+    assert 0.9 < pause_s <= 1.0
+
+    await rest_of_the_pause
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+    assert wire.requests() == [("sub", 1), ("main", 1)]
 
 
 def test_main_agents_first_reply_does_not_stand_in_for_its_subagents_failed_one() -> (

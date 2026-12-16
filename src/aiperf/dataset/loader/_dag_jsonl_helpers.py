@@ -194,8 +194,8 @@ def validate_waits(conversations: dict[str, Conversation], *, allowed: bool) -> 
     of the same tree, and each subagent of a tree with waits is started once, by the root. The waits, joins and spawns
     may not form a circle.
 
-    ``allowed`` is False for a run outside the agentperf-v2 scenario. Other timing modes would ignore the waits, and
-    there a session can end early, so that an awaited request is never sent.
+    ``allowed`` is False for a run outside the agentperf-v2 scenario. There the timing mode may ignore the waits, or a
+    session may end early, so that an awaited request is never sent.
     """
     waiting = {s for s, c in conversations.items() if any(t.replay_predecessors for t in c.turns)}  # fmt: skip
     if waiting and not allowed:
@@ -220,9 +220,10 @@ def validate_waits(conversations: dict[str, Conversation], *, allowed: bool) -> 
             )
 
 
-def _recorded_after(awaited: Turn, turn: Turn) -> bool:
-    """A user who starts between the two would count the turn as done, and the request it waited for as still to come."""
-    return None not in (awaited.timestamp, turn.timestamp) and awaited.timestamp > turn.timestamp  # fmt: skip
+def _recorded_after(one: Turn, other: Turn) -> bool:
+    """A user who starts between two turns counts the earlier one as done, so a turn that depends on another has to be
+    the later of the two."""
+    return None not in (one.timestamp, other.timestamp) and one.timestamp > other.timestamp  # fmt: skip
 
 
 def _validate_subagents_start_once(
@@ -239,29 +240,43 @@ def _validate_subagents_start_once(
 
 
 def _awaited_requests(
-    tree: dict[str, Conversation], sid: str, idx: int
+    tree: dict[str, Conversation], starts: dict[str, Turn], sid: str, idx: int
 ) -> list[tuple[str, int]]:
-    """The requests that a turn waits for, each one of the tree's and recorded no later than the turn."""
+    """The requests that a turn waits for: each is one of the tree's, recorded no later than the turn and no earlier
+    than the turn that starts its session. ``starts`` gives that one for each subagent."""
     turn = tree[sid].turns[idx]
     for ref in turn.replay_predecessors:
         said = f"session '{sid}' turn {idx} waits for turn {ref.turn_index} of '{ref.conversation_id}', which"
         awaited = tree.get(ref.conversation_id)
         if awaited is None or ref.turn_index >= len(awaited.turns):
             raise DagLoadError(f"{said} is not a request of its session tree")
-        if _recorded_after(awaited.turns[ref.turn_index], turn):
+        request = awaited.turns[ref.turn_index]
+        if _recorded_after(request, turn):
             raise DagLoadError(f"{said} was recorded after it")
+        start = starts.get(ref.conversation_id)
+        if start is not None and _recorded_after(start, request):
+            raise DagLoadError(
+                f"{said} was recorded before the turn that starts its session"
+            )
     return [(ref.conversation_id, ref.turn_index) for ref in turn.replay_predecessors]
 
 
 def _validate_tree_waits(
     tree: dict[str, Conversation], children: dict[str, list[tuple[Any, str]]]
 ) -> None:
+    starts = {
+        child: turn
+        for sid, conv in tree.items()
+        for turn in conv.turns
+        for branch, child in children[sid]
+        if branch.branch_id in turn.branch_ids
+    }
     order: TopologicalSorter[tuple[str, int]] = TopologicalSorter()
     for sid, conv in tree.items():
         for idx, turn in enumerate(conv.turns):
             if idx:
                 order.add((sid, idx), (sid, idx - 1))
-            for awaited in _awaited_requests(tree, sid, idx):
+            for awaited in _awaited_requests(tree, starts, sid, idx):
                 order.add((sid, idx), awaited)
             joined = {p.branch_id for p in turn.prerequisites}
             for branch, child in children[sid]:
