@@ -681,7 +681,12 @@ def score_export(
     unsound = check_rows_sound(rows, every_row_names_its_lane=named)
     throughput = window_throughput(rows, loop_run)
     if throughput is not None:
-        throughput.power = run_power(telemetry_file, loop_run, throughput)
+        throughput.power = run_power(
+            telemetry_file,
+            loop_run,
+            throughput,
+            first_request_ns=min((row.start_ns for row in rows), default=None),
+        )
     return LoopScore(
         request_rows=len(rows),
         pooled_speed=pooled_speed(rows, window),

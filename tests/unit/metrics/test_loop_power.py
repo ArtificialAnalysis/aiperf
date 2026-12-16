@@ -40,8 +40,9 @@ def served(gpu: str, *, idle: float = 200, busy: float = 800, **row: object) -> 
 def power_of(
     tmp_path: Path,
     *lines: list[bytes],
+    skipped_s: float = 0.0,
 ) -> RunPower:
-    """The power of a run that did 100 tokens/s over an hour of measuring."""
+    """The power of a run that did 100 tokens/s over an hour of measuring, plus ``skipped_s``."""
     file = tmp_path / "gpu_telemetry_export.jsonl"
     file.write_bytes(b"\n".join(line for gpu in lines for line in gpu))
     window = MeasuringWindow(start_ns=WINDOW_S[0] * S, end_ns=WINDOW_S[1] * S, ended_by="time")  # fmt: skip
@@ -50,10 +51,15 @@ def power_of(
         input_tokens=0,
         output_tokens=0,
         window_s=3_600,
-        idle_skipped_s=0,
+        idle_skipped_s=skipped_s,
         requests=1,
     )
-    return run_power(file, LoopRun(lanes=1, window=window), throughput)
+    return run_power(
+        file,
+        LoopRun(lanes=1, window=window),
+        throughput,
+        first_request_ns=FIRST_REQUEST_S * S,
+    )
 
 
 def test_mean_power_holds_each_reading_until_the_next() -> None:
@@ -114,6 +120,53 @@ def test_run_power_gpu_read_at_two_addresses_counts_once(tmp_path: Path) -> None
 
     assert [gpu.gpu_uuid for gpu in power.gpus] == ["GPU-a"]
     assert power.mean_power_w == 800
+
+
+def test_run_power_skipped_pauses_draw_idle_power(tmp_path: Path) -> None:
+    power = power_of(tmp_path, served("GPU-a"), skipped_s=10_800)
+
+    assert power.idle_power_w == 200
+    # 1 h at 800 W and 3 h at 200 W, over the 4 h that the throughput counts.
+    assert power.energy_j == approx(3_600 * 800 + 10_800 * 200)
+    assert power.mean_power_w == approx(350)
+    assert power.tokens_per_second_per_megawatt == approx(100 / 350e-6)
+
+
+def test_run_power_skipped_pauses_and_no_idle_reading_gives_no_figure(
+    tmp_path: Path,
+) -> None:
+    from_the_start = [
+        line
+        for line in served("GPU-a")
+        if orjson.loads(line)["timestamp_ns"] >= 990 * S
+    ]
+
+    power = power_of(tmp_path, from_the_start, skipped_s=10_800)
+
+    assert power.window_power_w == 800
+    assert power.idle_power_w is None
+    assert power.tokens_per_second_per_megawatt is None
+    assert "idle power was not read" in power.no_figure_because
+
+
+def test_run_power_one_old_reading_is_no_idle_power(tmp_path: Path) -> None:
+    # The node is read at two addresses, so the one reading is there twice.
+    one = [reading(950, "GPU-a", 200), reading(950.1, "GPU-a", 200, "http://localhost:9400/metrics")]  # fmt: skip
+    measured = [reading(at, "GPU-a", 800) for at in range(1_000, 5_600, 30)]
+
+    power = power_of(tmp_path, one, measured, skipped_s=10_800)
+
+    assert power.idle_power_w is None
+    assert power.tokens_per_second_per_megawatt is None
+
+
+def test_run_power_a_second_skipped_needs_no_idle_reading(tmp_path: Path) -> None:
+    measured = [reading(at, "GPU-a", 800) for at in range(1_000, 5_600, 30)]
+
+    power = power_of(tmp_path, measured, skipped_s=1)
+
+    assert power.idle_power_w is None
+    assert power.mean_power_w == approx(800)
 
 
 def test_run_power_measuring_never_started_has_none() -> None:

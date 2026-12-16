@@ -16,6 +16,11 @@ class GpuPower(AIPerfBaseModel):
         default=None,
         description="Mean power over the measuring window, in watts. None with no reading inside it.",
     )
+    idle_w: NonNegativeFloat | None = Field(
+        default=None,
+        description="Mean power just before the run's first request, with the model loaded and nothing sent, in "
+        "watts. None when it was not read for long enough.",
+    )
     longest_gap_s: NonNegativeFloat | None = Field(
         default=None,
         description="The longest part of the window with no new reading.",
@@ -23,7 +28,12 @@ class GpuPower(AIPerfBaseModel):
 
 
 class RunPower(AIPerfBaseModel):
-    """The power of the GPUs over the measuring window, and throughput for each megawatt of it."""
+    """The power of the GPUs, and throughput for each megawatt of it.
+
+    Covers the same time as the throughput: the measuring window, plus the idle time the run skipped inside it. The
+    GPUs are taken to have drawn their idle power for the skipped time, as they do while no user has a request in
+    flight.
+    """
 
     tokens_per_second_per_megawatt: NonNegativeFloat | None = Field(
         default=None,
@@ -31,7 +41,21 @@ class RunPower(AIPerfBaseModel):
     )
     mean_power_w: NonNegativeFloat | None = Field(
         default=None,
-        description="Mean power of all the GPUs together over the measuring window, in watts.",
+        description="Mean power of all the GPUs together, in watts: energy_j over the window's length plus the idle "
+        "time skipped inside it.",
+    )
+    energy_j: NonNegativeFloat | None = Field(
+        default=None,
+        description="Energy of the GPUs: window_power_w over the window, plus idle_power_w over the idle time skipped.",
+    )
+    window_power_w: NonNegativeFloat | None = Field(
+        default=None,
+        description="Mean power of all the GPUs together over the measuring window alone.",
+    )
+    idle_power_w: NonNegativeFloat | None = Field(
+        default=None,
+        description="Power of all the GPUs together with the model loaded and nothing sent. None when it was not read "
+        "on every one.",
     )
     no_figure_because: str | None = Field(
         default=None,

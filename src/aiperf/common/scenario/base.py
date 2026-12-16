@@ -314,6 +314,11 @@ class ScenarioSpec(AIPerfBaseModel):
         "then show whether the server uses speculative decoding. A run that declares it cannot give them "
         "(--server-cannot-report metrics) starts, and carries a flag.",
     )
+    require_power: bool = Field(
+        default=False,
+        description="Read the GPUs' power for a minute before anything is sent: what they draw with no work counts for "
+        "the pauses a run skips.",
+    )
     require_server_token_count: bool = Field(
         default=False,
         description="Require --use-server-token-count: the scenario's figures and checks compare replies with token "

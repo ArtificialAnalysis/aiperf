@@ -333,6 +333,11 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
 - `window_throughput.power` in `profile_export_aiperf.json` is the GPUs' power and `tokens_per_second_per_megawatt`, the throughput for
   each megawatt. It is the mean over the measuring window, so the start of the run is not in it, worked out from
   `gpu_telemetry_export.jsonl`. `gpus` gives each GPU's own.
+  - With few users the run skips the pauses in which no request is in flight, and its throughput counts them as if it
+    had waited. So does its power: the GPUs are taken to have drawn their idle power for that time
+    (`idle_power_w`). `mean_power_w` is over both.
+  - aiperf reads the idle power before it sends anything, with the model loaded. It holds the start until it has read
+    the GPUs for 60 seconds. Give the server no other work in that time.
 - `first_token_waits` in `profile_export_aiperf.json` holds the longest wait for a first token: `longest_s` over every
   request, and `longest_after_first_s` over the requests after each user's first reply, which the `first_token_wait`
   check grades. A user's first request carries its whole history and is sent with every other user's, so it is left

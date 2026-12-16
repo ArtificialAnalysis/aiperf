@@ -1460,3 +1460,37 @@ class TestAmdsmiCollectorIntegration:
         assert "amdsmi configuration failed" in call_args.reason
         manager.error.assert_called_once()
         assert "Failed to configure amdsmi collector" in str(manager.error.call_args)
+
+
+class TestPowerBeforeTheStart:
+    """What the manager reads of power before a run whose scenario counts it."""
+
+    def _manager(self, *, required: bool = True) -> GPUTelemetryManager:
+        manager = object.__new__(GPUTelemetryManager)
+        manager._power_required = required
+        manager._collectors = {}
+        manager.info = MagicMock()
+        manager.error = MagicMock()
+        return manager
+
+    @pytest.mark.asyncio
+    async def test_gpus_are_read_for_the_idle_time_before_the_start(self) -> None:
+        manager = self._manager()
+        collector = AsyncMock()
+        manager._collectors = {"http://node1:9400/metrics": collector}
+
+        with patch("aiperf.gpu_telemetry.manager.asyncio.sleep", AsyncMock()) as sleep:
+            await manager._read_idle_power()
+
+        collector.start.assert_awaited_once()
+        sleep.assert_awaited_once_with(60)
+
+    @pytest.mark.asyncio
+    async def test_scenario_that_counts_no_power_is_not_held_up(self) -> None:
+        manager = self._manager(required=False)
+        manager._collectors = {"http://node1:9400/metrics": AsyncMock()}
+
+        with patch("aiperf.gpu_telemetry.manager.asyncio.sleep", AsyncMock()) as sleep:
+            await manager._read_idle_power()
+
+        sleep.assert_not_awaited()

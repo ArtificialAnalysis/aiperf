@@ -24,6 +24,8 @@ from aiperf.common.messages import (
 from aiperf.common.mixins import BaselineCollectorMixin
 from aiperf.common.models import ErrorDetails, TelemetryRecord
 from aiperf.common.protocols import PushClientProtocol
+from aiperf.common.scenario.registry import SCENARIOS
+from aiperf.gpu_telemetry.idle_power import IDLE_READ_SECONDS
 from aiperf.gpu_telemetry.protocols import GPUTelemetryCollectorProtocol
 from aiperf.plugin import plugins
 from aiperf.plugin.enums import GPUTelemetryCollectorType, PluginType
@@ -63,6 +65,8 @@ class GPUTelemetryManager(BaselineCollectorMixin, BaseComponentService):
     extra_capabilities: ClassVar[tuple[str, ...]] = (
         make_result_producer_capability("telemetry"),
     )
+    _power_required: bool = False
+    """Whether the scenario needs the power of the GPUs that serve the model."""
 
     def __init__(
         self,
@@ -118,6 +122,10 @@ class GPUTelemetryManager(BaselineCollectorMixin, BaseComponentService):
         )
 
         self._collection_interval = Environment.GPU.COLLECTION_INTERVAL
+
+        scenario = SCENARIOS.get(self.run.cfg.scenario or "")
+        if scenario is not None:
+            self._power_required = scenario.require_power
 
         # Task for delayed shutdown, created when no endpoints are reachable
         self._shutdown_task: asyncio.Task[None] | None = None
@@ -209,6 +217,23 @@ class GPUTelemetryManager(BaselineCollectorMixin, BaseComponentService):
             candidates
         )
         await self._send_configure_status(configured_sources, failure_reason)
+        await self._read_idle_power()
+
+    async def _read_idle_power(self) -> None:
+        """Read the GPUs from now on, and hold the start until they have been read for long enough.
+
+        Nothing is sent while the services are configured, so this is what the GPUs draw with the model loaded and no
+        work. The dataset loads meanwhile.
+        """
+        if not self._power_required or not self._collectors:
+            return
+        for source, collector in self._collectors.items():
+            try:
+                await collector.start()
+            except Exception as e:  # fault-tolerant telemetry
+                self.error(f"Failed to start collector for {source}: {e}")
+        self.info(f"GPU Telemetry: Reading idle power for {IDLE_READ_SECONDS} s")
+        await asyncio.sleep(IDLE_READ_SECONDS)
 
     def _collector_candidates(self) -> list[_CollectorCandidate]:
         collector_name = str(self._collector_type)
