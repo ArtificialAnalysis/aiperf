@@ -91,6 +91,17 @@ class DagSpawn(AIPerfBaseModel):
     )
 
 
+class DagWait(AIPerfBaseModel):
+    """One request of another session that a turn waits for."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str = Field(
+        min_length=1, description="Session that sends the awaited request."
+    )
+    turn: int = Field(ge=0, description="Index of the awaited request in that session.")
+
+
 class DagTurn(AIPerfBaseModel):
     """One turn in a DAG conversation.
 
@@ -166,6 +177,14 @@ class DagTurn(AIPerfBaseModel):
         description="Milliseconds to wait before dispatching this turn. "
         "Matches the unit of ``Turn.delay`` / ``TurnMetadata.delay_ms`` so "
         "the loader can pass the value through without conversion.",
+    )
+    waits_for: list[DagWait] = Field(
+        default_factory=list,
+        description="Requests of other sessions in the same tree that must have "
+        "ended, with a reply or a failure, before this turn is sent. For a "
+        "subagent that is given more work after its first answer, where one join "
+        "at its end cannot say which answer a turn waited for. For the "
+        "agentperf-v2 scenario only; the loader refuses it in any other run.",
     )
     timestamp: float | None = Field(
         default=None,

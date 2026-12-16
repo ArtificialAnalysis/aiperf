@@ -192,6 +192,9 @@ Each turn is a flat object validated against a strict schema (`DagTurn` in `src/
     { "children": ["agent-d"], "join_at": 4 }  // object form: parent runs intermediate
                                             //   turns concurrently, gates at join_at
   ],
+  "waits_for": [                            // requests of other sessions that must have ended first
+    { "session_id": "agent-d", "turn": 1 }  //   (--scenario agentperf-v2 only)
+  ],
   "delay":  0.0                             // milliseconds to wait before dispatching this turn
 }
 ```
@@ -200,7 +203,7 @@ Each turn is a flat object validated against a strict schema (`DagTurn` in `src/
 
 **Native vs. extra.** The top-level whitelist matches AIPerf's native `Turn` concepts (`messages`, `model`, `max_tokens`, `tools`) — the same fields AIPerf already tracks per-turn for any dataset. Anything else — sampling knobs (`temperature`, `top_p`, `seed`, `stop`, `logprobs`), response shaping (`response_format`), vendor tunables (`ignore_eos`, `min_tokens`, `top_k`) — lives in `extra`. At dispatch time the `extra` keys are merged into the top level of the wire body, so name them exactly as the server expects.
 
-**What gets sent on the wire.** Structural keys (`forks`, `spawns`, `delay`) are consumed by the scheduler; every native field and everything under `extra` is forwarded to the chat-completions request body.
+**What gets sent on the wire.** Structural keys (`forks`, `spawns`, `waits_for`, `delay`) are consumed by the scheduler; every native field and everything under `extra` is forwarded to the chat-completions request body.
 
 **Message shape.** Each entry in `messages` is a free-form dict — the only structural requirement is a `role` key, matching `MooncakeTrace`. `content` may be a string, a list of OpenAI multimodal parts (e.g. `[{"type": "text", "text": "..."}, {"type": "image_url", "image_url": {"url": "..."}}]`), or omitted for assistant messages that are purely `tool_calls`. Paste whatever the server expects; AIPerf forwards it verbatim onto the wire.
 
@@ -267,6 +270,8 @@ For v1, the orchestrator honors these gate shapes:
 - **SPAWN, delayed join (`DagSpawn.join_at = K`)**: busy-parent semantics. The parent runs turns `[spawn_turn+1 .. K-1]` concurrently with the spawned children and only suspends when it is about to dispatch turn `K`.
 - **SPAWN, fan-in (multiple branches gating one turn)**: a single gated turn may carry SPAWN_JOIN prereqs referencing multiple branches (across one or more spawning turns); the orchestrator pre-seeds an `outstanding` set and only fires when every referenced branch drains. Multi-consumer is also supported — one branch_id may be gated by prereqs on more than one downstream turn.
 - **Pre-session SPAWN (`pre_session_spawns`)**: parent does not wait; the child runs fire-and-forget and may not be the target of a SPAWN_JOIN.
+
+**Waiting for one answer of a subagent (`waits_for`, for `--scenario agentperf-v2` only).** A join waits for a subagent's last request. An agent that takes a subagent's first answer and later gives the same subagent more work waits several times, in both directions, and one join cannot say so. Each such turn names the request it waits for: `"waits_for": [{"session_id": "agent-d", "turn": 1}]`. The turn is sent once its `delay` after its own session's last reply has passed and every request it names has ended, with a reply or a failure. A user that starts a session part-way counts the requests before its start as ended. The loader refuses a wait that could never end: the request has to be in the same session tree (a root and the subagents it starts) and recorded no later than the turn that waits, and turns may not wait for each other in a circle. In a tree that uses the field, each subagent has to be started once, by a turn of the root: not by another subagent, and not before the session. The loader also refuses the field in a run without the scenario: other timing modes would not wait, and there a session can end before it has sent the request that is waited for.
 
 Constructs **not yet honored** by the orchestrator — per-child gates (`child_conversation_ids` subsets), runtime-diamond barriers (`barrier_id`), timer-based prereqs (`timer_seconds`), and external-event prereqs (`event_name`) — are accepted by the datastructures but raise `NotImplementedError` from `validate_for_orchestrator_v1` at load time.
 

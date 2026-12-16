@@ -580,6 +580,9 @@ The dataset is `dag_jsonl` with these additions on each turn:
   server speed, so that users can be spaced evenly by time.
 - `output_tokens` and `input_tokens`, optional: the completion and prompt tokens of the recorded request, as the recording
   server counted them. They are not sent; the run checks compare the server's counts with them.
+- `waits_for`, optional: the requests of other sessions that must have ended before this turn is sent, such as a
+  subagent's answer that the main agent waited for: `[{"session_id": "...", "turn": 12}]`. `delay` is then the tool time
+  alone. See [waiting for one answer of a subagent](../benchmark-modes/dag.md#join-semantics).
 
 To run your own file, use `--input-file <file> --custom-dataset-type dag_jsonl` in place of `--public-dataset` and
 `--hf-subset`. Every turn needs a `timestamp`.

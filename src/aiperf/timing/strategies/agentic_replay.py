@@ -226,6 +226,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.dispatching_first_requests = False
         self.first_requests_out: set[tuple[str, int]] = set()
         self.lanes_retrying_first_request: set[int | None] = set()
+        self._retries_that_wait: set[tuple[str, int]] = set()
         self.first_replies_refused = 0
         self._warned_of_length_refusal = False
         self.phase_started_at: float | None = None
@@ -836,17 +837,37 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
     def _sent_at_start(self, turn: TurnToSend) -> bool:
         """Let the phase's first requests through the hold, noting each as still out. A lane whose first request
         failed has every request let through, so subagents its next root request waits on can run, and that root
-        request becomes its first."""
+        request becomes its first. A turn that waits for another session's request is nobody's first request."""
         lane = self._lane_of(turn.effective_root_correlation_id, turn.x_correlation_id)
+        ready = self.credit_issuer.replay_gate.is_ready(turn)
         if lane in self.lanes_retrying_first_request:
             if turn.agent_depth == 0:
-                self.lanes_retrying_first_request.discard(lane)
-                self.first_requests_out.add((turn.x_correlation_id, turn.turn_index))
+                request = (turn.x_correlation_id, turn.turn_index)
+                if ready:
+                    self.lanes_retrying_first_request.discard(lane)
+                else:
+                    # Its subagents go on being let through, until it has gone out and come back.
+                    self._retries_that_wait.add(request)
+                self.first_requests_out.add(request)
             return True
-        if not (self.dispatching_first_requests and turn.is_session_start):
+        if not (self.dispatching_first_requests and turn.is_session_start and ready):
             return False
         self.first_requests_out.add((turn.x_correlation_id, turn.turn_index))
         return True
+
+    def _first_request_back(
+        self, credit: Credit, failed: bool, error: str | None
+    ) -> None:
+        """Note that a first request has come back, and end the start once no other is out."""
+        request = (credit.x_correlation_id, credit.turn_index)
+        lane = self._lane_of(credit.effective_root_correlation_id, credit.x_correlation_id)  # fmt: skip
+        self.first_requests_out.discard(request)
+        if request in self._retries_that_wait:
+            self._retries_that_wait.discard(request)
+            self.lanes_retrying_first_request.discard(lane)
+        if failed:
+            self._first_request_failed(lane, error)
+        self._release_if_first_requests_back()
 
     def _first_request_failed(self, lane: int | None, error: str | None) -> None:
         """Let the lane's requests through the hold until its next root request is sent, and send its turns that
@@ -1349,15 +1370,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             and self.run_stop is None
             and not cancelled
         ):
-            self.first_requests_out.discard(first_request)
-            if failed:
-                self._first_request_failed(
-                    self._lane_of(
-                        credit.effective_root_correlation_id, credit.x_correlation_id
-                    ),
-                    error,
-                )
-            self._release_if_first_requests_back()
+            self._first_request_back(credit, failed, error)
         # A request that comes back cancelled finishes no slice, after a stop or as the run is cancelled.
         if self._lanes_in_slice and self.run_stop is None and not cancelled:
             self._finish_lane_past_its_slice(credit)
@@ -2245,6 +2258,9 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             delay_s = (
                 offset_by_corr[state.x_correlation_id] - t0_offset_ms
             ) / MILLIS_PER_SECOND
+            if self._is_loop and not self.credit_issuer.replay_gate.is_ready(turn):
+                # It goes out when the request it waits for has ended, not when the recording sent it.
+                delay_s = 0.0
             if delay_s > 0:
                 self.scheduler.schedule_later(
                     delay_s,

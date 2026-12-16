@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -293,3 +294,34 @@ async def test_resumed_prefix_is_exact_and_submission_order_independent(
 async def _record_issue(issued: list[str], name: str) -> bool:
     issued.append(name)
     return True
+
+
+@pytest.mark.asyncio
+async def test_submit_after_cancel_refuses_a_turn_that_still_waits() -> None:
+    """Sending has stopped, so what it waits for may never be sent. Kept, it would hold the end of the run."""
+    coordinator = ReplayBarrierCoordinator(_metadata())
+    coordinator.activate()
+    issued: list[str] = []
+    await coordinator.cancel_pending(notify_refused=True)
+    refused = AsyncMock()
+
+    accepted = await coordinator.submit(_turn("d"), lambda: _record_issue(issued, "d"), on_refused=refused)  # fmt: skip
+
+    assert accepted is False
+    # A subagent's parent is told, or the run would wait for that subagent.
+    refused.assert_awaited_once()
+    assert coordinator.pending_turns("root") == ()
+    # A turn that waits for nothing is the issuer's to refuse, as before.
+    assert await coordinator.submit(_turn("a"), lambda: _record_issue(issued, "a"))
+    assert issued == ["a"]
+
+
+def test_is_ready_follows_the_requests_that_have_ended() -> None:
+    coordinator = ReplayBarrierCoordinator(_metadata())
+    coordinator.activate()
+
+    assert coordinator.is_ready(_turn("a"))
+    assert not coordinator.is_ready(_turn("d"))
+    for name in "abc":
+        coordinator.complete(_credit(name))
+    assert coordinator.is_ready(_turn("d"))

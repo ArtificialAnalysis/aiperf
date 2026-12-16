@@ -19,6 +19,7 @@ from aiperf.common.models.branch import ConversationBranchInfo
 from aiperf.common.models.dataset_models import (
     Conversation,
     RecordedTokens,
+    ReplayTurnReference,
     ThinkTimeSpec,
     Turn,
 )
@@ -41,6 +42,7 @@ from aiperf.dataset.loader._dag_jsonl_helpers import (
     validate_non_terminal_branches,
     validate_pre_session_spawns_disjoint_from_forks,
     validate_system_message_placement,
+    validate_waits,
 )
 from aiperf.dataset.loader._delay_cap import DelayCapTracker
 from aiperf.dataset.loader.base_loader import BaseFileLoader, LoaderProbeData
@@ -147,6 +149,8 @@ class DagJsonlLoader(BaseFileLoader):
         scenario = SCENARIOS.get(
             getattr(self.run and self.run.cfg, "scenario", None) or ""
         )
+        # A loader with no run only reads the file.
+        self._may_wait = self.run is None or bool(scenario and scenario.loop)
         if cap_seconds is None and scenario is not None:
             # The scenario's own cap: a published dataset's config carries none for the loader to read.
             cap_seconds = scenario.inter_turn_delay_cap_seconds
@@ -508,6 +512,10 @@ class DagJsonlLoader(BaseFileLoader):
             extra_body=self._turn_extra(t),
             delay=self._delay_cap_tracker.clamp(t.delay),
             timestamp=t.timestamp,
+            replay_predecessors=[
+                ReplayTurnReference(conversation_id=w.session_id, turn_index=w.turn)
+                for w in t.waits_for
+            ],
         )
 
     def _desugar_forks(self) -> None:
@@ -673,6 +681,7 @@ class DagJsonlLoader(BaseFileLoader):
         validate_system_message_placement(self._conversations, parent_of)
         validate_fork_targets_not_payload_isolated(self._conversations)
         self._stamp_topology(parent_of)
+        validate_waits(self._conversations, allowed=self._may_wait)
 
     def _stamp_topology(self, parent_of: dict[str, tuple[str, int]]) -> None:
         """Stamp parent_conversation_id, run cycle detection, then walk

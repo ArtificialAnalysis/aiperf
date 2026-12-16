@@ -9,12 +9,13 @@ pure-function shape transforms (no loader state) used during desugaring and
 validation.
 """
 
+from graphlib import CycleError, TopologicalSorter
 from typing import Any
 
 from pydantic import ValidationError
 
 from aiperf.common.enums import ConversationBranchMode, ConversationContextMode
-from aiperf.common.models import Conversation
+from aiperf.common.models import Conversation, Turn
 from aiperf.dataset.loader.dag_jsonl_models import DagFork
 
 
@@ -184,6 +185,95 @@ def detect_cycles(conversations: dict[str, Conversation]) -> None:
 
     for sid in conversations:
         dfs(sid)
+
+
+def validate_waits(conversations: dict[str, Conversation], *, allowed: bool) -> None:
+    """Reject a ``waits_for`` that could never be met: the replay would hold the turn until the run ended.
+
+    A request is known to the session tree it is sent in, by its session and turn. So an awaited request has to be one
+    of the same tree, and each subagent of a tree with waits is started once, by the root. The waits, joins and spawns
+    may not form a circle.
+
+    ``allowed`` is False for a run outside the agentperf-v2 scenario. Other timing modes would ignore the waits, and
+    there a session can end early, so that an awaited request is never sent.
+    """
+    waiting = {s for s, c in conversations.items() if any(t.replay_predecessors for t in c.turns)}  # fmt: skip
+    if waiting and not allowed:
+        raise DagLoadError(
+            f"session '{min(waiting)}' has a turn with `waits_for`, which only --scenario agentperf-v2 replays"
+        )
+    children = {
+        sid: [(b, c) for b in conv.branches for c in b.child_conversation_ids]
+        for sid, conv in conversations.items()
+    }
+    spawned = {child for links in children.values() for _, child in links}
+    for root in conversations.keys() - spawned:
+        tree, stack = {root}, [root]
+        while stack:
+            new = {child for _, child in children[stack.pop()]} - tree
+            tree |= new
+            stack.extend(new)
+        if tree & waiting:
+            _validate_subagents_start_once(root, tree, children)
+            _validate_tree_waits(
+                {s: conversations[s] for s in tree}, {s: children[s] for s in tree}
+            )
+
+
+def _recorded_after(awaited: Turn, turn: Turn) -> bool:
+    """A user who starts between the two would count the turn as done, and the request it waited for as still to come."""
+    return None not in (awaited.timestamp, turn.timestamp) and awaited.timestamp > turn.timestamp  # fmt: skip
+
+
+def _validate_subagents_start_once(
+    root: str, tree: set[str], children: dict[str, list[tuple[Any, str]]]
+) -> None:
+    by_a_turn = [c for b, c in children[root] if b.dispatch_timing != "pre"]
+    before = {c for b, c in children[root] if b.dispatch_timing == "pre"}
+    for child in sorted(tree - {root}):
+        if by_a_turn.count(child) != 1 or child in before:
+            raise DagLoadError(
+                f"session '{root}' or one of its subagents has a turn with `waits_for`, so each subagent has to be "
+                f"started once, by a turn of '{root}' itself. '{child}' is not."
+            )
+
+
+def _awaited_requests(
+    tree: dict[str, Conversation], sid: str, idx: int
+) -> list[tuple[str, int]]:
+    """The requests that a turn waits for, each one of the tree's and recorded no later than the turn."""
+    turn = tree[sid].turns[idx]
+    for ref in turn.replay_predecessors:
+        said = f"session '{sid}' turn {idx} waits for turn {ref.turn_index} of '{ref.conversation_id}', which"
+        awaited = tree.get(ref.conversation_id)
+        if awaited is None or ref.turn_index >= len(awaited.turns):
+            raise DagLoadError(f"{said} is not a request of its session tree")
+        if _recorded_after(awaited.turns[ref.turn_index], turn):
+            raise DagLoadError(f"{said} was recorded after it")
+    return [(ref.conversation_id, ref.turn_index) for ref in turn.replay_predecessors]
+
+
+def _validate_tree_waits(
+    tree: dict[str, Conversation], children: dict[str, list[tuple[Any, str]]]
+) -> None:
+    order: TopologicalSorter[tuple[str, int]] = TopologicalSorter()
+    for sid, conv in tree.items():
+        for idx, turn in enumerate(conv.turns):
+            if idx:
+                order.add((sid, idx), (sid, idx - 1))
+            for awaited in _awaited_requests(tree, sid, idx):
+                order.add((sid, idx), awaited)
+            joined = {p.branch_id for p in turn.prerequisites}
+            for branch, child in children[sid]:
+                if branch.branch_id in turn.branch_ids:
+                    order.add((child, 0), (sid, idx))
+                if branch.branch_id in joined:
+                    order.add((sid, idx), (child, len(tree[child].turns) - 1))
+    try:
+        order.prepare()
+    except CycleError as e:
+        path = " -> ".join(f"'{sid}' turn {idx}" for sid, idx in e.args[1])
+        raise DagLoadError(f"turns wait for each other in a circle: {path}") from e
 
 
 def validate_fork_targets_not_payload_isolated(

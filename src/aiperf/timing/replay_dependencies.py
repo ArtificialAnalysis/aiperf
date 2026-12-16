@@ -169,6 +169,7 @@ class ReplayBarrierCoordinator:
         self._dispatch_tasks: set[asyncio.Task] = set()
         self._active = False
         self._releases_paused = False
+        self._cancelled = False
 
     def activate(self) -> None:
         """Enable barriers after baseline cache priming completes."""
@@ -209,6 +210,11 @@ class ReplayBarrierCoordinator:
         key = ReplayTurnKey(turn.conversation_id, turn.turn_index)
         if self._ready(state, key) and not self._releases_paused:
             return await issue()
+        if self._cancelled:
+            # Sending has stopped, so what this turn waits for may never be sent.
+            if on_refused is not None:
+                await on_refused()
+            return False
         if key in state.pending:
             raise RuntimeError(
                 f"Duplicate deferred replay dispatch for root={root_id!r}, turn={key!r}"
@@ -217,6 +223,14 @@ class ReplayBarrierCoordinator:
             turn=turn, issue=issue, on_refused=on_refused
         )
         return True
+
+    def is_ready(self, turn: TurnToSend) -> bool:
+        """Whether every request that this turn waits for has ended."""
+        state = self._roots.get(turn.effective_root_correlation_id)
+        key = ReplayTurnKey(turn.conversation_id, turn.turn_index)
+        if state is None:
+            return not self._predecessors.get(key)
+        return self._ready(state, key)
 
     def complete(self, credit: Credit) -> None:
         """Record any terminal request outcome and release newly ready work."""
@@ -309,6 +323,7 @@ class ReplayBarrierCoordinator:
 
     async def cancel_pending(self, *, notify_refused: bool) -> None:
         """Cancel retained dispatches during phase teardown."""
+        self._cancelled = True
         callbacks = []
         for state in self._roots.values():
             if notify_refused:
@@ -366,6 +381,10 @@ class ReplayIssueGate:
     @property
     def enabled(self) -> bool:
         return self._coordinator is not None
+
+    def is_ready(self, turn: TurnToSend) -> bool:
+        """Whether every request that this turn waits for has ended."""
+        return self._coordinator is None or self._coordinator.is_ready(turn)
 
     def set_child_refused(self, callback: Callable[[str], Awaitable[None]]) -> None:
         self._child_refused = callback
