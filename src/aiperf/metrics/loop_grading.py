@@ -9,7 +9,7 @@ same checks with the same code. Each check's levels come from the model's settin
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -660,11 +660,13 @@ def score_export(
     *,
     declared: Iterable[str] = (),
     telemetry_file: Path | None = None,
+    serving_gpus: Collection[str] = (),
 ) -> LoopScore:
     """A run's figures and checks, from its profile_export.jsonl and the loop_run in its results file.
 
     ``declared`` is what the run declared its server unable to report, with --server-cannot-report.
-    ``telemetry_file`` is the run's gpu_telemetry_export.jsonl, which its power is worked out from.
+    ``telemetry_file`` is the run's gpu_telemetry_export.jsonl, which its power is worked out from, and ``serving_gpus``
+    the GPUs that served the model: with none named there is no throughput per megawatt.
 
     ``loop_run`` is None for a run that exported none. ``levels`` are the model's; left out, the checks use the
     levels the client ships with. A run in which no request ended wrote no profile_export.jsonl, and is graded
@@ -686,6 +688,7 @@ def score_export(
             loop_run,
             throughput,
             first_request_ns=min((row.start_ns for row in rows), default=None),
+            serving_gpus=serving_gpus,
         )
     return LoopScore(
         request_rows=len(rows),

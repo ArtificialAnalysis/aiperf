@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
-from cyclopts import App
+from cyclopts import App, Parameter
 
 if TYPE_CHECKING:
     from aiperf.common.models.export_models import JsonExportData
@@ -30,6 +30,16 @@ def _run_model(results: JsonExportData) -> str | None:
         datasets = results.input_config.model_dump().get("datasets") or [{}]
         subset = datasets[0].get("hf_subset")
     return subset.split("/")[0] if subset else None
+
+
+def _named_gpus(results: JsonExportData) -> list[str]:
+    """The GPUs the run named as serving the model."""
+    throughput = results.window_throughput
+    power = throughput and throughput.power
+    if power is None or not power.gpus_named:
+        return []
+    named = [gpu.gpu_uuid for gpu in power.gpus] + power.gpus_without_readings
+    return list(dict.fromkeys(named))
 
 
 def _no_count_of_requests() -> RunCheck:
@@ -158,6 +168,9 @@ def grade(
     *,
     profile_export_prefix: str | None = None,
     model: str | None = None,
+    serving_gpus: Annotated[
+        list[str] | None, Parameter(consume_multiple=True, negative=())
+    ] = None,
 ) -> None:
     """Grade a run again from the files it exported.
 
@@ -178,6 +191,8 @@ def grade(
         profile_export_prefix: The run's --profile-export-prefix, if it set one.
         model: The model whose levels grade the run, such as kimi-k3.1-pro. Needed for a run made from a file of
             your own, whose results do not name the dataset's model.
+        serving_gpus: The GPUs that served the model: UUIDs, or files that list them one to a line. Left out, the ones
+            the run named. The saved file holds every GPU the run read, so they can be named afterwards.
     """
     import orjson
 
@@ -185,6 +200,7 @@ def grade(
     from aiperf.common.scenario.model_settings import scenario_model_settings
     from aiperf.common.scenario.registry import SCENARIOS
     from aiperf.config.artifacts import ArtifactsConfig
+    from aiperf.config.gpu_telemetry import read_gpu_list
     from aiperf.metrics.loop_grading import (
         CHECK_THAT_READS,
         levels_for,
@@ -216,12 +232,17 @@ def grade(
         levels = without_requiring(levels, CHECK_THAT_READS)
     declared = metadata.get("server_cannot_report") or ()
     try:
+        gpus = read_gpu_list(serving_gpus) if serving_gpus else _named_gpus(results)
+    except ValueError as e:
+        sys.exit(f"Could not use --serving-gpus: {e}")
+    try:
         score = score_export(
             requests_file,
             results.loop_run,
             levels,
             declared=declared,
             telemetry_file=artifacts.profile_export_gpu_telemetry_jsonl_file,
+            serving_gpus=gpus,
         )
     except (orjson.JSONDecodeError, KeyError, TypeError, ValueError) as e:
         sys.exit(f"Could not read {requests_file} as a run's per-request file: {e!r}")

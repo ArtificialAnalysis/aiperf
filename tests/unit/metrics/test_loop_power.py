@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import orjson
+import pytest
 from pytest import approx
 
 from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
@@ -41,6 +42,7 @@ def power_of(
     tmp_path: Path,
     *lines: list[bytes],
     skipped_s: float = 0.0,
+    serving: list[str] | None = None,
 ) -> RunPower:
     """The power of a run that did 100 tokens/s over an hour of measuring, plus ``skipped_s``."""
     file = tmp_path / "gpu_telemetry_export.jsonl"
@@ -59,6 +61,7 @@ def power_of(
         LoopRun(lanes=1, window=window),
         throughput,
         first_request_ns=FIRST_REQUEST_S * S,
+        serving_gpus=["GPU-a"] if serving is None else serving,
     )
 
 
@@ -120,6 +123,45 @@ def test_run_power_gpu_read_at_two_addresses_counts_once(tmp_path: Path) -> None
 
     assert [gpu.gpu_uuid for gpu in power.gpus] == ["GPU-a"]
     assert power.mean_power_w == 800
+
+
+def test_run_power_counts_only_the_gpus_named_on_every_node(tmp_path: Path) -> None:
+    power = power_of(
+        tmp_path,
+        served("GPU-a", hostname="node1"),
+        served("GPU-idle", busy=200, hostname="node1"),
+        served("GPU-b", busy=700, hostname="node2"),
+        serving=["GPU-a", "GPU-b"],
+    )
+
+    assert power.gpus_named
+    assert [(gpu.hostname, gpu.window_w) for gpu in power.gpus] == [("node1", 800), ("node2", 700)]  # fmt: skip
+    assert power.mean_power_w == 1_500
+    assert power.gpus_left_out == ["GPU-idle"]
+
+
+def test_run_power_none_named_gives_no_figure_and_lists_them(tmp_path: Path) -> None:
+    power = power_of(tmp_path, served("GPU-a"), served("GPU-idle", busy=200), serving=[])  # fmt: skip
+
+    assert not power.gpus_named
+    assert power.tokens_per_second_per_megawatt is power.window_power_w is None
+    assert "--serving-gpus" in power.no_figure_because
+    assert {gpu.gpu_uuid: gpu.window_w for gpu in power.gpus} == {"GPU-a": 800, "GPU-idle": 200}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [[], [reading(at, "GPU-b", None) for at in range(940, 5_600, 30)]],
+    ids=["never-read", "reports-no-power"],
+)
+def test_run_power_serving_gpu_with_no_reading_is_named(
+    tmp_path: Path, lines: list[bytes]
+) -> None:
+    power = power_of(tmp_path, served("GPU-a"), lines, serving=["GPU-a", "GPU-b"])
+
+    assert power.gpus_without_readings == ["GPU-b"]
+    assert power.tokens_per_second_per_megawatt is None
+    assert "GPU-b" in power.no_figure_because
 
 
 def test_run_power_skipped_pauses_draw_idle_power(tmp_path: Path) -> None:

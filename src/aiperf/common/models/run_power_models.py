@@ -61,6 +61,20 @@ class RunPower(AIPerfBaseModel):
         default=None,
         description="Why there is no throughput per megawatt. None when there is.",
     )
+    gpus_named: bool = Field(
+        default=False,
+        description="Whether the run named the GPUs that serve the model (--serving-gpus). If not, there is no figure, "
+        "and gpus lists every GPU that was read.",
+    )
     gpus: list[GpuPower] = Field(
-        default_factory=list, description="Each GPU counted, once, by its UUID."
+        default_factory=list,
+        description="Each GPU named as serving, once, by its UUID, or every one that was read when none was named.",
+    )
+    gpus_left_out: list[str] = Field(
+        default_factory=list,
+        description="UUIDs of GPUs that were read and are not among the ones named as serving.",
+    )
+    gpus_without_readings: list[str] = Field(
+        default_factory=list,
+        description="UUIDs of GPUs named as serving that gave no power reading in the measuring window.",
     )

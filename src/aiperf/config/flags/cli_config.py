@@ -3111,6 +3111,21 @@ class CLIConfig(BaseConfig):
         ),
     ] = None
 
+    serving_gpus: Annotated[
+        list[str] | None,
+        Field(
+            description="The GPUs that serve the model, on every node: their UUIDs, or files that list them one to a line. "
+            "Only these count in the run's power, each once. A scenario that gives throughput per megawatt gives none "
+            "without them; elsewhere every GPU that is read counts when none is named.",
+        ),
+        BeforeValidator(parse_str_or_list),
+        CLIParameter(
+            name=("--serving-gpus",),
+            consume_multiple=True,
+            group=Groups.GPU_TELEMETRY,
+        ),
+    ] = None
+
     no_gpu_telemetry: Annotated[
         bool,
         Field(

@@ -102,6 +102,7 @@ _ROUTED_OUTSIDE_SECTIONS: frozenset[str] = frozenset(
         # telemetry collectors already wired into build_cli_overrides
         "gpu_telemetry",
         "no_gpu_telemetry",
+        "serving_gpus",
         "server_metrics",
         "no_server_metrics",
         "server_metrics_formats",

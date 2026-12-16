@@ -423,11 +423,13 @@ class GPUTelemetryAccumulator(BaseMetricsProcessor):
         """Yield (gpu_uuid, gpu_data) for GPUs whose metadata.platform matches.
 
         A GPU may be read at two addresses, such as localhost and the node's name. The caller adds it to ``counted``
-        once it has a value from one, and the other is then left out.
+        once it has a value from one, and the other is then left out. When the run named the GPUs that serve the model
+        (--serving-gpus), the others are left out too.
         """
+        serving = self.run.cfg.gpu_telemetry.serving_gpus
         for gpu_data_dict in self._hierarchy.telemetry_source_endpoints.values():
             for gpu_uuid, gpu_data in gpu_data_dict.items():
-                if gpu_uuid in counted:
+                if gpu_uuid in counted or (serving and gpu_uuid not in serving):
                     continue
                 if gpu_data.metadata.platform == platform:
                     yield gpu_uuid, gpu_data

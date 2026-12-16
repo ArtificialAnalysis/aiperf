@@ -57,7 +57,7 @@ The run writes its files to `results/$model-c$users/`:
 | `profile_export.jsonl` | One row per request. |
 | `logs/aiperf.log` | The log. The `Loop:` lines quoted on this page are here. They are on the screen too only when aiperf shows no dashboard, as in a batch job or with its output sent to a file. |
 | `inputs.json` | Every request body as built from the dataset: about 580 MB for DeepSeek. The run's own mark at the head of each conversation is added as a request is sent, so it is not in this file. |
-| `gpu_telemetry_export.jsonl` | Readings of every GPU the machine's exporter reports, when it has one. With another server on the same machine, that server's GPUs are in it too: nothing in the file says which GPUs served the run, so say which when you give a power figure. A reading is only as fresh as the exporter makes it: one that renews its values every 30 seconds, as on one of the systems here, cannot show a stall of 10. |
+| `gpu_telemetry_export.jsonl` | Readings of every GPU the machine's exporter reports, when it has one. With another server on the same machine, that server's GPUs are in it too. A reading is only as fresh as the exporter makes it: one that renews its values every 30 seconds, as on one of the systems here, cannot show a stall of 10. |
 
 While it runs, aiperf also keeps a copy of the dataset in the system's temporary folder, of about the same size.
 
@@ -216,6 +216,18 @@ a request, 1,800 seconds by default on vllm-router: raise it above `--request-ti
 sends a failed request again hides the failure: the client then has a success with a long wait for its first token,
 and the server counts more errors than the client has failed requests.
 
+Name the GPUs that serve the model, so that the run's power counts them and no others. An exporter reports every GPU of
+its node, idle ones and other people's included. On each node that serves, with the model loaded, add its GPUs to one
+file:
+
+```bash
+nvidia-smi --query-compute-apps=gpu_uuid --format=csv,noheader | sort -u >> gpus.txt
+```
+
+That lists every GPU with work on it. On a node that others use too, `nvidia-smi
+--query-compute-apps=gpu_uuid,pid,process_name --format=csv` shows what runs on each: take out the ones that are not
+your server's. Then pass the file with `--serving-gpus gpus.txt`.
+
 Your server must reason as the recording did, or replies come out much shorter: if it needs another switch to think,
 pass it with `--extra-inputs`. For DeepSeek V4.1 Flash on SGLang that is
 `--extra-inputs '{"chat_template_kwargs": {"thinking": true, "reasoning_effort": "max"}}'`. One SGLang build
@@ -333,6 +345,9 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
 - `window_throughput.power` in `profile_export_aiperf.json` is the GPUs' power and `tokens_per_second_per_megawatt`, the throughput for
   each megawatt. It is the mean over the measuring window, so the start of the run is not in it, worked out from
   `gpu_telemetry_export.jsonl`. `gpus` gives each GPU's own.
+  - It counts the GPUs named with `--serving-gpus`, and with none named there is no throughput per megawatt: idle GPUs
+    would make it too low, and a node that was not read too high. `aiperf grade <artifact dir> --serving-gpus gpus.txt`
+    names them afterwards.
   - With few users the run skips the pauses in which no request is in flight, and its throughput counts them as if it
     had waited. So does its power: the GPUs are taken to have drawn their idle power for that time
     (`idle_power_w`). `mean_power_w` is over both.

@@ -6,7 +6,7 @@ from typing import Any
 import orjson
 import pytest
 
-from aiperf.cli_commands.grade import grade
+from aiperf.cli_commands.grade import app, grade
 from aiperf.common.enums import RunCheckStatus
 from aiperf.common.models.export_models import JsonExportData
 from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
@@ -103,7 +103,7 @@ def test_grade_run_whose_server_metrics_were_unreachable_is_flagged_for_it(
     assert verdict["submission_valid"] is True
 
 
-def test_grade_works_the_power_out_again(
+def test_grade_works_the_power_out_again_and_lets_the_serving_gpus_be_named(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     window = MeasuringWindow(start_ns=10 * S, end_ns=12 * S, ended_by="slices")
@@ -125,8 +125,26 @@ def test_grade_works_the_power_out_again(
     )
 
     grade(tmp_path)
+    unnamed = graded(capsys)["window_throughput"]["power"]
+    (tmp_path / "gpus.txt").write_text("GPU-a\n")
+    grade(tmp_path, serving_gpus=[str(tmp_path / "gpus.txt")])
+    named = graded(capsys)["window_throughput"]["power"]
 
-    assert graded(capsys)["window_throughput"]["power"]["mean_power_w"] == 1_000
+    assert (unnamed["gpus_named"], unnamed["mean_power_w"]) == (False, None)
+    assert (named["gpus_named"], named["mean_power_w"]) == (True, 800)
+
+
+def test_grade_takes_several_gpus_after_one_option() -> None:
+    _, bound, _ = app.parse_args(["run", "--serving-gpus", "GPU-a", "GPU-b"])
+
+    assert bound.arguments["serving_gpus"] == ["GPU-a", "GPU-b"]
+
+
+def test_grade_with_a_gpu_list_that_is_not_there_says_so(tmp_path: Path) -> None:
+    write_run(tmp_path, [], [], rows=orjson.dumps(REPLY) + b"\n")
+
+    with pytest.raises(SystemExit, match="Could not use --serving-gpus: 'gpu.txt'"):
+        grade(tmp_path, serving_gpus=["gpu.txt"])
 
 
 def test_grade_with_a_power_file_it_cannot_use_still_grades_the_run(

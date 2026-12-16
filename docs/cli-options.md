@@ -421,6 +421,10 @@ The run's --profile-export-prefix, if it set one.
 
 The model whose levels grade the run, such as kimi-k3.1-pro. Needed for a run made from a file of your own, whose results do not name the dataset's model.
 
+### `--serving-gpus` `<list>`
+
+The GPUs that served the model: UUIDs, or files that list them one to a line. Left out, the ones the run named. The saved file holds every GPU the run read, so they can be named afterwards.
+
 <hr/>
 
 ## `aiperf kube init`
@@ -1587,6 +1591,10 @@ Seconds between TCP-handshake RTT probes during profiling (default: 1.0s). Only 
 #### `--gpu-telemetry` `<list>`
 
 Enable GPU telemetry console display and optionally specify: (1) 'pynvml' or 'amdsmi' to use a local GPU library instead of DCGM HTTP endpoints, (2) 'dashboard' for realtime dashboard mode, (3) custom DCGM exporter URLs (e.g., http://node1:9401/metrics), (4) custom metrics CSV file (e.g., custom_gpu_metrics.csv). Default: DCGM mode with localhost:9400 and localhost:9401 endpoints. Examples: --gpu-telemetry pynvml | --gpu-telemetry amdsmi | --gpu-telemetry dashboard node1:9400.
+
+#### `--serving-gpus` `<list>`
+
+The GPUs that serve the model, on every node: their UUIDs, or files that list them one to a line. Only these count in the run's power, each once. A scenario that gives throughput per megawatt gives none without them; elsewhere every GPU that is read counts when none is named.
 
 #### `--no-gpu-telemetry`
 
@@ -3185,6 +3193,10 @@ Seconds between TCP-handshake RTT probes during profiling (default: 1.0s). Only 
 
 Enable GPU telemetry console display and optionally specify: (1) 'pynvml' or 'amdsmi' to use a local GPU library instead of DCGM HTTP endpoints, (2) 'dashboard' for realtime dashboard mode, (3) custom DCGM exporter URLs (e.g., http://node1:9401/metrics), (4) custom metrics CSV file (e.g., custom_gpu_metrics.csv). Default: DCGM mode with localhost:9400 and localhost:9401 endpoints. Examples: --gpu-telemetry pynvml | --gpu-telemetry amdsmi | --gpu-telemetry dashboard node1:9400.
 
+#### `--serving-gpus` `<list>`
+
+The GPUs that serve the model, on every node: their UUIDs, or files that list them one to a line. Only these count in the run's power, each once. A scenario that gives throughput per megawatt gives none without them; elsewhere every GPU that is read counts when none is named.
+
 #### `--no-gpu-telemetry`
 
 Disable GPU telemetry collection entirely.
@@ -4776,6 +4788,10 @@ Seconds between TCP-handshake RTT probes during profiling (default: 1.0s). Only 
 #### `--gpu-telemetry` `<list>`
 
 Enable GPU telemetry console display and optionally specify: (1) 'pynvml' or 'amdsmi' to use a local GPU library instead of DCGM HTTP endpoints, (2) 'dashboard' for realtime dashboard mode, (3) custom DCGM exporter URLs (e.g., http://node1:9401/metrics), (4) custom metrics CSV file (e.g., custom_gpu_metrics.csv). Default: DCGM mode with localhost:9400 and localhost:9401 endpoints. Examples: --gpu-telemetry pynvml | --gpu-telemetry amdsmi | --gpu-telemetry dashboard node1:9400.
+
+#### `--serving-gpus` `<list>`
+
+The GPUs that serve the model, on every node: their UUIDs, or files that list them one to a line. Only these count in the run's power, each once. A scenario that gives throughput per megawatt gives none without them; elsewhere every GPU that is read counts when none is named.
 
 #### `--no-gpu-telemetry`
 
@@ -6875,6 +6891,10 @@ Seconds between TCP-handshake RTT probes during profiling (default: 1.0s). Only 
 #### `--gpu-telemetry` `<list>`
 
 Enable GPU telemetry console display and optionally specify: (1) 'pynvml' or 'amdsmi' to use a local GPU library instead of DCGM HTTP endpoints, (2) 'dashboard' for realtime dashboard mode, (3) custom DCGM exporter URLs (e.g., http://node1:9401/metrics), (4) custom metrics CSV file (e.g., custom_gpu_metrics.csv). Default: DCGM mode with localhost:9400 and localhost:9401 endpoints. Examples: --gpu-telemetry pynvml | --gpu-telemetry amdsmi | --gpu-telemetry dashboard node1:9400.
+
+#### `--serving-gpus` `<list>`
+
+The GPUs that serve the model, on every node: their UUIDs, or files that list them one to a line. Only these count in the run's power, each once. A scenario that gives throughput per megawatt gives none without them; elsewhere every GPU that is read counts when none is named.
 
 #### `--no-gpu-telemetry`
 

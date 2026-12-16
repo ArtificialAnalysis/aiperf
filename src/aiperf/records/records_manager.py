@@ -2372,6 +2372,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 levels,
                 declared=self.run.cfg.server_cannot_report,
                 telemetry_file=self._telemetry_file(),
+                serving_gpus=self.run.cfg.gpu_telemetry.serving_gpus,
             )
         except Exception as e:  # noqa: BLE001 - a run that cannot be graded must still write its results
             self._not_graded_because = f"the per-request file could not be read as written ({e!r})"  # fmt: skip

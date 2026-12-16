@@ -127,7 +127,7 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         if power is not None and power.tokens_per_second_per_megawatt is not None:
             lines.append(
                 f"Throughput per megawatt: {power.tokens_per_second_per_megawatt:,.0f} tokens/s, at a mean of "
-                f"{power.mean_power_w:,.0f} W over {len(power.gpus)} GPUs."
+                f"{power.mean_power_w:,.0f} W over {len(power.gpus)} GPUs named as serving."
             )
         elif power is not None and power.no_figure_because:
             lines.append(f"No throughput per megawatt. {power.no_figure_because}")

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -141,25 +141,40 @@ def run_power(
     throughput: WindowThroughput | None,
     *,
     first_request_ns: int | None = None,
+    serving_gpus: Collection[str] = (),
 ) -> RunPower | None:
     """The run's power and its throughput per megawatt. None when measuring never started, or no power was read.
 
     ``first_request_ns`` is when the run sent its first request: the readings before it are of idle GPUs.
+    ``serving_gpus`` are the UUIDs the run named with --serving-gpus. With none named there is no figure: idle GPUs among
+    the ones that were read would make it too low, and a node that was not read too high.
 
     Power is no part of the verdict, so nothing in its file may leave the run ungraded: a fault here is the reason there
     is no figure.
     """
     try:
-        return _run_power(telemetry_file, loop_run, throughput, first_request_ns)
+        return _run_power(
+            telemetry_file,
+            loop_run,
+            throughput,
+            first_request_ns=first_request_ns,
+            serving_gpus=serving_gpus,
+        )
     except Exception as e:  # noqa: BLE001 - see above
-        return RunPower(no_figure_because=f"The power could not be worked out: {e!r}.")
+        return RunPower(
+            gpus_named=bool(serving_gpus),
+            gpus_without_readings=list(serving_gpus),
+            no_figure_because=f"The power could not be worked out: {e!r}.",
+        )
 
 
 def _run_power(
     telemetry_file: Path | None,
     loop_run: LoopRun | None,
     throughput: WindowThroughput | None,
+    *,
     first_request_ns: int | None,
+    serving_gpus: Collection[str],
 ) -> RunPower | None:
     if loop_run is None or loop_run.window is None or throughput is None:
         return None
@@ -169,12 +184,19 @@ def _run_power(
     gpus = [
         _gpu_power(uuid, gpu, loop_run.window, first_request_ns)
         for uuid, gpu in read.items()
+        if not serving_gpus or uuid in serving_gpus
     ]
     gpus.sort(key=lambda gpu: (gpu.hostname or "", gpu.gpu_index))
+    unread = [uuid for uuid in serving_gpus if uuid not in read]
+    unread += [gpu.gpu_uuid for gpu in gpus if gpu.window_w is None]
+    known = bool(serving_gpus) and not unread
     power = RunPower(
-        window_power_w=_all_of(gpu.window_w for gpu in gpus),
-        idle_power_w=_all_of(gpu.idle_w for gpu in gpus),
+        window_power_w=_all_of(gpu.window_w for gpu in gpus) if known else None,
+        idle_power_w=_all_of(gpu.idle_w for gpu in gpus) if known else None,
+        gpus_named=bool(serving_gpus),
         gpus=gpus,
+        gpus_left_out=sorted(read.keys() - {gpu.gpu_uuid for gpu in gpus}),
+        gpus_without_readings=unread,
     )
     return _with_figures(power, throughput)
 
@@ -186,8 +208,10 @@ def _with_figures(power: RunPower, throughput: WindowThroughput) -> RunPower:
     if idle_w is None and skipped_s <= LITTLE_SKIPPED * throughput.window_s:
         idle_w = power.window_power_w
     why_not = None
-    if power.window_power_w is None:
-        why_not = "A GPU gave no power reading in the measuring window."
+    if not power.gpus_named:
+        why_not = "The run did not name the GPUs that serve the model. Name them with --serving-gpus, which `aiperf grade` takes too."
+    elif power.gpus_without_readings:
+        why_not = f"These GPUs gave no power reading in the measuring window: {', '.join(power.gpus_without_readings)}."
     elif idle_w is None:
         why_not = f"The run skipped {skipped_s:,.0f} s of pauses, and the GPUs' idle power was not read before its first request."
     if why_not is not None:

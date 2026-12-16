@@ -137,3 +137,14 @@ class TestGpusCounted:
             await accumulator.process_record(record)
 
         assert accumulator.total_power_watts(0, 10_000) == (100.0, 1)
+
+    @pytest.mark.asyncio
+    async def test_only_the_serving_gpus_count_when_the_run_names_them(
+        self, accumulator: GPUTelemetryAccumulator
+    ) -> None:
+        accumulator.run.cfg.gpu_telemetry.serving_gpus = ["GPU-a"]
+        for gpu in ("GPU-a", "GPU-idle"):
+            record = make_telemetry_record(timestamp_ns=5_000, gpu_uuid=gpu)
+            await accumulator.process_record(record)
+
+        assert accumulator.total_power_watts(0, 10_000) == (100.0, 1)
