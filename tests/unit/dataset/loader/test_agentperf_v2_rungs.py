@@ -59,7 +59,7 @@ def test_find_rung_user_count_in_a_rung_gives_its_hours_requests_and_commit(
         pytest.param(5000, 21.3, 5518, id="above-the-largest-point-replays-the-whole-set"),
     ],
 )  # fmt: skip
-def test_find_rung_user_count_that_is_no_point_replays_the_rung_of_the_next_one_up(
+def test_find_rung_user_count_that_is_no_point_replays_the_next_rung_up_or_the_last(
     hub: MagicMock, users: int, hours: float, requests: int
 ) -> None:
     rung = make_loader(users=users)._find_rung()

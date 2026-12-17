@@ -130,18 +130,10 @@ class AgentPerfV2Loader:
             ) from e
         try:
             rungs = orjson.loads(path.read_bytes())["rungs"]
-            by_point = sorted(
-                ((point, rung) for rung in rungs for point in rung["points"]),
-                key=lambda listed: listed[0],
-            )
-            # A count between two points replays the next point's rung: sized for more users, so no slice is shorter.
-            rung = next((r for point, r in by_point if users <= point), by_point[-1][1])
-            return (
-                _cache_revision(path, rungs_file),
-                rung["hours"],
-                rung["requests"],
-            )
-        except (IndexError, KeyError, TypeError, orjson.JSONDecodeError) as e:
+            by_point = {point: rung for rung in rungs for point in rung["points"]}
+            rung = by_point[min((p for p in by_point if p >= users), default=max(by_point))]  # fmt: skip
+            return _cache_revision(path, rungs_file), rung["hours"], rung["requests"]
+        except (KeyError, TypeError, ValueError) as e:
             raise DatasetLoaderError(
                 f"{rungs_file} of {self.hf_dataset_name} is not a list of rungs with points, hours and requests: "
                 f"{e!r}"

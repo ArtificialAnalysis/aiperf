@@ -132,6 +132,12 @@ class LoopRules(AIPerfBaseModel):
         "set_hours and longest_pass_seconds then play no part.",
     )
 
+    def measures_for_a_set_time(self, users: int) -> bool:
+        """Whether a run of this many users is measured for a set time, not to the end of every slice."""
+        return self.measure_for_seconds is not None and users >= (
+            self.measure_for_from_users or 0
+        )
+
     def for_run(
         self,
         *,
