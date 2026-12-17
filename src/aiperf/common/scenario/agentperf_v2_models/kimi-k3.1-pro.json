@@ -23,12 +23,14 @@
     },
     "replies_at_cap": {
       "invalid_above": 0.5,
-      "min_count": 3
+      "min_count": 3,
+      "field_required": true
     },
     "time_after_last_content": {},
     "prompt_vs_recorded": {
       "invalid_below": -1,
-      "invalid_above": 1
+      "invalid_above": 1,
+      "field_required": true
     },
     "failed_requests": {
       "invalid_above": 1

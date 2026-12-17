@@ -494,6 +494,28 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
         except (TimeoutError, aiohttp.ClientError):
             return False
 
+    async def read_page(self) -> str | None:
+        """The endpoint's page as it is now; None when it does not answer. Makes its own session, as it is read
+        before collection starts."""
+        timeout = aiohttp.ClientTimeout(total=self._reachability_timeout)
+        connector = _resolve_create_tcp_connector()()
+        try:
+            async with (
+                aiohttp.ClientSession(
+                    connector=connector,
+                    timeout=timeout,
+                    trust_env=AioHttpDefaults.TRUST_ENV,
+                ) as session,
+                session.get(self._endpoint_url) as response,
+            ):
+                if response.status != 200:
+                    return None
+                return await response.text(errors="replace")
+        except (TimeoutError, aiohttp.ClientError):
+            return None
+        finally:
+            await connector.close()
+
     @background_task(immediate=True, interval=lambda self: self.collection_interval)
     async def _collect_metrics_loop(self) -> None:
         """Background task for collecting metrics at regular intervals.

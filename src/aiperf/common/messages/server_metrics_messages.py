@@ -32,6 +32,16 @@ class ServerMetricsStatusMessage(BaseServiceMessage):
         default_factory=list,
         description="List of Prometheus endpoint URLs that were reachable and will provide data",
     )
+    engine_metrics_found: bool = Field(
+        default=False,
+        description="Whether a reachable endpoint gave a metric of the serving engine itself, not only a router's or "
+        "a front end's. Only looked for when the run's scenario asks",
+    )
+    unanswered: list[str] = Field(
+        default_factory=list,
+        description="Endpoints that had to answer and did not: those given with --server-metrics, or, with none "
+        "given, each inference URL's own",
+    )
 
 
 class ProcessServerMetricsResultMessage(BaseServiceMessage):

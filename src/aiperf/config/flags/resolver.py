@@ -575,6 +575,8 @@ def _apply_scenario_overrides(out: dict[str, Any], cli: CLIConfig) -> None:
         out["scenario"] = cli.scenario
     if "unsafe_override" in set_fields:
         out["unsafe_override"] = cli.unsafe_override
+    if "server_cannot_report" in set_fields:
+        out["server_cannot_report"] = cli.server_cannot_report or []
 
 
 def _apply_optional_section(

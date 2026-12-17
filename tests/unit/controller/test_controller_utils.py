@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 from rich.console import Console
 
+from aiperf.common.exceptions import HookError, LifecycleOperationError
 from aiperf.common.models import ErrorDetails, ExitErrorInfo
 from aiperf.controller.controller_utils import (
     _group_errors_by_details,
@@ -249,6 +250,21 @@ class TestPrintExitErrorsDeduplication:
         # Service grouping: should show all affected services
         assert "3 services: service1, service2, service3" in result
         assert "Configure Profiling" in result
+
+    def test_error_that_stopped_the_start_is_printed_once_with_its_flags_whole(self):
+        """A failed start lists the failure itself, and the start that it failed."""
+        reason = ValueError("The server's metrics are off. " + "Leave out --no-server-metrics. " * 4)  # fmt: skip
+        failed = LifecycleOperationError(operation="Read", original_exception=reason, lifecycle_id="c")  # fmt: skip
+        hook = HookError("SystemController", "_start_services", failed)
+        hook.__cause__ = failed
+        errors = [ExitErrorInfo.from_lifecycle_operation_error(failed)]
+        errors.append(ExitErrorInfo(error_details=ErrorDetails.from_exception(hook), operation="Starting"))  # fmt: skip
+        console, output = _create_test_console_output(width=80)
+
+        print_exit_errors(errors, console)
+
+        assert output.getvalue().count("Operation:") == 1
+        assert output.getvalue().count("--no-server-metrics") == 4
 
     def test_mixed_duplicate_and_unique_errors(self):
         """Test correct handling of both duplicate and unique errors."""

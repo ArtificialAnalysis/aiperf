@@ -14,6 +14,7 @@ from aiperf.common.models.run_check_models import CheckLevels, RunCheck
 from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
 from aiperf.common.scenario.model_settings import ModelSettings, load_model_settings
 from aiperf.metrics.loop_grading import (
+    CHECK_THAT_READS,
     DEFAULT_LEVELS,
     check_completion_in_slices,
     check_completion_in_window,
@@ -30,6 +31,7 @@ from aiperf.metrics.loop_grading import (
     request_checks,
     score_export,
     slice_checks,
+    without_requiring,
 )
 from aiperf.metrics.loop_scoring import (
     RequestRow,
@@ -526,8 +528,35 @@ def test_request_checks_long_waits_sent_before_measuring_are_counted_and_no_flag
     assert says is None or says in check.detail
 
 
+MODELS = ("deepseek-v4.1-flash-1017", "ergo", "kimi-k3.1-pro")
+
+
 def model_levels(model: str = "kimi-k3.1-pro") -> dict[str, CheckLevels]:
     return levels_for(load_model_settings(AGENTPERF_V2.model_settings_dir, model))
+
+
+@pytest.mark.parametrize("model", MODELS)
+@pytest.mark.parametrize(
+    ("left_out", "check_name"),
+    [
+        param("prompt_tokens", "prompt_vs_recorded", id="prompt-tokens"),
+        param("finish_reason", "replies_at_cap", id="finish-reasons"),
+    ],
+)  # fmt: skip
+def test_request_checks_field_the_server_leaves_out_fails_the_run_on_every_model(
+    model: str, left_out: str, check_name: str
+) -> None:
+    whole = {"prompt_tokens": 10_000, "finish_reason": "tool_calls"}
+
+    def status(fields: dict[str, object], levels: dict[str, CheckLevels]) -> RunCheckStatus:  # fmt: skip
+        rows = [reply(recorded_input=10_000, **fields) for _ in range(10)]
+        checks = request_checks(rows, None, levels, waits=None)
+        return next(check.status for check in checks if check.name == check_name)
+
+    levels = model_levels(model)
+    assert status(whole, levels) == OK
+    assert status(whole | {left_out: None}, levels) == FAIL
+    assert status(whole | {left_out: None}, without_requiring(levels, CHECK_THAT_READS)) == NOT_REPORTED  # fmt: skip
 
 
 def capped_replies(cut: int, reason: str | None, of: int = 10_000) -> list[RequestRow]:
@@ -550,6 +579,12 @@ def test_check_replies_at_cap_leaving_out_the_reason_does_not_hide_the_replies_i
     check = check_replies_at_cap(capped_replies(50, reason), levels)
 
     assert status_and_value(check) == (FAIL, approx(0.5))
+
+
+def test_reply_checks_over_half_a_percent_without_a_finish_reason_fails() -> None:
+    checks = {c.name: c.status for c in reply_checks(capped_replies(51, None), model_levels(), "replies")}  # fmt: skip
+
+    assert checks["replies_at_cap"] == FAIL
 
 
 def test_request_checks_one_request_refused_as_too_long_makes_the_run_invalid() -> None:

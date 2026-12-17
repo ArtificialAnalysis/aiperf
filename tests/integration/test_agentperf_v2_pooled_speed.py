@@ -33,6 +33,7 @@ async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(
             --custom-dataset-type dag_jsonl
             --model test-model
             --url {aiperf_mock_server.url}
+            --server-metrics {aiperf_mock_server.url}/vllm/metrics
             --endpoint-type chat
             --streaming
             --use-server-token-count
@@ -95,6 +96,7 @@ async def test_per_request_file_gives_the_grading_every_field_it_reads(
             --custom-dataset-type dag_jsonl
             --model test-model
             --url {aiperf_mock_server.url}
+            --server-metrics {aiperf_mock_server.url}/vllm/metrics
             --endpoint-type chat
             --streaming
             --use-server-token-count

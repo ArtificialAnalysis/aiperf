@@ -584,6 +584,8 @@ def _apply_scenario_fields(nested: dict[str, Any], cli: CLIConfig) -> None:
         nested["scenario"] = cli.scenario
     if "unsafe_override" in set_fields:
         nested["unsafe_override"] = cli.unsafe_override
+    if "server_cannot_report" in set_fields:
+        nested["server_cannot_report"] = cli.server_cannot_report or []
 
 
 def _apply_parameter_sweep_meta_to_sweep(

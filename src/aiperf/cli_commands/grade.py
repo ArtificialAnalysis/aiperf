@@ -65,6 +65,27 @@ def _kept_if_not_graded_again(again: RunCheck, stored: RunCheck | None) -> RunCh
     return stored.model_copy(update={"detail": detail})
 
 
+def _carried_over(check: RunCheck) -> RunCheck:
+    """A check the run stored, by today's rule: with no acceptance length, the flag is for metrics not read."""
+    from aiperf.common.enums import RunCheckStatus
+    from aiperf.metrics.run_checks import (
+        ACCEPTANCE_LENGTH_LIMITS,
+        status_of_acceptance_length,
+    )
+
+    gave_none = (RunCheckStatus.NOT_REPORTED, RunCheckStatus.NOT_APPLICABLE)
+    if check.name != "acceptance_length" or check.status not in gave_none:
+        return check
+    return check.model_copy(
+        update={
+            "status": status_of_acceptance_length(
+                check.detail or "", given=check.value is not None
+            ),
+            "limits": ACCEPTANCE_LENGTH_LIMITS,
+        }
+    )
+
+
 def _checks(score: LoopScore, results: JsonExportData) -> list[RunCheck] | None:
     """The run's checks: graded again from the records where the file supports it, else as the run left them. None
     for a run whose scenario runs no checks."""
@@ -84,7 +105,7 @@ def _checks(score: LoopScore, results: JsonExportData) -> list[RunCheck] | None:
     # A stored request_records failure is kept beside one found now: the two are made one check below.
     graded_again = {check.name for check in checks} - {"request_records"}
     checks += [
-        check
+        _carried_over(check)
         for name, check in stored.items()
         if name in CARRIED_OVER and name not in graded_again
     ]
@@ -164,7 +185,12 @@ def grade(
     from aiperf.common.scenario.model_settings import scenario_model_settings
     from aiperf.common.scenario.registry import SCENARIOS
     from aiperf.config.artifacts import ArtifactsConfig
-    from aiperf.metrics.loop_grading import levels_for, score_export
+    from aiperf.metrics.loop_grading import (
+        CHECK_THAT_READS,
+        levels_for,
+        score_export,
+        without_requiring,
+    )
 
     artifacts = ArtifactsConfig(dir=artifact_dir, prefix=profile_export_prefix)
     results_file = artifacts.profile_export_json_file
@@ -185,8 +211,12 @@ def grade(
         levels = levels_for(settings)
     except ValueError as e:
         sys.exit(f"Could not read the settings of {model}: {e}")
+    # A run from before a missing field failed a run: what its file lacks, its own client may have left out.
+    if "server_cannot_report" not in metadata:
+        levels = without_requiring(levels, CHECK_THAT_READS)
+    declared = metadata.get("server_cannot_report") or ()
     try:
-        score = score_export(requests_file, results.loop_run, levels)
+        score = score_export(requests_file, results.loop_run, levels, declared=declared)
     except (orjson.JSONDecodeError, KeyError, TypeError, ValueError) as e:
         sys.exit(f"Could not read {requests_file} as a run's per-request file: {e!r}")
     checks = _checks(score, results)
@@ -212,6 +242,7 @@ def grade(
         "submission_invalid_reasons": reasons,
         # As the run recorded them; None for a run whose aiperf recorded none.
         "changed_settings": metadata.get("changed_settings"),
+        "server_cannot_report": metadata.get("server_cannot_report"),
     }
     sys.stdout.write(
         orjson.dumps(

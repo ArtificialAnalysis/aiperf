@@ -19,6 +19,7 @@ REPLY = {
         "outside_slice": False,
         "request_start_ns": 10 * S,
         "request_end_ns": 12 * S,
+        "reply_end": {"max_tokens": 32_768, "finish_reason": "tool_calls"},
     },
     "metrics": {
         "time_to_first_token": {"value": 500.0, "unit": "ms"},
@@ -71,6 +72,73 @@ def test_grade_healthy_run_is_a_valid_submission(
     verdict = graded(capsys)
     assert verdict["submission_valid"] is True
     assert verdict["pooled_speed"]["slice_requests"]["requests"] == 1
+
+
+def test_grade_run_flagged_for_reporting_no_acceptance_length_loses_that_flag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    checks = [stored_check("acceptance_length", RunCheckStatus.NOT_REPORTED)]
+    write_run(tmp_path, checks, [], rows=orjson.dumps(REPLY) + b"\n")
+
+    grade(tmp_path)
+
+    statuses = {check["name"]: check["status"] for check in graded(capsys)["run_checks"]}  # fmt: skip
+    assert statuses["acceptance_length"] == "not_applicable"
+
+
+def test_grade_run_whose_server_metrics_were_unreachable_is_flagged_for_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # As candidates 14 and 15 stored it: no flag, and the reason in the detail alone.
+    stored = stored_check("acceptance_length", RunCheckStatus.NOT_APPLICABLE)
+    stored = stored.model_copy(update={"detail": "Server metrics at http://router:1/metrics were unreachable."})  # fmt: skip
+    write_run(tmp_path, [stored], [], rows=orjson.dumps(REPLY) + b"\n")
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    statuses = {check["name"]: check["status"] for check in verdict["run_checks"]}
+    assert statuses["acceptance_length"] == "not_reported"
+    assert verdict["submission_valid"] is True
+
+
+def as_kimi_run(directory: Path, **metadata: object) -> None:
+    """Make the run in ``directory`` one of a model whose settings require a finish reason."""
+    results_file = directory / "profile_export_aiperf.json"
+    results = orjson.loads(results_file.read_bytes())
+    results["metadata"] |= {"dataset": {"hf_subset": "kimi-k3.1-pro/sets"}} | metadata
+    results_file.write_bytes(orjson.dumps(results))
+
+
+@pytest.mark.parametrize(
+    ("metadata", "status", "valid"),
+    [
+        pytest.param({"server_cannot_report": []}, "fail", False, id="nothing-declared"),
+        pytest.param({"server_cannot_report": ["finish_reasons"]}, "not_reported", True, id="declared"),
+        # Its own client may have failed to read the field, as one did: the server is not to blame for the file.
+        pytest.param({}, "not_reported", True, id="from-before-a-missing-field-failed-a-run"),
+    ],
+)  # fmt: skip
+def test_grade_run_without_finish_reasons(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    metadata: dict[str, object],
+    status: str,
+    valid: bool,
+) -> None:
+    row = orjson.loads(orjson.dumps(REPLY))
+    del row["metadata"]["reply_end"]["finish_reason"]
+    write_run(tmp_path, checks=[], reasons=[], rows=orjson.dumps(row) + b"\n")
+    as_kimi_run(tmp_path, **metadata)
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    check = next(c for c in verdict["run_checks"] if c["name"] == "replies_at_cap")
+    assert check["status"] == status
+    assert ("Declared with --server-cannot-report" in check["detail"]) is bool(metadata.get("server_cannot_report"))  # fmt: skip
+    assert verdict["submission_valid"] is valid
+    assert verdict["server_cannot_report"] == metadata.get("server_cannot_report")
 
 
 def test_grade_carries_over_what_the_per_request_file_cannot_give(
