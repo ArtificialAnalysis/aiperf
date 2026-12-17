@@ -39,7 +39,7 @@ def read_gpu_list(items: list[str]) -> list[str]:
             if not _GPU_UUID.fullmatch(uuid):
                 raise ValueError(
                     f"{uuid!r} is not a GPU's UUID, {where}. `nvidia-smi --query-gpu=uuid --format=csv,noheader` "
-                    "lists a node's."
+                    "lists a node's, and `amd-smi list` an AMD one's."
                 )
             uuids.append(uuid)
     if items and not uuids:

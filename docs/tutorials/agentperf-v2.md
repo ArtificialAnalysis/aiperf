@@ -243,6 +243,17 @@ your server's. If it lists nothing, as can happen in a container, and every GPU 
 `nvidia-smi --query-gpu=uuid --format=csv,noheader` instead. Then pass the file with `--serving-gpus gpus.txt`. A run that names no GPUs starts with a warning, and
 fails the `power_coverage` check until `aiperf grade <artifact dir> --serving-gpus gpus.txt` names them.
 
+For AMD GPUs, `--gpu-telemetry amdsmi` reads them through ROCm's own library, with no exporter. It reads only the
+machine that aiperf runs on, so run aiperf on the server's machine. If aiperf says that `amdsmi` is not installed, put
+`PYTHONPATH=/opt/rocm/share/amd_smi` in front of the command. This lists every GPU of the machine:
+
+```bash
+amd-smi list --csv | tail -n +2 | cut -d, -f3 > gpus.txt
+```
+
+With the model loaded, `amd-smi process` shows what runs on each GPU, numbered as in `amd-smi list`. Take out the GPUs
+that do not serve the model.
+
 Your server must reason as the recording did, or replies come out much shorter: if it needs another switch to think,
 pass it with `--extra-inputs`. For DeepSeek V4.1 Flash on SGLang that is
 `--extra-inputs '{"chat_template_kwargs": {"thinking": true, "reasoning_effort": "max"}}'`. One SGLang build

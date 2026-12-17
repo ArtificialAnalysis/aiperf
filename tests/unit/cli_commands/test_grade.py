@@ -11,6 +11,7 @@ from aiperf.common.enums import RunCheckStatus
 from aiperf.common.models.export_models import JsonExportData
 from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
 from aiperf.common.models.run_check_models import RunCheck
+from aiperf.gpu_telemetry import amdsmi_collector
 
 S = 1_000_000_000
 REPLY = {
@@ -209,6 +210,35 @@ def test_grade_with_a_power_file_it_cannot_use_still_grades_the_run(
     power = verdict["window_throughput"]["power"]
     assert power["tokens_per_second_per_megawatt"] is None
     assert "could not be worked out" in power["no_figure_because"]
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        pytest.param({"gpu_telemetry": {"collector": "amdsmi"}}, id="a-library-this-machine-lacks"),
+        pytest.param({"datasets": [{"system_prompt_file": "/not/on/this/machine.txt"}]}, id="a-file-this-machine-lacks"),
+        pytest.param({"an_option_of_another_version": True}, id="another-version-of-aiperf"),
+    ],
+)  # fmt: skip
+def test_grade_run_made_on_another_machine(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    settings: dict[str, Any],
+) -> None:
+    monkeypatch.setattr(amdsmi_collector, "amdsmi", None)
+    write_run(tmp_path, checks=[], reasons=[], rows=orjson.dumps(REPLY) + b"\n")
+    results_file = tmp_path / "profile_export_aiperf.json"
+    results = orjson.loads(results_file.read_bytes())
+    results["input_config"] = {
+        "models": ["m"],
+        "endpoint": {"urls": ["http://server:8000"]},
+    } | settings
+    results_file.write_bytes(orjson.dumps(results))
+
+    grade(tmp_path)
+
+    assert graded(capsys)["submission_valid"] is True
 
 
 def as_kimi_run(directory: Path, **metadata: object) -> None:

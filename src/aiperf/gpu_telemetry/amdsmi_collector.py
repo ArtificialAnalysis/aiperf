@@ -167,8 +167,9 @@ class AMDSMITelemetryCollector(AIPerfLifecycleMixin):
         if amdsmi is None:
             raise RuntimeError(
                 "amdsmi package not installed. The amdsmi Python bindings ship "
-                "with ROCm; install from /opt/rocm/share/amd_smi/amdsmi-*.whl "
-                "or your distro's amd-smi-lib package."
+                "with ROCm's amd-smi-lib: run aiperf with "
+                "PYTHONPATH=/opt/rocm/share/amd_smi, or install the amdsmi-*.whl "
+                "in that folder where there is one."
             )
 
     def __init__(
@@ -232,8 +233,9 @@ class AMDSMITelemetryCollector(AIPerfLifecycleMixin):
         if amdsmi is None:
             raise RuntimeError(
                 "amdsmi Python bindings not installed. The amdsmi package ships "
-                "with ROCm; install from /opt/rocm/share/amd_smi/amdsmi-*.whl "
-                "or your distro's amd-smi-lib package."
+                "with ROCm's amd-smi-lib: run aiperf with "
+                "PYTHONPATH=/opt/rocm/share/amd_smi, or install the amdsmi-*.whl "
+                "in that folder where there is one."
             )
         try:
             amdsmi.amdsmi_init()

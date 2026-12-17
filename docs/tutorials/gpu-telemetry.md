@@ -22,7 +22,7 @@ If you're using **any other inference backend**, you'll need to set up DCGM sepa
 If you want **simple local GPU monitoring without DCGM**, use `--gpu-telemetry pynvml`. This uses NVIDIA's nvidia-ml-py Python library (commonly known as pynvml) to collect metrics directly from the GPU driver. No HTTP endpoints or additional containers required.
 
 ### Path 4: AMD ROCm GPUs (amdsmi)
-If you're benchmarking against an inference server running on **AMD ROCm GPUs** (Instinct MI300X, MI355X, etc.), use `--gpu-telemetry amdsmi`. This uses the `amdsmi` Python bindings shipped with ROCm to collect metrics directly from the AMD driver. No HTTP endpoints required. Install the bindings via `pip install /opt/rocm/share/amd_smi/amdsmi-*.whl` if not already present (they ship with ROCm).
+If you're benchmarking against an inference server running on **AMD ROCm GPUs** (Instinct MI300X, MI355X, etc.), use `--gpu-telemetry amdsmi`. This uses the `amdsmi` Python bindings shipped with ROCm to collect metrics directly from the AMD driver. No HTTP endpoints required. The bindings ship with ROCm: if aiperf does not find them, run it with `PYTHONPATH=/opt/rocm/share/amd_smi`. Some ROCm versions also have a wheel in that folder, `amdsmi-*.whl`, to install with `pip`.
 
 ## Prerequisites
 
@@ -484,7 +484,7 @@ AMD signals are emitted under their own vendor-namespaced field names (not alias
 | Feature | DCGM | pynvml | amdsmi |
 |---|---|---|---|
 | Hardware | NVIDIA | NVIDIA | AMD ROCm |
-| Setup complexity | Requires container/service | `pip install nvidia-ml-py` | Ships with ROCm; install wheel from `/opt/rocm/share/amd_smi/` if missing |
+| Setup complexity | Requires container/service | `pip install nvidia-ml-py` | Ships with ROCm; set `PYTHONPATH=/opt/rocm/share/amd_smi` if not found |
 | Multi-node support | Yes (HTTP) | No (local) | No (local) |
 | Field naming | `nvidia_*` | `nvidia_*` | `amd_*` |
 | Encoder/decoder util | Yes | Yes | No (Instinct GPUs report `'N/A'`) |
