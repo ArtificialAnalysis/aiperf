@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 _logger = AIPerfLogger(__name__)
 
-DATASET_REVISION = "462a8ffbe2ea37475d03d40774e1b32b6cf364a6"
+DATASET_REVISION = "8a2c519106524eb2d3d6aeb699e5fc127707fc37"
 """The commit of the dataset repo this client replays. The run checks' levels were set on its sessions, and two
 versions of the dataset do not give results that compare, so a newer one comes with a newer client."""
 

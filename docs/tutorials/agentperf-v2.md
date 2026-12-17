@@ -69,10 +69,10 @@ first, kills the run before anything is written.
 
 ## The dataset
 
-The dataset has one folder per model: `deepseek-v4.1-flash-1017`, `kimi-k3.1-pro`, `ergo` and `minimax-m4`. The
-client has no settings file for `minimax-m4` yet, so a run of it is not a valid submission. Use the recordings of the
-model your server is serving. The repository's other folders hold only a `public.dag.jsonl` and cannot be run. Each
-of the four folders holds three files:
+The dataset has one folder per model: `deepseek-v4.1-flash-1214`, `deepseek-v4.1-flash-1017`, `kimi-k3.1-pro`, `ergo`
+and `minimax-m4`. The client has no settings file for `deepseek-v4.1-flash-1214` or `minimax-m4` yet, so a run of
+either is not a valid submission. Use the recordings of the model your server is serving. The repository's other
+folders hold only a `public.dag.jsonl` and cannot be run. Each of the five folders holds three files:
 
 | File | What it holds |
 | --- | --- |
@@ -84,13 +84,13 @@ of the four folders holds three files:
 the Hugging Face cache. The scenario refuses another subset, such as `<model>/public`: it has no rung, so its loop
 would not be the one every other run replays.
 
-aiperf replays one version of the dataset: commit `462a8ffbe2ea37475d03d40774e1b32b6cf364a6` of the repository. The
+aiperf replays one version of the dataset: commit `8a2c519106524eb2d3d6aeb699e5fc127707fc37` of the repository. The
 run checks' levels were set on that version, and results from two versions do not compare, so a newer version of the
 dataset comes with a newer aiperf. `metadata.dataset.hf_revision` in the results names it.
 
 To run on a machine with no network access, fill the cache first, on a machine that has it, with that version:
 `uv run hf download ArtificialAnalysis/agentperf-v2 <model>/sets.dag.jsonl <model>/rungs.json --repo-type dataset
---revision 462a8ffbe2ea37475d03d40774e1b32b6cf364a6`.
+--revision 8a2c519106524eb2d3d6aeb699e5fc127707fc37`.
 With `--local-dir`, the same command fetches a file to read, and does not fill the cache.
 
 ## Running a point
@@ -102,8 +102,8 @@ aiperf reads `rungs.json` itself. Its `points` are 1, 4, 8, 16, 32, 64, 128, 256
 rung whose `points` contains `N`. For an `N` between two points it replays the rung of the next point up: 2 users
 replay the rung of 4, and 300 users the rung of 512. That rung was sized for more users, so each user's slice is longer
 than at the point itself, never shorter. Above the largest point it replays the last rung, the longest. For Kimi K3.1
-Pro at 16 users, the rung is 21.339 hours. The rung's hours and request count are
-in `metadata.dataset` of `profile_export_aiperf.json`, as `rung_hours` and `rung_requests`.
+Pro at 16 users, the rung is 21.339 hours. The rung's hours and request count are in `metadata.dataset` of
+`profile_export_aiperf.json`, as `rung_hours` and `rung_requests`.
 
 Earlier versions of this page set `AIPERF_LOOP_SET_HOURS` and `AIPERF_LOOP_LONGEST_PASS_SECONDS` by hand. Leave them
 out: a value that differs from the dataset's rung is refused. They still set the loop for a file of your own, which has
@@ -287,9 +287,8 @@ at 1 user, 1 to 2 hours at 4, and 50 to 80 minutes at 8. Kimi took about 5 hours
 15 users a run replays the rung of 16 whole, in slices of 1.5 to 2.6 hours of recorded time against 1.4 at 8, so allow up to twice as long as at 8.
 
 Fewer users replay a shorter loop. `sets.dag.jsonl` starts with the shortest rung's sessions, and each longer rung adds
-sessions to the one before. The longest rung holds every session, and for some models a second copy of each, whose first
-prompt starts with a line naming the copy so no cache serves one copy from the other. Each rung matches all of the model's
-published sessions closely; `gaps` in `rungs.json` gives the differences.
+sessions to the one before. The longest rung holds every session. Each rung matches all of the model's published
+sessions closely; `gaps` in `rungs.json` gives the differences.
 
 ## Reading the results
 
@@ -394,8 +393,9 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   user had had its first reply; `window`, when measuring
   started and ended (`start_ns`, `end_ns`, as Unix time in nanoseconds) and what ended it (`ended_by`: `time`,
   `slices`, `stop`, `cancel` or `run_limit`); and `idle_skips`, each stretch of idle time the run skipped, as a time
-  and the seconds skipped. Where each slice ends at the next user's start, they sum to one less than the rung's `rung_requests`: the turn on the
-  seam where the loop's end meets its start is in no slice, so no user measures it, and it may not be sent at all.
+  and the seconds skipped. Where each slice ends at the next user's start, the slices sum to one less than the rung's
+  `rung_requests`: the turn on the seam where the loop's end meets its start is in no slice, so no user measures it,
+  and it may not be sent at all.
   - A run you interrupted has its `loop_run` as far as it got: the `window` ends at the interrupt, with `ended_by`
     `cancel`. It has `measuring_start_s`. `window_throughput`, the all-traffic speed and the run checks are over that
     window. A run interrupted before measuring started
