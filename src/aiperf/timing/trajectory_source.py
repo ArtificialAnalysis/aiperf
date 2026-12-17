@@ -595,7 +595,7 @@ class TrajectorySource(ConversationSource):
         trajectories = []
         for lane in range(self._concurrency):
             entry_ms = (
-                lane * self.loop_slice_ms
+                lane * self.loop_spacing_ms
                 - self._loop.burn_in_seconds * MILLIS_PER_SECOND
             ) % self._loop_ms
             root_index = max(bisect.bisect_right(starts[:size], entry_ms) - 1, 0)
@@ -645,8 +645,22 @@ class TrajectorySource(ConversationSource):
         return self._loop
 
     @property
-    def loop_slice_ms(self) -> float:
+    def loop_spacing_ms(self) -> float:
+        """Loop time between the places where one lane and the next enter it."""
         return self._loop_ms / self._concurrency
+
+    @property
+    def slice_spacings(self) -> int:
+        """How many spacings long each lane's slice is: the fewest that reach the loop's least."""
+        if self._concurrency < (self._loop.measure_for_from_users or 0):
+            return 1
+        least_ms = self._loop.min_slice_seconds * MILLIS_PER_SECOND
+        # The loop ends where its last turn starts, a little short of the length its rung was sized to
+        return max(1, math.ceil(least_ms / self.loop_spacing_ms - 0.01))
+
+    @property
+    def loop_slice_ms(self) -> float:
+        return self.slice_spacings * self.loop_spacing_ms
 
     def loop_slice_turns(self) -> list[int]:
         """How many of the loop's turns each lane can measure: those in its slice that it sends.
@@ -656,25 +670,32 @@ class TrajectorySource(ConversationSource):
         count. The published Kimi sessions overlap in this way; where sessions follow one another, every turn in a
         slice is its lane's.
 
-        The loop's last turn sits on the seam where its end meets its start. No lane measures it, so it is in no
-        count either.
+        The loop's last turn sits on the seam where its end meets its start. Only a slice that runs on past the seam
+        holds it.
         """
         counts = [0] * self._concurrency
-        slice_ms = self.loop_slice_ms
+        spacing_ms = self.loop_spacing_ms
         burn_in_ms = self._loop.burn_in_seconds * MILLIS_PER_SECOND
         for place_ms, root_index in self._loop_turn_roots:
-            if place_ms >= self._loop_ms:
-                continue
-            lane = min(int(place_ms / slice_ms), self._concurrency - 1)
-            entered_root, from_ms, laps = self._loop_entries[lane]
-            # The pass on which the lane first reaches this turn: the one it starts on, for the session it enters
-            # from where it enters it and for the sessions after; the next, for everything before.
-            first_reached_on = laps + ((root_index, place_ms) < (entered_root, from_ms))
-            # The pass its slice lies on: a later one when burn-in starts the lane before the loop's own start.
-            # The lane comes by the turn again on every pass after its first, so it sends it on that one too.
-            slice_on = -math.floor((lane * slice_ms - burn_in_ms) / self._loop_ms)
-            if first_reached_on <= slice_on:
-                counts[lane] += 1
+            on_seam = place_ms >= self._loop_ms
+            spacing = min(int(place_ms / spacing_ms), self._concurrency - 1) + on_seam
+            # The slices that hold the turn: of the lane that starts last before it, and of those that run on to it
+            for back in range(int(on_seam), self.slice_spacings):
+                lane = (spacing - back) % self._concurrency
+                entered_root, from_ms, laps = self._loop_entries[lane]
+                # The pass on which the lane first reaches this turn: the one it starts on, for the session it enters
+                # from where it enters it and for the sessions after; the next, for everything before.
+                first_reached_on = laps + (
+                    (root_index, place_ms) < (entered_root, from_ms)
+                )
+                # The pass its slice has the turn on: a later one when burn-in starts the lane before the loop's own
+                # start, or when the slice runs on past the loop's end. The lane comes by the turn again on every pass
+                # after its first, so it sends it on that one too.
+                slice_on = (lane + back) // self._concurrency - math.floor(
+                    (lane * spacing_ms - burn_in_ms) / self._loop_ms
+                )
+                if first_reached_on <= slice_on:
+                    counts[lane] += 1
         return counts
 
     def _loop_progress_ms(self, lane: int, timestamp_ms: float) -> float:
@@ -685,18 +706,18 @@ class TrajectorySource(ConversationSource):
     def in_slice(self, lane: int, timestamp_ms: float) -> bool:
         """True when a request at ``timestamp_ms`` is in this lane's measured slice.
 
-        Each place on the loop belongs to one slice, so a request can't be measured
-        twice at the seam where the loop's end meets its start. The progress check
-        rules out burn-in and later laps, which reach the same places when one lane
-        covers the whole loop.
+        Each place on the loop belongs to one spacing, so slices of one spacing each
+        can't both measure a request at the seam where the loop's end meets its start.
+        The progress check rules out burn-in and later laps, which reach the same
+        places when one lane covers the whole loop.
         """
-        slice_ms = self.loop_slice_ms
         place_ms = (timestamp_ms - self._loop_origin_ms) % self._loop_ms
-        if min(int(place_ms / slice_ms), self._concurrency - 1) != lane:
+        spacing = min(int(place_ms / self.loop_spacing_ms), self._concurrency - 1)
+        if (spacing - lane) % self._concurrency >= self.slice_spacings:
             return False
         burn_in_ms = self._loop.burn_in_seconds * MILLIS_PER_SECOND
         progress_ms = self._loop_progress_ms(lane, timestamp_ms)
-        return burn_in_ms - 1 <= progress_ms < burn_in_ms + slice_ms
+        return burn_in_ms - 1 <= progress_ms < burn_in_ms + self.loop_slice_ms
 
     def past_slice(self, lane: int, timestamp_ms: float) -> bool:
         """True when a request at ``timestamp_ms`` is beyond this lane's slice."""
@@ -721,33 +742,25 @@ class TrajectorySource(ConversationSource):
         first turn at or after the slice end. A slice with no measured request counts
         the pause inside it, once where sessions pause together.
         """
-        slice_start_ms = lane * self.loop_slice_ms
-        slice_end_ms = (
-            self._loop_ms
-            if lane == self._concurrency - 1
-            else (lane + 1) * self.loop_slice_ms
-        )
+        if first_measured is None:
+            return sum(
+                self.paused_in_spacing_ms((lane + ahead) % self._concurrency)
+                for ahead in range(self.slice_spacings)
+            )
         turns = self._loop_turns
+        last_spacing = (lane + self.slice_spacings - 1) % self._concurrency
+        _, slice_end_ms = self.spacing_edges_ms(last_spacing)
         # Pauses are never negative, so (place, -1) sorts before every turn at that place
         after_end = bisect.bisect_left(turns, (slice_end_ms, -1.0))
-        if first_measured is None:
-            first = bisect.bisect_left(turns, (slice_start_ms, -1.0))
-            pieces = sorted(
-                (max(place_ms - pause_ms, slice_start_ms), min(place_ms, slice_end_ms))
-                for place_ms, pause_ms in turns[first : after_end + 1]
-                if max(place_ms - pause_ms, slice_start_ms)
-                < min(place_ms, slice_end_ms)
-            )
-            paused_ms, reach_ms = 0.0, slice_start_ms
-            for piece_start_ms, piece_end_ms in pieces:
-                paused_ms += max(0.0, piece_end_ms - max(piece_start_ms, reach_ms))
-                reach_ms = max(reach_ms, piece_end_ms)
-            return paused_ms
         conversation_id, turn_index = first_measured
         turn = self._metadata_lookup[conversation_id].turns[turn_index]
         place_ms = (turn.timestamp_ms - self._loop_origin_ms) % self._loop_ms
         pause_ms = _replayed_pause_ms(turn)
-        lead_ms = max(0.0, place_ms - max(slice_start_ms, place_ms - pause_ms))
+        since_start_ms = place_ms - lane * self.loop_spacing_ms
+        # The slice ran on past the loop's end before its first measured request
+        if since_start_ms < -1:
+            since_start_ms += self._loop_ms
+        lead_ms = max(0.0, min(since_start_ms, pause_ms))
         trail_ms = 0.0
         if after_end < len(turns):
             next_place_ms, next_pause_ms = turns[after_end]
@@ -755,6 +768,29 @@ class TrajectorySource(ConversationSource):
                 0.0, min(next_pause_ms, slice_end_ms - (next_place_ms - next_pause_ms))
             )
         return lead_ms + trail_ms
+
+    def spacing_edges_ms(self, spacing: int) -> tuple[float, float]:
+        """Where the part of the loop between a lane's start and the next lane's begins and ends."""
+        if spacing == self._concurrency - 1:
+            return spacing * self.loop_spacing_ms, self._loop_ms
+        return spacing * self.loop_spacing_ms, (spacing + 1) * self.loop_spacing_ms
+
+    def paused_in_spacing_ms(self, spacing: int) -> float:
+        """Recorded pause between a lane's start and the next lane's, once where sessions pause together."""
+        start_ms, end_ms = self.spacing_edges_ms(spacing)
+        turns = self._loop_turns
+        first = bisect.bisect_left(turns, (start_ms, -1.0))
+        after_end = bisect.bisect_left(turns, (end_ms, -1.0))
+        pieces = sorted(
+            (max(place_ms - pause_ms, start_ms), min(place_ms, end_ms))
+            for place_ms, pause_ms in turns[first : after_end + 1]
+            if max(place_ms - pause_ms, start_ms) < min(place_ms, end_ms)
+        )
+        paused_ms, reach_ms = 0.0, start_ms
+        for piece_start_ms, piece_end_ms in pieces:
+            paused_ms += max(0.0, piece_end_ms - max(piece_start_ms, reach_ms))
+            reach_ms = max(reach_ms, piece_end_ms)
+        return paused_ms
 
     def _build_trajectory_for_lane(self, cid: str, lane: int) -> Trajectory | None:
         """Build one lane's trajectory for trace ``cid``, or None if unspawnable.

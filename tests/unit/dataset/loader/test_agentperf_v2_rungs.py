@@ -56,22 +56,15 @@ def test_find_rung_user_count_in_a_rung_gives_its_hours_requests_and_commit(
         pytest.param(2, 11.3, 2855, id="between-two-points-of-one-rung"),
         pytest.param(12, 21.3, 5518, id="between-two-rungs-replays-the-next-one-up"),
         pytest.param(20, 21.3, 5518, id="between-the-points-of-the-last-rung"),
+        pytest.param(5000, 21.3, 5518, id="above-the-largest-point-replays-the-whole-set"),
     ],
 )  # fmt: skip
-def test_find_rung_user_count_between_points_replays_the_rung_of_the_next_point_up(
+def test_find_rung_user_count_that_is_no_point_replays_the_rung_of_the_next_one_up(
     hub: MagicMock, users: int, hours: float, requests: int
 ) -> None:
-    # That rung was sized for more users, so each user's slice is longer than the dataset meant, never shorter.
     rung = make_loader(users=users)._find_rung()
 
     assert rung == (COMMIT, hours, requests)
-
-
-def test_find_rung_user_count_above_the_largest_point_is_refused_with_that_point(
-    hub: MagicMock,
-) -> None:
-    with pytest.raises(DatasetLoaderError, match="33 users is above 32"):
-        make_loader(users=33)._find_rung()
 
 
 def test_find_rung_rungs_json_with_no_rungs_is_refused_with_its_name(

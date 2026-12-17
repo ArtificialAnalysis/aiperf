@@ -75,6 +75,13 @@ class LoopRules(AIPerfBaseModel):
         "not measured: every lane sends its next request at once then, and a server may still be reading again the "
         "histories it dropped during the held start. AIPERF_LOOP_MEASURE_MARGIN_SECONDS overrides it.",
     )
+    min_slice_seconds: float = Field(
+        default=0,
+        ge=0,
+        description="Least loop time in each lane's slice, in runs with a measuring time. Where the lanes are closer "
+        "together than this, a slice runs on past the next lanes' starts, to the fewest whole spacings that reach it. "
+        "Each part of the loop is then in as many slices as any other.",
+    )
     measure_for_seconds: float | None = Field(
         default=None,
         gt=0,

@@ -167,3 +167,97 @@ def test_loop_slice_turns_with_a_burn_in_longer_than_a_slice_or_the_loop_are_the
     loop = loop_of_four_sessions(lanes=2, burn_in_seconds=burn_in_seconds)
 
     assert loop.loop_slice_turns() == [8, 7]
+
+
+def loop_of_minutes(lanes: int) -> TrajectorySource:
+    """Four sessions of 100 requests, a minute's pause before each: a loop of 399 minutes."""
+    sessions = [
+        ConversationMetadata(
+            conversation_id=f"s{k}::part-1",
+            turns=[
+                TurnMetadata(timestamp_ms=60_000 * (100 * k + i), delay_ms=60_000)
+                for i in range(100)
+            ],
+        )
+        for k in range(4)
+    ]
+    dataset = DatasetMetadata(
+        sampling_strategy=DatasetSamplingStrategy.SEQUENTIAL, conversations=sessions
+    )
+    return TrajectorySource(
+        dataset_metadata=dataset,
+        dataset_sampler=SequentialSampler([c.conversation_id for c in sessions]),
+        concurrency=lanes,
+        random_seed=0,
+        loop=AGENTPERF_V2.loop.for_run(
+            users=lanes,
+            rung_hours=399 / 60,
+            set_hours=None,
+            longest_pass_seconds=None,
+            measure_wait_cap_seconds=None,
+        ),
+        loop_requests=400,
+    )
+
+
+@pytest.mark.parametrize(
+    ("lanes", "spacings"),
+    [
+        pytest.param(20, 1, id="slice-longer-than-15-minutes"),
+        pytest.param(26, 1, id="slice-that-reaches-15-minutes"),
+        pytest.param(27, 2, id="slice-a-little-short-of-15-minutes"),
+        pytest.param(100, 4, id="four-spacings-reach-15-minutes"),
+        pytest.param(1500, 57, id="more-users-than-requests"),
+    ],
+)  # fmt: skip
+def test_loop_slice_is_the_fewest_whole_spacings_that_reach_15_minutes(
+    lanes: int, spacings: int
+) -> None:
+    loop = loop_of_minutes(lanes)
+
+    assert loop.slice_spacings == spacings
+    assert loop.loop_slice_ms == pytest.approx(spacings * 399 * 60_000 / lanes)
+    # However long the slices, the lanes start evenly spaced along the loop.
+    starts_ms = [lane.entry_ms for lane in loop._loop_lanes]
+    assert starts_ms == pytest.approx([n * 399 * 60_000 / lanes for n in range(lanes)])
+
+
+def test_loop_slice_a_hair_short_of_the_least_is_not_doubled() -> None:
+    # The loop ends where its last request starts, so a rung sized to 15 minutes a lane holds a little less.
+    loop = loop_of_minutes(lanes=20)
+    loop._loop = loop._loop.model_copy(update={"min_slice_seconds": 399 * 3.0 + 5})
+
+    assert loop.slice_spacings == 1
+
+
+def test_loop_slice_of_a_run_that_measures_whole_slices_stays_one_spacing() -> None:
+    # The lanes of such a run cover the loop once between them, whatever its length.
+    loop = loop_of_four_sessions(lanes=15)
+    loop._loop = loop._loop.model_copy(update={"min_slice_seconds": 5000})
+
+    assert loop.slice_spacings == 1
+
+
+@pytest.mark.parametrize("lanes", [20, 100, 1500])
+def test_loop_slices_hold_each_request_as_many_times_and_fill_their_time(
+    lanes: int,
+) -> None:
+    loop = loop_of_minutes(lanes)
+    counts = loop.loop_slice_turns()
+    requests = [(m, i, t.timestamp_ms) for m, s in loop._metadata_lookup.items() for i, t in enumerate(s.turns)]  # fmt: skip
+    for number, lane in enumerate(loop._loop_lanes):
+        measured = []
+        for lane.laps in (0, 1):
+            measured += [
+                (loop._loop_progress_ms(number, ms), name, turn)
+                for name, turn, ms in requests
+                if loop.in_slice(number, ms)
+            ]
+        assert counts[number] == len(measured)
+        # Each request's pause fills the time since the one before, so requests and edges add up to the slice.
+        first = min(measured, default=None)
+        span_ms = max(measured)[0] - first[0] if first else 0.0
+        edge_ms = loop.loop_slice_edge_ms(number, first and first[1:])
+        assert edge_ms + span_ms == pytest.approx(loop.loop_slice_ms)
+    # Every request is in as many slices; the one on the seam is not in the slices that end there.
+    assert sum(counts) == 400 * loop.slice_spacings - 1

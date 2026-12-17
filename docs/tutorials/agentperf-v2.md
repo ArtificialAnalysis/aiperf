@@ -95,14 +95,14 @@ With `--local-dir`, the same command fetches a file to read, and does not fill t
 
 ## Running a point
 
-A point is one number of users, `N`, from 1 to 1024. Run `aiperf profile` as in the quick start, with
+A point is one number of users, `N`. Any number runs. Run `aiperf profile` as in the quick start, with
 `--concurrency N`. Below 16 users, pass `--benchmark-duration 43200` in place of 10800.
 
 aiperf reads `rungs.json` itself. Its `points` are 1, 4, 8, 16, 32, 64, 128, 256, 512 and 1024, and aiperf replays the
 rung whose `points` contains `N`. For an `N` between two points it replays the rung of the next point up: 2 users
 replay the rung of 4, and 300 users the rung of 512. That rung was sized for more users, so each user's slice is longer
-than at the point itself, never shorter. aiperf refuses an `N` above the largest point. For Kimi K3.1 Pro at 16 users,
-the rung is 21.339 hours. The rung's hours and request count are
+than at the point itself, never shorter. Above the largest point it replays the last rung, the longest. For Kimi K3.1
+Pro at 16 users, the rung is 21.339 hours. The rung's hours and request count are
 in `metadata.dataset` of `profile_export_aiperf.json`, as `rung_hours` and `rung_requests`.
 
 Earlier versions of this page set `AIPERF_LOOP_SET_HOURS` and `AIPERF_LOOP_LONGEST_PASS_SECONDS` by hand. Leave them
@@ -229,8 +229,10 @@ shows both in the results: start vLLM with `--reasoning-parser` and `--enable-pr
 ## What a run does
 
 The sessions of the rung for `N` users sit end to end on one timeline, which is the loop. The users are spaced evenly
-along it, and each replays the stretch up to the next user, which is its slice. The log and the files call a user a
-lane.
+along it, and each replays the stretch up to the next user, which is its slice. From 16 users, where that is under 15
+minutes of recorded time, the slice runs on past the next users' starts, to the fewest whole steps from user to user
+that reach 15 minutes. Each part of the loop is then in as many slices as any other, however many users there are. The
+log and the files call a user a lane.
 
 | Stage | What happens | Measured |
 | --- | --- | --- |
@@ -392,8 +394,8 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   user had had its first reply; `window`, when measuring
   started and ended (`start_ns`, `end_ns`, as Unix time in nanoseconds) and what ended it (`ended_by`: `time`,
   `slices`, `stop`, `cancel` or `run_limit`); and `idle_skips`, each stretch of idle time the run skipped, as a time
-  and the seconds skipped. The slices sum to one less than the rung's `rung_requests`: the turn on the seam where the
-  loop's end meets its start is in no slice, so no user measures it, and it may not be sent at all.
+  and the seconds skipped. Where each slice ends at the next user's start, they sum to one less than the rung's `rung_requests`: the turn on the
+  seam where the loop's end meets its start is in no slice, so no user measures it, and it may not be sent at all.
   - A run you interrupted has its `loop_run` as far as it got: the `window` ends at the interrupt, with `ended_by`
     `cancel`. It has `measuring_start_s`. `window_throughput`, the all-traffic speed and the run checks are over that
     window. A run interrupted before measuring started
