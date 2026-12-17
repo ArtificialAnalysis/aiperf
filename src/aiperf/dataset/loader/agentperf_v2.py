@@ -25,10 +25,6 @@ if TYPE_CHECKING:
 
 _logger = AIPerfLogger(__name__)
 
-DATASET_REVISION = "8a2c519106524eb2d3d6aeb699e5fc127707fc37"
-"""The commit of the dataset repo this client replays. The run checks' levels were set on its sessions, and two
-versions of the dataset do not give results that compare, so a newer one comes with a newer client."""
-
 
 class AgentPerfV2Loader:
     """Downloads ``<hf_subset>.dag.jsonl`` from a dataset repo and loads it.
@@ -46,6 +42,7 @@ class AgentPerfV2Loader:
         run: BenchmarkRun | None = None,
         hf_dataset_name: str,
         hf_subset: str | None = None,
+        hf_revision: str | None = None,
         **_: Any,
     ) -> None:
         if hf_subset is None:
@@ -55,6 +52,7 @@ class AgentPerfV2Loader:
             )
         self.run = run
         self.hf_dataset_name = hf_dataset_name
+        self.hf_revision = hf_revision
         self.filename = f"{hf_subset}.dag.jsonl"
         self.source: DatasetSource | None = None
         self._dag: DagJsonlLoader | None = None
@@ -81,10 +79,11 @@ class AgentPerfV2Loader:
     def _not_cached(self, missing: str) -> str:
         """What to say when a file is not in the local cache and the Hub cannot be reached."""
         rungs_file = Path(self.filename).with_name("rungs.json").as_posix()
+        revision = f" --revision {self.hf_revision}" if self.hf_revision else ""
         return (
             f"{missing} is not in the local Hugging Face cache and the Hub cannot be reached. Download the sessions "
             f"and their rungs first, into the cache: hf download {self.hf_dataset_name} {self.filename} "
-            f"{rungs_file} --repo-type dataset --revision {DATASET_REVISION}"
+            f"{rungs_file} --repo-type dataset{revision}"
         )
 
     def _find_rung(self) -> tuple[str, float, int] | None:
@@ -118,7 +117,7 @@ class AgentPerfV2Loader:
                     repo_id=self.hf_dataset_name,
                     filename=rungs_file,
                     repo_type="dataset",
-                    revision=DATASET_REVISION,
+                    revision=self.hf_revision,
                 )
             )
         except LocalEntryNotFoundError as e:
@@ -149,7 +148,8 @@ class AgentPerfV2Loader:
                     repo_id=self.hf_dataset_name,
                     filename=self.filename,
                     repo_type="dataset",
-                    revision=DATASET_REVISION,
+                    # The sessions of the version the rung came from, should a newer one be published in between
+                    revision=rung[0] if rung else self.hf_revision,
                 )
             )
         except LocalEntryNotFoundError as e:

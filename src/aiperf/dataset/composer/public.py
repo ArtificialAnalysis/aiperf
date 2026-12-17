@@ -138,6 +138,13 @@ class PublicDatasetComposer(BaseDatasetComposer):
                 )
             kwargs["filters"] = self._public_dataset.filters
 
+        if self._public_dataset.hf_revision is not None:
+            if not self._loader_accepts_kwarg(loader_class, "hf_revision"):
+                raise ValueError(
+                    f"Public dataset {dataset_type!r} does not support --hf-revision"
+                )
+            kwargs["hf_revision"] = self._public_dataset.hf_revision
+
         return kwargs
 
     def _inject_trace_kwargs(

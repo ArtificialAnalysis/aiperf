@@ -84,13 +84,14 @@ folders hold only a `public.dag.jsonl` and cannot be run. Each of the five folde
 the Hugging Face cache. The scenario refuses another subset, such as `<model>/public`: it has no rung, so its loop
 would not be the one every other run replays.
 
-aiperf replays one version of the dataset: commit `8a2c519106524eb2d3d6aeb699e5fc127707fc37` of the repository. The
-run checks' levels were set on that version, and results from two versions do not compare, so a newer version of the
-dataset comes with a newer aiperf. `metadata.dataset.hf_revision` in the results names it.
+aiperf replays the latest version of the dataset, and records which one in the results as
+`metadata.dataset.hf_revision`. Results from two versions do not compare, so pass `--hf-revision <commit>` to every run
+of a set you will compare: a new version published between two runs then changes nothing. A submission must use the
+version that the AgentPerf rules name.
 
-To run on a machine with no network access, fill the cache first, on a machine that has it, with that version:
-`uv run hf download ArtificialAnalysis/agentperf-v2 <model>/sets.dag.jsonl <model>/rungs.json --repo-type dataset
---revision 8a2c519106524eb2d3d6aeb699e5fc127707fc37`.
+To run on a machine with no network access, fill the cache first, on a machine that has it:
+`uv run hf download ArtificialAnalysis/agentperf-v2 <model>/sets.dag.jsonl <model>/rungs.json --repo-type dataset`, with
+`--revision <commit>` if the run passes `--hf-revision`.
 With `--local-dir`, the same command fetches a file to read, and does not fill the cache.
 
 ## Running a point
