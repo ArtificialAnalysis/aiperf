@@ -1338,6 +1338,10 @@ Lock all benchmark invariants for a named scenario (e.g. 'inferencex-agentx-mvp'
 Convert scenario lock errors to warnings; stamps submission_valid=false in the aggregate output. No-op without --scenario.
 <br/>_Flag (no value required)_
 
+#### `--server-cannot-report` `<list>`
+
+What the server cannot report, of: metrics, prompt_tokens, finish_reasons. A scenario that needs one then starts and stays valid with a flag instead of being refused or failed; a submission has to say why. No-op without --scenario.
+
 ### Warmup
 
 #### `--warmup-request-count`, `--num-warmup-requests` `<int>`
@@ -2931,6 +2935,10 @@ Lock all benchmark invariants for a named scenario (e.g. 'inferencex-agentx-mvp'
 Convert scenario lock errors to warnings; stamps submission_valid=false in the aggregate output. No-op without --scenario.
 <br/>_Flag (no value required)_
 
+#### `--server-cannot-report` `<list>`
+
+What the server cannot report, of: metrics, prompt_tokens, finish_reasons. A scenario that needs one then starts and stays valid with a flag instead of being refused or failed; a submission has to say why. No-op without --scenario.
+
 ### Warmup
 
 #### `--warmup-request-count`, `--num-warmup-requests` `<int>`
@@ -4518,6 +4526,10 @@ Lock all benchmark invariants for a named scenario (e.g. 'inferencex-agentx-mvp'
 
 Convert scenario lock errors to warnings; stamps submission_valid=false in the aggregate output. No-op without --scenario.
 <br/>_Flag (no value required)_
+
+#### `--server-cannot-report` `<list>`
+
+What the server cannot report, of: metrics, prompt_tokens, finish_reasons. A scenario that needs one then starts and stays valid with a flag instead of being refused or failed; a submission has to say why. No-op without --scenario.
 
 ### Warmup
 
@@ -6613,6 +6625,10 @@ Lock all benchmark invariants for a named scenario (e.g. 'inferencex-agentx-mvp'
 
 Convert scenario lock errors to warnings; stamps submission_valid=false in the aggregate output. No-op without --scenario.
 <br/>_Flag (no value required)_
+
+#### `--server-cannot-report` `<list>`
+
+What the server cannot report, of: metrics, prompt_tokens, finish_reasons. A scenario that needs one then starts and stays valid with a flag instead of being refused or failed; a submission has to say why. No-op without --scenario.
 
 ### Warmup
 

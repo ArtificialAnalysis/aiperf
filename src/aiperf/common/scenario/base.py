@@ -308,6 +308,12 @@ class ScenarioSpec(AIPerfBaseModel):
         description="Refuse settings that change what the scenario sends or when: a system prompt, request "
         "cancellation, a warmup phase, a concurrency ramp, and a request or session count.",
     )
+    require_engine_metrics: bool = Field(
+        default=False,
+        description="Refuse to start when the serving engine's own metrics cannot be read: nothing in the run would "
+        "then show whether the server uses speculative decoding. A run that declares it cannot give them "
+        "(--server-cannot-report metrics) starts, and carries a flag.",
+    )
     require_server_token_count: bool = Field(
         default=False,
         description="Require --use-server-token-count: the scenario's figures and checks compare replies with token "

@@ -278,5 +278,6 @@ SCENARIO_FIELDS: frozenset[str] = frozenset(
     {
         "scenario",
         "unsafe_override",
+        "server_cannot_report",
     }
 )

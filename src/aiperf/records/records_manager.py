@@ -2366,7 +2366,11 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 return None
             levels = levels_for(run_model_settings(self.run))
             score = await asyncio.to_thread(
-                score_export, requests_file, self.loop_run, levels
+                score_export,
+                requests_file,
+                self.loop_run,
+                levels,
+                declared=self.run.cfg.server_cannot_report,
             )
         except Exception as e:  # noqa: BLE001 - a run that cannot be graded must still write its results
             self._not_graded_because = f"the per-request file could not be read as written ({e!r})"  # fmt: skip
