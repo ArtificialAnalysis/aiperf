@@ -17,6 +17,7 @@ from aiperf.common.models.pooled_speed_models import (
     RequestFigures,
     Spread,
 )
+from aiperf.metrics.loop_fairness import fairness
 from aiperf.metrics.loop_scoring import RequestRow, waiting_inside
 
 PERIOD_NS = 300 * NANOS_PER_SECOND
@@ -52,6 +53,7 @@ def request_figures(
         ),
         reasoning_tokens=_spread(row.reasoning_tokens for row in replies),
         repeat_speed=repeat_speed(rows, window),
+        fairness=fairness(rows, window),
     )
 
 

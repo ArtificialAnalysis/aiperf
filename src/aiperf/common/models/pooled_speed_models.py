@@ -196,6 +196,32 @@ class RepeatSpeed(AIPerfBaseModel):
     )
 
 
+class Fairness(AIPerfBaseModel):
+    """How evenly the server treated the users, on all traffic inside the measuring window.
+
+    A user's service is the waiting its requests should have taken over the waiting they did take. What a request
+    should have taken is what requests of similar size took on average in the same run.
+    """
+
+    score: NonNegativeFloat = Field(
+        description="Harmonic mean of the users' service over its mean, times 100. 100 when every user was served "
+        "alike; lower the more unevenly they were served."
+    )
+    users: NonNegativeInt = Field(description="Users with a request in flight.")
+    slowest_user: NonNegativeInt = Field(
+        description="Lane of the user with the least service."
+    )
+    slowest_user_pct: NonNegativeFloat = Field(
+        description="Its service as a percentage of the median user's. Reported, not graded."
+    )
+    fastest_user: NonNegativeInt = Field(
+        description="Lane of the user with the most service."
+    )
+    fastest_user_pct: NonNegativeFloat = Field(
+        description="Its service as a percentage of the median user's. Reported, not graded."
+    )
+
+
 class RequestFigures(AIPerfBaseModel):
     """The figures published beside a point's speed, over the requests that speed counts: every successful request in
     flight inside the measuring window, each one whole."""
@@ -228,6 +254,10 @@ class RequestFigures(AIPerfBaseModel):
         default=None,
         description="How fast the server answered turns already sent in the run, against turns it had not seen. "
         "None when no 5-minute period has both.",
+    )
+    fairness: Fairness | None = Field(
+        default=None,
+        description="How evenly the server treated the users, failed requests included. None for one user.",
     )
 
 
