@@ -251,6 +251,7 @@ class TrajectorySource(ConversationSource):
         concurrency: int,
         random_seed: int,
         loop: LoopRules | None = None,
+        loop_requests: int | None = None,
         start_min_ratio: float = 0.25,
         start_max_ratio: float = 0.75,
         allow_dataset_wrap: bool = False,
@@ -307,6 +308,7 @@ class TrajectorySource(ConversationSource):
         # ``validate_dataset_wrap_policy``.
         self._target_size = concurrency
         self._loop = loop
+        self._expected_loop_requests = loop_requests
         self._loop_lanes: list[LoopLane] = []
         self._loop_roots: list[str] = []
         self._loop_turns: list[tuple[float, float]] = []
@@ -497,6 +499,23 @@ class TrajectorySource(ConversationSource):
                 trajectories.append(trajectory)
         return trajectories
 
+    def _set_holding(self, requests: int | None, roots: list[str]) -> int | None:
+        """How many of the loop's sessions, in time order, hold exactly ``requests`` turns; None when no such set
+        does, or the dataset names no count."""
+        if requests is None:
+            return None
+        held = 0
+        for size, root in enumerate(roots, start=1):
+            held += sum(
+                _as_timestamp_ms(turn.timestamp_ms) is not None
+                for cid in self._collect_trace_conversation_ids(root)
+                if (meta := self._metadata_lookup.get(cid)) is not None
+                for turn in meta.turns
+            )
+            if held >= requests:
+                return size if held == requests else None
+        return None
+
     def _build_loop_trajectories(self) -> list[Trajectory]:
         """Space one lane per concurrency slot evenly along the sessions' timeline.
 
@@ -522,16 +541,26 @@ class TrajectorySource(ConversationSource):
         starts = [start - origin_ms for (start, _), _ in timed]
         ends = [end - origin_ms for (_, end), _ in timed]
 
-        sizes = {
-            min(range(len(ends)), key=lambda k: abs(ends[k] - hours * 3_600_000)) + 1
-            for hours in self._loop.set_hours
-        }
-        sizes.add(len(ends))
-        longest_pass_ms = self._loop.longest_pass_seconds * MILLIS_PER_SECOND
-        fitting = [
-            k for k in sizes if ends[k - 1] / self._concurrency <= longest_pass_ms
-        ]
-        size = max(fitting, default=min(sizes))
+        def set_ending_nearest(hours: float) -> int:
+            return (
+                min(range(len(ends)), key=lambda k: abs(ends[k] - hours * 3_600_000))
+                + 1
+            )
+
+        if self._loop.rung_hours is not None:
+            # The dataset names the rung, so no other set competes with it. Its request count places its end
+            # exactly; the hours alone can pick one session too many when a short session follows the rung.
+            size = self._set_holding(
+                self._expected_loop_requests, [root for _, root in timed]
+            ) or set_ending_nearest(self._loop.rung_hours)
+        else:
+            sizes = {set_ending_nearest(hours) for hours in self._loop.set_hours}
+            sizes.add(len(ends))
+            longest_pass_ms = self._loop.longest_pass_seconds * MILLIS_PER_SECOND
+            fitting = [
+                k for k in sizes if ends[k - 1] / self._concurrency <= longest_pass_ms
+            ]
+            size = max(fitting, default=min(sizes))
         self._loop_roots = [root for _, root in timed[:size]]
         self._loop_ms = ends[size - 1]
         # Every loop turn as (place on the loop, pause the replay waits before it)
@@ -543,6 +572,12 @@ class TrajectorySource(ConversationSource):
             for turn in meta.turns
             if (timestamp_ms := _as_timestamp_ms(turn.timestamp_ms)) is not None
         )
+        if self._expected_loop_requests not in (None, len(self._loop_turns)):
+            raise ValueError(
+                f"The loop for {self._concurrency} users holds {len(self._loop_turns)} requests, but the dataset's "
+                f"rungs.json lists {self._expected_loop_requests} for this rung. The dataset file and its rungs.json "
+                "do not match."
+            )
 
         trajectories = []
         for lane in range(self._concurrency):
@@ -911,6 +946,16 @@ class TrajectorySource(ConversationSource):
 
         for runtime in branch_runtimes:
             start_ts = runtime.start_timestamp_ms
+            # A root that still has to send the spawning turn starts the branch
+            # itself; seeding the children too would run them twice. This also
+            # covers a snapshot taken at the timestamp the spawning turn and the
+            # branch start share.
+            if (
+                runtime.spawning_turn_index is not None
+                and root_next_idx is not None
+                and root_next_idx <= runtime.spawning_turn_index
+            ):
+                continue
             if start_ts is not None and t_star_ms < start_ts:
                 spawn_ts = (
                     _turn_timestamp_ms(root_meta, runtime.spawning_turn_index)
