@@ -34,23 +34,6 @@ from aiperf.server_metrics.storage import HistogramTimeSeries, ScalarTimeSeries
 
 _logger = AIPerfLogger(__name__)
 
-
-class _WarnedResets:
-    """The counters already warned about. The statistics are worked out again at every refresh, and a server whose
-    /metrics is answered by several processes shows the same drop each time."""
-
-    def __init__(self) -> None:
-        self._labels: set[str] = set()
-
-    def first_time(self, label: str) -> bool:
-        if label in self._labels:
-            return False
-        self._labels.add(label)
-        return True
-
-
-_warned_resets = _WarnedResets()
-
 # =============================================================================
 # Public API: Statistics Computation
 # =============================================================================
@@ -63,7 +46,6 @@ def compute_stats(
     *,
     labels: dict[str, str] | None = None,
     slice_duration: float | None = None,
-    metric_name: str | None = None,
 ) -> GaugeSeries | CounterSeries | HistogramSeries | None:
     """Compute statistics from a time series based on metric type.
 
@@ -118,7 +100,6 @@ def compute_stats(
                 time_filter,
                 labels,
                 slice_duration,
-                metric_name=metric_name,
             )
         case PrometheusMetricType.HISTOGRAM:
             return _compute_histogram_stats(
@@ -307,8 +288,6 @@ def _compute_counter_stats(
     time_filter: TimeRangeFilter | None,
     labels: dict[str, str] | None = None,
     slice_duration: float | None = None,
-    *,
-    metric_name: str | None = None,
 ) -> CounterSeries | None:
     """Compute counter statistics from a ScalarTimeSeries.
 
@@ -358,32 +337,19 @@ def _compute_counter_stats(
     raw_delta = float(filtered_values[-1]) - reference_value
     duration_ns = filtered_timestamps[-1] - reference_timestamp
 
-    # Detect counter resets: a Prometheus counter should only rise, so a negative delta is a server restart,
-    # or two scrapes whose answers came back in another order than the server read its counters. Scrapes go out
-    # every interval without waiting for the last, and a sample is placed by its first byte.
+    # Detect counter resets (common during server restarts)
+    # Prometheus counters should be monotonically increasing, but resets cause negative deltas
     # Check for multiple resets by examining all deltas
     deltas = np.diff(filtered_values)
     reset_count = np.sum(deltas < 0)
 
     if reset_count > 0:
-        # Named, so that one counter's warning does not stand for another's with the same labels.
-        metric_label = (
-            "counter metric"
-            + (f" {metric_name}" if metric_name else "")
-            + (f" with labels {labels}" if labels else "")
-        )
-        largest = int(np.argmin(deltas))
-        message = (
-            f"Detected {reset_count} counter reset(s) in {metric_label}: at the largest, the counter fell by "
-            f"{-float(deltas[largest]):,.0f} from {float(filtered_values[largest]):,.0f}. "
-            f"A fall to near zero means the server restarted during profiling; a small one means it was slow to "
-            f"answer and overlapping scrapes came back out of order. "
+        metric_label = "counter metric" + (f" with labels {labels}" if labels else "")
+        _logger.warning(
+            f"Detected {reset_count} counter reset(s) in {metric_label}. "
+            f"This typically indicates server restart(s) during profiling. "
             f"Statistics may be inaccurate. Raw delta: {raw_delta:.2f}"
         )
-        if _warned_resets.first_time(metric_label):
-            _logger.warning(f"{message} Later resets of this counter are not shown.")
-        else:
-            _logger.debug(message)
 
     # Handle counter reset - use max(0) for negative deltas
     total_delta = max(raw_delta, 0.0)
