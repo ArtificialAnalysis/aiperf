@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import math
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -1007,3 +1008,21 @@ class TestServerMetricsDataCollectorCredentialRedaction:
         assert record is not None
         assert "s3cret" not in record.endpoint_url
         assert record.endpoint_url == "http://<redacted>@127.0.0.1:34883/metrics"
+
+
+@pytest.mark.asyncio
+async def test_slow_periodic_scrape_has_only_one_in_flight() -> None:
+    """Repeated timer ticks cannot retain arbitrarily many pending responses."""
+    collector = ServerMetricsDataCollector(endpoint_url="http://server:8000/metrics")
+    release = asyncio.Event()
+    collector.collect_and_process_metrics = AsyncMock(side_effect=release.wait)
+    try:
+        for _ in range(1000):
+            await collector._collect_metrics_loop()
+        assert len(collector.tasks) == 1
+        release.set()
+        await collector._collection_task
+        collector.collect_and_process_metrics.assert_awaited_once()
+    finally:
+        release.set()
+        await collector.wait_for_tasks()
