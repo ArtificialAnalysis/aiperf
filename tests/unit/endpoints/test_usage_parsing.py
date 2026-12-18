@@ -107,6 +107,28 @@ class TestChatEndpointUsageSpecific:
         model_endpoint = create_model_endpoint(EndpointType.CHAT)
         return create_endpoint_with_mock_transport(ChatEndpoint, model_endpoint)
 
+    def test_parse_reads_reasoning_tokens_at_the_top_level_of_usage(self, endpoint):
+        """The streamed usage chunk of an SGLang build that does not nest the count."""
+        mock_response = create_mock_response(
+            12345,
+            {
+                "object": "chat.completion.chunk",
+                "choices": [],
+                "usage": {
+                    "prompt_tokens": 20,
+                    "completion_tokens": 60,
+                    "total_tokens": 80,
+                    "prompt_tokens_details": {"cached_tokens": 0},
+                    "reasoning_tokens": 50,
+                },
+            },
+        )
+
+        parsed = endpoint.parse_response(mock_response)
+
+        assert parsed is not None
+        assert parsed.usage.reasoning_tokens == 50
+
     def test_parse_with_nested_reasoning_tokens(self, endpoint):
         """Test parsing response with nested reasoning tokens (o1/o3 models)."""
         mock_response = create_mock_response(
@@ -427,6 +449,33 @@ class TestUsageVendorEnvelopes:
         """Gemini's thoughtsTokenCount surfaces as the reasoning_tokens property."""
         usage = Usage({"usageMetadata": {"thoughtsTokenCount": 200}})
         assert usage.reasoning_tokens == 200
+
+    def test_sglang_reasoning_tokens_at_the_top_level_is_read(self):
+        """Some SGLang builds send the reasoning count only at the top level of usage."""
+        usage = Usage(
+            {
+                "prompt_tokens": 10,
+                "completion_tokens": 50,
+                "total_tokens": 60,
+                "prompt_tokens_details": {"cached_tokens": 0},
+                "reasoning_tokens": 41,
+            }
+        )
+        assert usage.reasoning_tokens == 41
+
+    def test_nested_reasoning_tokens_is_taken_before_the_top_level_one(self):
+        usage = Usage(
+            {
+                "completion_tokens": 50,
+                "reasoning_tokens": 7,
+                "completion_tokens_details": {"reasoning_tokens": 41},
+            }
+        )
+        assert usage.reasoning_tokens == 41
+
+    def test_usage_with_no_reasoning_count_anywhere_has_none(self):
+        usage = Usage({"prompt_tokens": 10, "completion_tokens": 50})
+        assert usage.reasoning_tokens is None
 
     def test_gemini_cached_content_maps_to_cache_read(self):
         """Gemini's cachedContentTokenCount surfaces as prompt_cache_read_tokens."""

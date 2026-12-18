@@ -31,6 +31,7 @@ from aiperf.common.control_structs import (
     encode_command_payload,
 )
 from aiperf.common.enums import CommandType, CreditPhase, LifecycleState
+from aiperf.common.environment import Environment
 from aiperf.common.models import ErrorDetails, PhaseRecordsStats
 from aiperf.common.service_registry import ServiceRegistry
 from aiperf.controller.system_controller import SystemController
@@ -346,8 +347,9 @@ class TestProfileCompleteRelay:
             controller, Command(cid="c-1", cmd=CommandType.PROFILE_COMPLETE)
         )
 
-        assert any(
-            "too slow" in str(call) for call in controller.warning.call_args_list
+        controller.warning.assert_called_once_with(
+            "'sm-1' has not responded to profile_complete in "
+            f"{Environment.SERVICE.COMMAND_RESPONSE_TIMEOUT:g} s"
         )
 
 
@@ -747,7 +749,11 @@ class TestRelayTransportErrorSeverity:
         )
 
         SystemController._log_relay_transport_error(
-            controller, CommandType.PROFILE_COMPLETE, "gpu-1", self._error(errno)
+            controller,
+            CommandType.PROFILE_COMPLETE,
+            "gpu-1",
+            self._error(errno),
+            timeout=30.0,
         )
 
         controller.warning.assert_not_called()
@@ -770,6 +776,7 @@ class TestRelayTransportErrorSeverity:
             CommandType.PROFILE_COMPLETE,
             "records-1",
             self._error(zmq.EHOSTUNREACH),
+            timeout=30.0,
         )
 
         controller.warning.assert_called_once()
@@ -786,6 +793,7 @@ class TestRelayTransportErrorSeverity:
             CommandType.PROFILE_COMPLETE,
             "gpu-1",
             ErrorDetails(type="TimeoutError", message="Command timed out"),
+            timeout=30.0,
         )
 
         controller.warning.assert_called_once()
@@ -799,6 +807,7 @@ class TestRelayTransportErrorSeverity:
             CommandType.PROFILE_COMPLETE,
             "ghost-1",
             self._error(zmq.EHOSTUNREACH),
+            timeout=30.0,
         )
 
         controller.warning.assert_called_once()
