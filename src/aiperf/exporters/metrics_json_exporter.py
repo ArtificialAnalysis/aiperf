@@ -186,6 +186,7 @@ class MetricsJsonExporter(MetricsBaseExporter):
             from aiperf.exporters.aggregate.aggregate_base_exporter import (
                 _build_run_metadata_dict,
                 compute_submission_outcome,
+                responses_for_overflow_rate,
             )
 
             validator_submission_valid = outcome.submission_valid
@@ -203,10 +204,11 @@ class MetricsJsonExporter(MetricsBaseExporter):
             # (ContextOverflowCountMetric is ERROR_ONLY); adding the merged
             # context_overflow_count again would double-count them.
             context_overflow_count = _metric_avg("context_overflow_count")
-            total_responses = (
-                _metric_avg("request_count")
+            total_responses = responses_for_overflow_rate(
+                measured_responses=_metric_avg("request_count")
                 + _metric_avg("error_request_count")
-                + skipped_context_overflow_count
+                + skipped_context_overflow_count,
+                request_rows=getattr(self._results, "request_rows", None),
             )
 
             run_stop = getattr(self._results, "run_stop", None)
@@ -282,6 +284,9 @@ class MetricsJsonExporter(MetricsBaseExporter):
             export_data.pooled_spec_decode_acceptance_histogram = spec_decode_histogram
 
         export_data.run_checks = getattr(self._results, "run_checks", None)
+        export_data.run_checks_slice_requests = getattr(
+            self._results, "run_checks_slice_requests", None
+        )
         export_data.measuring_start_s = getattr(
             self._results, "measuring_start_s", None
         )

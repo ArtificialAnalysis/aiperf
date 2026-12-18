@@ -12,6 +12,7 @@ from pydantic import ConfigDict, Field, PositiveInt, model_validator
 
 from aiperf.common.finite import FiniteFloat
 from aiperf.common.models import AIPerfBaseModel
+from aiperf.common.models.run_check_models import CheckLevels
 
 if TYPE_CHECKING:
     from aiperf.config.resolution.plan import BenchmarkRun
@@ -56,6 +57,11 @@ class ModelSettings(AIPerfBaseModel):
         description="The most output tokens any request may ask for: the top of the dataset's cap formula. A turn "
         "that asks for more, or names no cap, is sent with this one.",
     )
+    checks: dict[str, CheckLevels] = Field(
+        default_factory=dict,
+        description="The levels of each run check, by the check's name. A check left out keeps the levels the "
+        "client ships with.",
+    )
 
     @model_validator(mode="after")
     def _sampling_sets_every_field(self) -> Self:
@@ -93,7 +99,17 @@ def load_model_settings(directory: str, model: str) -> ModelSettings | None:
     file = _settings_file(directory, model)
     if not file.is_file():
         return None
-    return ModelSettings.model_validate_json(file.read_bytes())
+    settings = ModelSettings.model_validate_json(file.read_bytes())
+    # Imported here: the checks' module reads these settings.
+    from aiperf.metrics.loop_grading import DEFAULT_LEVELS
+
+    unknown = sorted(settings.checks.keys() - DEFAULT_LEVELS.keys())
+    if unknown:
+        # Found now, not when the run is graded at its end.
+        raise ValueError(
+            f"{model}.json names checks that do not exist: {', '.join(unknown)}"
+        )
+    return settings
 
 
 def _settings_file(directory: str, model: str) -> Any:

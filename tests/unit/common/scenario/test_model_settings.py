@@ -9,7 +9,7 @@ import pytest
 from pytest import param
 
 from aiperf.common.environment import Environment
-from aiperf.common.scenario import ScenarioLockError, apply_scenario
+from aiperf.common.scenario import ScenarioLockError, apply_scenario, model_settings
 from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
 from aiperf.common.scenario.model_settings import (
     SAMPLING_FIELDS,
@@ -20,6 +20,7 @@ from aiperf.common.scenario.model_settings import (
 from aiperf.config.config import BenchmarkConfig
 from aiperf.config.resolution.plan import BenchmarkRun
 from aiperf.dataset.loader.dag_jsonl import DagJsonlLoader, DagLoadError
+from aiperf.metrics.loop_grading import DEFAULT_LEVELS
 
 SETTINGS_DIR = AGENTPERF_V2.model_settings_dir
 SETTINGS_FILES = sorted(
@@ -94,6 +95,8 @@ def test_load_model_settings_every_file_loads_and_names_its_own_model(
 
     assert settings.model == model
     assert settings.sampling.keys() == set(SAMPLING_FIELDS)
+    # The file is the one place a model's levels are set, so none is left to the client's own.
+    assert settings.checks.keys() == DEFAULT_LEVELS.keys()
 
 
 def test_load_model_settings_model_without_a_file_has_none() -> None:
@@ -295,6 +298,25 @@ def test_model_settings_file_that_does_not_set_exactly_the_sampling_fields_is_re
 
     with pytest.raises(ValueError, match=said):
         ModelSettings(model="m", sampling=sampling)
+
+
+def test_load_model_settings_check_that_does_not_exist_is_refused_when_the_file_is_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Found before the run starts, not when it is graded at its end.
+    (tmp_path / "some-model.json").write_bytes(
+        orjson.dumps(
+            {
+                "model": "some-model",
+                "sampling": NEUTRAL_SAMPLING,
+                "checks": {"reply_at_cap": {"invalid_above": 1}},
+            }
+        )
+    )
+    monkeypatch.setattr(model_settings, "_settings_file", lambda _, model: tmp_path / f"{model}.json")  # fmt: skip
+
+    with pytest.raises(ValueError, match="checks that do not exist: reply_at_cap"):
+        load_model_settings("agentperf_v2_models", "some-model")
 
 
 def test_apply_scenario_boolean_given_for_a_pinned_number_is_refused() -> None:

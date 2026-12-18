@@ -9,6 +9,7 @@ from aiperf.common.changed_settings import changed_settings, changed_settings_li
 from aiperf.common.enums import RunCheckStatus
 from aiperf.common.exceptions import ConsoleExporterDisabled
 from aiperf.common.mixins import AIPerfLoggerMixin
+from aiperf.common.models.run_check_models import RunCheck
 from aiperf.common.scenario.registry import SCENARIOS
 from aiperf.exporters.exporter_config import ExporterConfig
 
@@ -16,8 +17,15 @@ STATUS_STYLES = {
     RunCheckStatus.OK: "green",
     RunCheckStatus.WARN: "bold yellow",
     RunCheckStatus.FAIL: "bold red",
-    RunCheckStatus.UNAVAILABLE: "dim",
+    # A field the server left out is a flag, like a warning.
+    RunCheckStatus.NOT_REPORTED: "bold yellow",
+    RunCheckStatus.NOT_APPLICABLE: "dim",
 }
+
+
+def _status_cell(check: RunCheck) -> str:
+    style = STATUS_STYLES[check.status]
+    return f"[{style}]{check.status.replace('_', ' ').upper()}[/{style}]"
 
 
 class ConsoleRunChecksExporter(AIPerfLoggerMixin):
@@ -79,13 +87,7 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
         table.add_column("Result")
         table.add_column("Limits", style="dim")
         for check in self.run_checks:
-            style = STATUS_STYLES[check.status]
-            table.add_row(
-                check.name,
-                f"[{style}]{check.status.upper()}[/{style}]",
-                check.detail,
-                check.limits,
-            )
+            table.add_row(check.name, _status_cell(check), check.detail, check.limits)
         return table
 
     def _figures(self) -> list[str]:

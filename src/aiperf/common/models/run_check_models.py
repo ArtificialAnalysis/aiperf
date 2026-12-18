@@ -6,6 +6,7 @@ from pydantic import (
     ConfigDict,
     Field,
     NonNegativeInt,
+    field_validator,
     model_validator,
 )
 
@@ -136,12 +137,21 @@ class RunCheck(AIPerfBaseModel):
 
     name: str = Field(description="Check identifier, e.g. 'replies_at_cap'.")
     status: RunCheckStatus = Field(
-        description="ok, warn, fail, or unavailable when the run lacks the data."
+        description="ok, warn or fail; not_reported when the server left out a field the check reads, which is a "
+        "flag; not_applicable when the check cannot apply to the run."
     )
     value: FiniteFloat | None = Field(
         default=None,
-        description="The figure the limits apply to. None when unavailable.",
+        description="The figure the limits apply to. None when not reported or not applicable.",
     )
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def _read_older_status(cls, status: object) -> object:
+        """Read 'unavailable', which older results files hold, as not applicable: it carried no flag."""
+        older = isinstance(status, str) and status.lower() == "unavailable"
+        return "not_applicable" if older else status
+
     limits: str = Field(description="The warn and fail limits, in words.")
     detail: str = Field(description="What was measured, with the counts behind it.")
 

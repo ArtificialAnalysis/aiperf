@@ -122,6 +122,10 @@ async def test_turns_after_a_length_refusal_are_sent_and_counted_as_failed(
     # Three refusals in 22 requests is past the 1% the scenario allows, so the run is no valid submission.
     reasons = result.json.metadata["submission_invalid_reasons"]
     assert "run_check_failed:failed_requests" in reasons
+    # One refusal is enough for that, whatever share of the requests it is.
+    assert "run_check_failed:length_refusals" in reasons
+    # Said as it happened, and once, though the server refused three.
+    assert result.log.count("One refusal makes the run an invalid submission") == 1
     check = next(c for c in result.json.run_checks if c.name == "failed_requests")
     assert "on context overflow" in check.detail
 
