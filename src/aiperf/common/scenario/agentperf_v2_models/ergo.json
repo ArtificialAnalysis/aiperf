@@ -43,6 +43,9 @@
     "first_token_wait": {
       "invalid_above": 600
     },
+    "fairness": {
+      "invalid_below": 90
+    },
     "completion": {
       "invalid_above": 0
     }
