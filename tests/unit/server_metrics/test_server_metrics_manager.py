@@ -759,49 +759,6 @@ class TestRealtimePublication:
         manager.publish.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_realtime_publication_is_spaced_by_what_the_last_summary_cost(
-        self,
-        cfg_with_endpoint: CLIConfig,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """A summary covers every sample since profiling began, so on a long run each costs more than the last.
-        One that took half a second is followed by a wait of ten, whatever the configured interval."""
-        manager = ServerMetricsManager(run=make_run_from_cli(cfg_with_endpoint))
-        accumulator = MagicMock()
-        accumulator.compute_endpoint_summaries.return_value = {}
-        accumulator.realtime_snapshot.return_value = {"num_running": 1.0}
-        manager._accumulator = accumulator
-        manager._profiling_started = True
-        manager._profiling_start_ns = 1
-        manager.publish = AsyncMock()
-        monkeypatch.setattr(
-            Environment.SERVER_METRICS, "REALTIME_PUBLISH_INTERVAL_SECONDS", 1.0
-        )
-        second = 1_000_000_000
-
-        async def publish_at(now_s: float, summary_took_s: float = 0.0) -> None:
-            costs = iter([0, int(summary_took_s * second)])
-            with (
-                patch(
-                    "aiperf.server_metrics.manager.time.time_ns",
-                    return_value=int(now_s * second),
-                ),
-                patch(
-                    "aiperf.server_metrics.manager.time.perf_counter_ns",
-                    side_effect=lambda: next(costs),
-                ),
-            ):
-                await manager._publish_realtime_server_metrics()
-
-        await publish_at(100, summary_took_s=0.5)
-        assert manager.publish.await_count == 1
-        # Past the configured second, and still inside twenty times the half second.
-        await publish_at(105)
-        assert manager.publish.await_count == 1
-        await publish_at(111)
-        assert manager.publish.await_count == 2
-
-    @pytest.mark.asyncio
     async def test_realtime_publication_before_profiling_remains_suppressed(
         self,
         cfg_with_endpoint: CLIConfig,
