@@ -1140,7 +1140,10 @@ class SystemController(
         for service_id, response in zip(service_ids, responses, strict=True):
             if isinstance(response, ErrorDetails):
                 self._log_relay_transport_error(
-                    CommandType.PROFILE_COMPLETE, service_id, response
+                    CommandType.PROFILE_COMPLETE,
+                    service_id,
+                    response,
+                    timeout=Environment.SERVICE.COMMAND_RESPONSE_TIMEOUT,
                 )
             elif isinstance(response, CommandErr):
                 self.warning(
@@ -1168,7 +1171,7 @@ class SystemController(
                 )
 
     def _log_relay_transport_error(
-        self, cmd: str, service_id: str, error: ErrorDetails
+        self, cmd: str, service_id: str, error: ErrorDetails, *, timeout: float
     ) -> None:
         """Log a relay send failure, muting only an optional peer that has departed.
 
@@ -1201,6 +1204,9 @@ class SystemController(
                 lambda: f"{cmd} relay to '{service_id}': optional peer already "
                 f"gone (errno={error.code})"
             )
+            return
+        if error.type == "TimeoutError":
+            self.warning(f"'{service_id}' has not responded to {cmd} in {timeout:g} s")
             return
         self.warning(f"{cmd} relay to '{service_id}': {error}")
 
@@ -1312,7 +1318,10 @@ class SystemController(
         for service_id, response in zip(service_ids, responses, strict=True):
             if isinstance(response, ErrorDetails):
                 self._log_relay_transport_error(
-                    CommandType.PROFILE_CANCEL, service_id, response
+                    CommandType.PROFILE_CANCEL,
+                    service_id,
+                    response,
+                    timeout=Environment.SERVICE.PROFILE_CANCEL_TIMEOUT,
                 )
             elif isinstance(response, CommandErr):
                 self.warning(
