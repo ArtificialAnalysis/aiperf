@@ -124,7 +124,8 @@ class PhaseLifecycle:
         if self.state in _SENDING_COMPLETE_STATES:
             raise ValueError("Credit phase already completed sending")
         self.state = PhaseState.SENDING_COMPLETE
-        self.sending_complete_at_ns = time.time_ns()
+        # In this phase's clock frame, as a loop's window and the requests' exported times are.
+        self.sending_complete_at_ns = self.now_ns()
         if timeout_triggered:
             self.timeout_triggered = True
 

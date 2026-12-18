@@ -108,6 +108,8 @@ class Credit(
     """The loop lane whose slice holds this request; None outside a slice."""
     lane: int | None = None
     """The loop lane that sent this request, measured or not; None off the loop."""
+    length_refusal_ends_session: bool = True
+    """False when a scenario sends the session's later turns after the server refuses this one as too long."""
 
     @property
     def is_final_turn(self) -> bool:
@@ -215,6 +217,8 @@ class TurnToSend(Struct, frozen=True):
     """The loop lane whose slice holds this request; None outside a slice."""
     lane: int | None = None
     """The loop lane that sent this request, measured or not; None off the loop."""
+    length_refusal_ends_session: bool = True
+    """False when a scenario sends the session's later turns after the server refuses this one as too long."""
 
     @property
     def is_final_turn(self) -> bool:

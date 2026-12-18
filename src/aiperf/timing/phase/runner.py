@@ -9,6 +9,7 @@ Owns the LoopScheduler and all per-phase components (lifecycle, progress, stop_c
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import time
 import uuid
@@ -202,6 +203,7 @@ class PhaseRunner(TaskManagerMixin):
         self._return_wait_task: asyncio.Task | None = None
         self._router_phase_started = False
         self._was_cancelled = False
+        self._strategy: TimingStrategyProtocol | None = None
         self._rampers: list[RateControllerProtocol] = []
         self._baseline_start_ns: int | None = None
         self._baseline_end_ns: int | None = None
@@ -428,6 +430,25 @@ class PhaseRunner(TaskManagerMixin):
             ramper.stop()
         self._scheduler.cancel_all()
 
+    async def publish_cancelled(self) -> None:
+        """Publish what the phase had recorded when it was cancelled: its counts, its branch counters and, on the
+        loop, its record with measuring ended at the cancel. A cancelled run's results are written at once, before
+        the phase complete message that carries these for a phase that ends by itself."""
+        if self._strategy is None or not self._lifecycle.is_started:
+            return
+        loop_slice_times = getattr(self._strategy, "loop_slice_times", None)
+        try:
+            await self._phase_publisher.publish_phase_complete(
+                self._progress.create_stats(self._lifecycle),
+                branch_stats=self._snapshot_branch_stats(),
+                loop_slice_times=loop_slice_times(cancelled=True)
+                if callable(loop_slice_times)
+                else None,
+                cancelled=True,
+            )
+        except Exception as e:  # noqa: BLE001 - the cancel goes on without the record
+            self.warning(f"Could not publish the cancelled phase's record: {e!r}")
+
     def _raise_if_control_node_failed(self) -> None:
         """Re-raise a fatal request-free control-node failure recorded on the
         progress tracker (via the router's fatal-error sink), so the phase exits
@@ -513,7 +534,7 @@ class PhaseRunner(TaskManagerMixin):
         Returns:
             CreditPhaseStats snapshot of final phase state.
         """
-        strategy = self._build_strategy()
+        strategy = self._strategy = self._build_strategy()
         try:
             self._register_strategy_with_callback_handler(strategy)
             return await self._run_strategy(
@@ -583,7 +604,14 @@ class PhaseRunner(TaskManagerMixin):
                 phase=self._config.phase,
                 phase_index=self._config.phase_index,
             )
-            self._branch_orchestrator.cleanup()
+            # A loop that stopped measuring, or a phase that ran out of time or was cancelled, ends its sessions
+            # where they are.
+            lifecycle = self._lifecycle
+            self._branch_orchestrator.cleanup(
+                sessions_cut_short=lifecycle.loop_finished
+                or lifecycle.timeout_triggered
+                or lifecycle.was_cancelled
+            )
         self._release_tree_slots()
         if self._return_wait_task is None or self._return_wait_task.done():
             self._release_router_phase_state()
@@ -1042,10 +1070,17 @@ class PhaseRunner(TaskManagerMixin):
             self._release_stuck_slots()
         self._progress.all_credits_returned_event.set()
 
-    async def _wait_for_accelerated_warmup_handoff(self) -> None:
-        timeout = (
-            None if self._lifecycle.loop_finished else self._config.grace_period_sec
-        )
+    async def _wait_for_accelerated_warmup_handoff(
+        self, *, stopped: bool = False
+    ) -> None:
+        """Wait for the requests in flight. A loop that finished waits for them without limit: they finish and
+        count. One that was stopped has cancelled them, so it waits only as long as a cancel may take."""
+        if stopped:
+            timeout = Environment.TIMING.CANCEL_DRAIN_TIMEOUT
+        else:
+            timeout = (
+                None if self._lifecycle.loop_finished else self._config.grace_period_sec
+            )
         if timeout is None or math.isinf(timeout):
             await self._wait_for_accelerated_warmup_wire_drain()
         else:
@@ -1055,13 +1090,24 @@ class PhaseRunner(TaskManagerMixin):
                     timeout=timeout,
                 )
             except TimeoutError as exc:
+                if stopped:
+                    # A request that never comes back, as from a hung worker, must not hold the results.
+                    self.error(
+                        f"Timeout waiting {timeout}s for the stopped run's cancelled requests to return. "
+                        "Forcing phase completion."
+                    )
+                    self._release_stuck_slots()
+                    self._progress.all_credits_returned_event.set()
+                    return
                 await self._cancel_accelerated_warmup_drain(timeout=timeout)
                 raise TimeoutError(
                     "Accelerated warmup drain timed out before all wire "
                     "requests returned"
                 ) from exc
         self.info(
-            "All accelerated-warmup wire requests returned; "
+            "All requests in flight returned after the loop ended."
+            if self._lifecycle.loop_finished
+            else "All accelerated-warmup wire requests returned; "
             "preserving paused DAG work for profiling handoff."
         )
         self._progress.all_credits_returned_event.set()
@@ -1105,6 +1151,21 @@ class PhaseRunner(TaskManagerMixin):
             self.notice(self._format_phase_sending_complete(stats))
             await self._phase_publisher.publish_progress(stats)
             await self._phase_publisher.publish_phase_sending_complete(stats)
+
+    async def _cancelled_credits_returned(self) -> None:
+        """Return once every request that was cancelled has reported back.
+
+        The event alone will not do. It is held back while a subagent's work is pending, and a parent can be left
+        waiting on a subagent whose paused turn was dropped when sending stopped. With every request cancelled
+        that work can never finish, so the event never came, and the wait ran out with an error although each
+        cancelled request had reported back at once.
+        """
+        returned = self._progress.all_credits_returned_event
+        # The live count, not the one frozen when sending stopped: a subagent's request can be sent after that.
+        while not (returned.is_set() or self._progress.in_flight <= 0):
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(returned.wait(), timeout=0.05)
+        returned.set()
 
     async def _wait_for_returning_complete(
         self,
@@ -1153,7 +1214,9 @@ class PhaseRunner(TaskManagerMixin):
                 return
 
             if allows_pending_branch_handoff:
-                await self._wait_for_accelerated_warmup_handoff()
+                await self._wait_for_accelerated_warmup_handoff(
+                    stopped=getattr(strategy, "run_stop", None) is not None
+                )
                 return
 
             timeout = self._lifecycle.time_left_in_seconds(include_grace_period=True)
@@ -1175,11 +1238,8 @@ class PhaseRunner(TaskManagerMixin):
                 )
                 await self._credit_router.cancel_all_credits()
                 stats = self._progress.create_stats(self._lifecycle)
-                need = (
-                    stats.final_requests_sent
-                    - stats.requests_completed
-                    - stats.requests_cancelled
-                )
+                # Every request still out, those sent after the count of sent requests was frozen among them.
+                need = stats.in_flight_requests
                 self.info(
                     f"Waiting for all cancelled credits to be returned for "
                     f"phase {self._config.phase}. Need {need} more credits."
@@ -1196,8 +1256,7 @@ class PhaseRunner(TaskManagerMixin):
                 drain_timeout = Environment.TIMING.CANCEL_DRAIN_TIMEOUT
                 try:
                     await asyncio.wait_for(
-                        self._progress.all_credits_returned_event.wait(),
-                        timeout=drain_timeout,
+                        self._cancelled_credits_returned(), timeout=drain_timeout
                     )
                     self.info(
                         f"All cancelled credits returned for phase {self._config.phase}"

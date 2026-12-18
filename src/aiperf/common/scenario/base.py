@@ -12,6 +12,48 @@ from aiperf.common.models import AIPerfBaseModel
 from aiperf.plugin.enums import TimingMode
 
 
+class DeadServerStop(AIPerfBaseModel):
+    """When failed requests mean the server is dead, so the run stops. A request cut off by the client is not counted."""
+
+    model_config = ConfigDict(frozen=True)
+
+    failures_in_a_row: int = Field(
+        ge=1,
+        description="The run stops when more requests than this fail in a row, or more than "
+        "failures_in_a_row_per_user times the users if that is larger.",
+    )
+    failures_in_a_row_per_user: int = Field(
+        ge=0,
+        description="Failures in a row allowed per user, so the limit grows with the run.",
+    )
+    min_failing_seconds: float = Field(
+        default=0,
+        ge=0,
+        description="Neither rule stops the run until its condition has held this long: the failures in a row from "
+        "first to last, or the span's failed share over its limit. So a server that refuses every request for a "
+        "moment does not stop the run.",
+    )
+    span_seconds: float = Field(
+        gt=0,
+        description="The run also stops when too large a share of the requests that ended in a span this long failed.",
+    )
+    span_min_requests: int = Field(
+        ge=1,
+        description="Requests that must end in a span before it is judged, or span_min_requests_per_user times the "
+        "users if that is larger.",
+    )
+    span_min_requests_per_user: int = Field(
+        ge=0,
+        description="Requests per user that must end in a span before it is judged, so that failing every request "
+        "in flight at once, about 1.5 per user at most, cannot stop the run.",
+    )
+    span_failed_share: float = Field(
+        gt=0,
+        le=1,
+        description="The share of a span's requests above which the run stops.",
+    )
+
+
 class LoopRules(AIPerfBaseModel):
     """How a scenario lays lanes out on the loop of sessions in its dataset."""
 
@@ -26,11 +68,18 @@ class LoopRules(AIPerfBaseModel):
         "successful first reply, then start measuring, so the uncached first requests have cleared the server before "
         "anything is measured. A lane whose first request fails sends its next request in its place.",
     )
+    measure_margin_seconds: float = Field(
+        default=0,
+        ge=0,
+        description="Wall time between every lane's first reply and the start of measuring. What is sent in it is "
+        "not measured: every lane sends its next request at once then, and a server may still be reading again the "
+        "histories it dropped during the held start. AIPERF_LOOP_MEASURE_MARGIN_SECONDS overrides it.",
+    )
     measure_for_seconds: float | None = Field(
         default=None,
         gt=0,
-        description="When set, measuring stops this long after it starts: no new requests go out, and the requests in "
-        "flight finish and count.",
+        description="When set, measuring lasts this long: then no new requests go out, and the requests in flight "
+        "finish and count. Lanes that pass their slices sooner go on sending, unmeasured, until then.",
     )
     measure_for_from_users: int | None = Field(
         default=None,
@@ -42,8 +91,25 @@ class LoopRules(AIPerfBaseModel):
         default=None,
         gt=0,
         description="When set, the longest wall time from the phase's first request to wait for the first replies. Past "
-        "it, the run ends as failed, not settled. AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS overrides it; none waits as "
-        "long as it takes.",
+        "it, the run is stopped and written as an invalid submission. AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS overrides "
+        "it; none waits as long as it takes.",
+    )
+    dead_server_stop: DeadServerStop | None = Field(
+        default=None,
+        description="When set, the run stops, as an invalid submission, once failed requests show the server is dead.",
+    )
+    pause_after_failure_seconds: float = Field(
+        default=0,
+        ge=0,
+        description="After a failed request, that user's next request waits at least this long, and a skip of idle "
+        "time leaves at least this much of the pause. With no pause, a server that fails every request at once is "
+        "sent the rest of the loop at once.",
+    )
+    length_refusal_ends_session: bool = Field(
+        default=True,
+        description="When true, a session ends at the first request the server refuses as too long for its context, "
+        "and its later turns are never sent. When false, that request is a failed request like any other: the "
+        "session goes on, and every later turn is sent and counted.",
     )
     set_hours: tuple[PositiveFloat, ...] = Field(
         description="Loop lengths, in hours, of the nested sets low concurrencies use."
@@ -67,6 +133,7 @@ class LoopRules(AIPerfBaseModel):
         set_hours: float | None,
         longest_pass_seconds: float | None,
         measure_wait_cap_seconds: float | None,
+        measure_margin_seconds: float | None = None,
     ) -> LoopRules:
         """The rules for one run.
 
@@ -79,6 +146,8 @@ class LoopRules(AIPerfBaseModel):
         updates: dict[str, Any] = {}
         if measure_wait_cap_seconds is not None:
             updates["measure_wait_cap_seconds"] = measure_wait_cap_seconds
+        if measure_margin_seconds is not None:
+            updates["measure_margin_seconds"] = measure_margin_seconds
         if rung_hours is None:
             if set_hours is not None:
                 updates["set_hours"] = (set_hours,)
