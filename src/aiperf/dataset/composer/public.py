@@ -131,14 +131,28 @@ class PublicDatasetComposer(BaseDatasetComposer):
         if loader_metadata.is_trace:
             self._inject_trace_kwargs(loader_metadata, kwargs)
 
-        if self._public_dataset.filters:
-            if not self._loader_accepts_kwarg(loader_class, "filters"):
-                raise ValueError(
-                    f"Public dataset {dataset_type!r} does not support --dataset-filter"
-                )
-            kwargs["filters"] = self._public_dataset.filters
-
+        kwargs.update(self._requested_options(dataset_type, loader_class))
         return kwargs
+
+    def _requested_options(
+        self, dataset_type: PublicDatasetType, loader_class: type
+    ) -> dict[str, Any]:
+        """The options the user set that only some loaders take.
+
+        Raises:
+            ValueError: this loader does not take one of them.
+        """
+        options = {
+            "filters": ("--dataset-filter", self._public_dataset.filters),
+            "hf_revision": ("--hf-revision", self._public_dataset.hf_revision),
+        }
+        requested = {name: value for name, (_, value) in options.items() if value}
+        for name in requested:
+            if not self._loader_accepts_kwarg(loader_class, name):
+                raise ValueError(
+                    f"Public dataset {dataset_type!r} does not support {options[name][0]}"
+                )
+        return requested
 
     def _inject_trace_kwargs(
         self, loader_metadata: Any, kwargs: dict[str, Any]

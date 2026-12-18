@@ -24,11 +24,14 @@ def make_loader(
     users: int | None,
     subset: str = "some-model/sets",
     scenario: str | None = "agentperf-v2",
+    revision: str | None = None,
 ) -> AgentPerfV2Loader:
     run = MagicMock()
     run.cfg.scenario = scenario
     run.cfg.get_profiling_phases.return_value = [MagicMock(concurrency=users)]
-    return AgentPerfV2Loader(run=run, hf_dataset_name="org/dataset", hf_subset=subset)
+    return AgentPerfV2Loader(
+        run=run, hf_dataset_name="org/dataset", hf_subset=subset, hf_revision=revision
+    )
 
 
 @pytest.fixture
@@ -56,22 +59,15 @@ def test_find_rung_user_count_in_a_rung_gives_its_hours_requests_and_commit(
         pytest.param(2, 11.3, 2855, id="between-two-points-of-one-rung"),
         pytest.param(12, 21.3, 5518, id="between-two-rungs-replays-the-next-one-up"),
         pytest.param(20, 21.3, 5518, id="between-the-points-of-the-last-rung"),
+        pytest.param(5000, 21.3, 5518, id="above-the-largest-point-replays-the-whole-set"),
     ],
 )  # fmt: skip
-def test_find_rung_user_count_between_points_replays_the_rung_of_the_next_point_up(
+def test_find_rung_user_count_that_is_no_point_replays_the_next_rung_up_or_the_last(
     hub: MagicMock, users: int, hours: float, requests: int
 ) -> None:
-    # That rung was sized for more users, so each user's slice is longer than the dataset meant, never shorter.
     rung = make_loader(users=users)._find_rung()
 
     assert rung == (COMMIT, hours, requests)
-
-
-def test_find_rung_user_count_above_the_largest_point_is_refused_with_that_point(
-    hub: MagicMock,
-) -> None:
-    with pytest.raises(DatasetLoaderError, match="33 users is above 32"):
-        make_loader(users=33)._find_rung()
 
 
 def test_find_rung_rungs_json_with_no_rungs_is_refused_with_its_name(
@@ -135,31 +131,49 @@ def test_find_rung_takes_the_user_count_of_the_first_profiling_phase(
     assert loader._find_rung() == (COMMIT, 11.3, 2855)
 
 
-def test_find_rung_reads_the_rungs_of_the_dataset_revision_the_client_replays(
+@pytest.mark.parametrize("revision", [None, "v1"])
+@pytest.mark.parametrize(
+    ("scenario", "sessions_come_from_the_rungs_commit"),
+    [
+        pytest.param("agentperf-v2", True, id="with-a-rung"),
+        pytest.param(None, False, id="with-no-rung"),
+    ],
+)  # fmt: skip
+async def test_load_dataset_takes_the_version_asked_for_or_the_latest(
     hub: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    revision: str | None,
+    scenario: str | None,
+    sessions_come_from_the_rungs_commit: bool,
 ) -> None:
-    make_loader(users=16)._find_rung()
-
-    assert hub.call_args.kwargs["revision"] == agentperf_v2.DATASET_REVISION
-
-
-async def test_load_dataset_downloads_the_sessions_of_the_dataset_revision_the_client_replays(
-    hub: MagicMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A run with no loop scenario looks for no rung, and still takes the sessions of that revision.
     monkeypatch.setattr(agentperf_v2, "DagJsonlLoader", MagicMock())
-    loader = make_loader(users=16, scenario=None)
+    loader = make_loader(users=16, scenario=scenario, revision=revision)
 
     await loader.load_dataset()
 
-    assert hub.call_args.kwargs["filename"] == "some-model/sets.dag.jsonl"
-    assert hub.call_args.kwargs["revision"] == agentperf_v2.DATASET_REVISION
+    asked = {
+        call.kwargs["filename"]: call.kwargs["revision"] for call in hub.mock_calls
+    }
+    if sessions_come_from_the_rungs_commit:
+        assert asked == {
+            "some-model/rungs.json": revision,
+            "some-model/sets.dag.jsonl": COMMIT,
+        }
+    else:
+        assert asked == {"some-model/sets.dag.jsonl": revision}
 
 
-def test_find_rung_offline_message_names_the_revision_to_download(
-    hub: MagicMock,
+@pytest.mark.parametrize(
+    ("revision", "command_ends_with"),
+    [
+        pytest.param(None, "--repo-type dataset$", id="latest"),
+        pytest.param("v1", "--repo-type dataset --revision v1$", id="version"),
+    ],
+)  # fmt: skip
+def test_find_rung_offline_message_names_the_version_to_download(
+    hub: MagicMock, revision: str | None, command_ends_with: str
 ) -> None:
     hub.side_effect = LocalEntryNotFoundError("not cached, and the Hub is unreachable")
 
-    with pytest.raises(DatasetLoaderError, match=f"--revision {agentperf_v2.DATASET_REVISION}"):  # fmt: skip
-        make_loader(users=16)._find_rung()
+    with pytest.raises(DatasetLoaderError, match=command_ends_with):
+        make_loader(users=16, revision=revision)._find_rung()

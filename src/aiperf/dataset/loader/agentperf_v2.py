@@ -25,10 +25,6 @@ if TYPE_CHECKING:
 
 _logger = AIPerfLogger(__name__)
 
-DATASET_REVISION = "462a8ffbe2ea37475d03d40774e1b32b6cf364a6"
-"""The commit of the dataset repo this client replays. The run checks' levels were set on its sessions, and two
-versions of the dataset do not give results that compare, so a newer one comes with a newer client."""
-
 
 class AgentPerfV2Loader:
     """Downloads ``<hf_subset>.dag.jsonl`` from a dataset repo and loads it.
@@ -46,6 +42,7 @@ class AgentPerfV2Loader:
         run: BenchmarkRun | None = None,
         hf_dataset_name: str,
         hf_subset: str | None = None,
+        hf_revision: str | None = None,
         **_: Any,
     ) -> None:
         if hf_subset is None:
@@ -55,6 +52,7 @@ class AgentPerfV2Loader:
             )
         self.run = run
         self.hf_dataset_name = hf_dataset_name
+        self.hf_revision = hf_revision
         self.filename = f"{hf_subset}.dag.jsonl"
         self.source: DatasetSource | None = None
         self._dag: DagJsonlLoader | None = None
@@ -81,24 +79,26 @@ class AgentPerfV2Loader:
     def _not_cached(self, missing: str) -> str:
         """What to say when a file is not in the local cache and the Hub cannot be reached."""
         rungs_file = Path(self.filename).with_name("rungs.json").as_posix()
+        revision = f" --revision {self.hf_revision}" if self.hf_revision else ""
         return (
             f"{missing} is not in the local Hugging Face cache and the Hub cannot be reached. Download the sessions "
             f"and their rungs first, into the cache: hf download {self.hf_dataset_name} {self.filename} "
-            f"{rungs_file} --repo-type dataset --revision {DATASET_REVISION}"
+            f"{rungs_file} --repo-type dataset{revision}"
         )
 
     def _find_rung(self) -> tuple[str, float, int] | None:
         """Read rungs.json beside a ``sets`` file and find the rung this run's user count replays.
 
-        That is the rung of the lowest point at or above the user count: 2 users replay the rung of 4.
+        That is the rung of the lowest point at or above the user count: 2 users replay the rung of 4. Above the
+        largest point it is the last rung, the whole dataset.
 
         Returns the repo commit rungs.json came from, the rung's loop length in hours and its number of requests.
         None for a run whose scenario replays no loop, or that has no single user count.
 
         Raises:
-            DatasetLoaderError: the user count is above the dataset's largest point; or, under a scenario that
-                replays a loop, the file is not a ``sets`` file or the dataset has no rungs.json. Such a run would
-                replay another loop than the rung, and still read as a valid submission.
+            DatasetLoaderError: under a scenario that replays a loop, the file is not a ``sets`` file or the dataset
+                has no rungs.json. Such a run would replay another loop than the rung, and still read as a valid
+                submission.
         """
         users = self._users()
         loop_scenario = self._loop_scenario()
@@ -117,7 +117,7 @@ class AgentPerfV2Loader:
                     repo_id=self.hf_dataset_name,
                     filename=rungs_file,
                     repo_type="dataset",
-                    revision=DATASET_REVISION,
+                    revision=self.hf_revision,
                 )
             )
         except LocalEntryNotFoundError as e:
@@ -129,25 +129,14 @@ class AgentPerfV2Loader:
             ) from e
         try:
             rungs = orjson.loads(path.read_bytes())["rungs"]
-            by_point = sorted(
-                ((point, rung) for rung in rungs for point in rung["points"]),
-                key=lambda listed: listed[0],
-            )
-            largest = by_point[-1][0]
-            # A count between two points replays the next point's rung: sized for more users, so no slice is shorter.
-            for point, rung in by_point:
-                if users <= point:
-                    commit = _cache_revision(path, rungs_file)
-                    return commit, rung["hours"], rung["requests"]
-        except (IndexError, KeyError, TypeError, orjson.JSONDecodeError) as e:
+            by_point = {point: rung for rung in rungs for point in rung["points"]}
+            rung = by_point[min((p for p in by_point if p >= users), default=max(by_point))]  # fmt: skip
+            return _cache_revision(path, rungs_file), rung["hours"], rung["requests"]
+        except (KeyError, TypeError, ValueError) as e:
             raise DatasetLoaderError(
                 f"{rungs_file} of {self.hf_dataset_name} is not a list of rungs with points, hours and requests: "
                 f"{e!r}"
             ) from e
-        raise DatasetLoaderError(
-            f"{users} users is above {largest}, the largest point of {rungs_file}. Pass --concurrency {largest} or "
-            f"lower."
-        )
 
     async def load_dataset(self) -> dict[str, list[Conversation]]:
         """Side effects: downloads the file into the Hugging Face cache and sets ``source``."""
@@ -159,7 +148,8 @@ class AgentPerfV2Loader:
                     repo_id=self.hf_dataset_name,
                     filename=self.filename,
                     repo_type="dataset",
-                    revision=DATASET_REVISION,
+                    # The sessions of the version the rung came from, should a newer one be published in between
+                    revision=rung[0] if rung else self.hf_revision,
                 )
             )
         except LocalEntryNotFoundError as e:

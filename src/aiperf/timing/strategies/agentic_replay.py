@@ -1022,12 +1022,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
 
     def _measures_for_a_set_time(self) -> bool:
         """Whether the loop's rules set a measuring time for a run of this many users."""
-        rules = self.conversation_source.loop_rules
-        users = len(self.conversation_source.trajectories)
-        return rules.measure_for_seconds is not None and (
-            rules.measure_for_from_users is None
-            or users >= rules.measure_for_from_users
-        )
+        source = self.conversation_source
+        return source.loop_rules.measures_for_a_set_time(len(source.trajectories))
 
     def _stop_measuring(self) -> None:
         """End the phase once the loop's measuring time has passed: no new requests go out, and those in flight finish
