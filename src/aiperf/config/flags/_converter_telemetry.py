@@ -146,9 +146,14 @@ def build_gpu_telemetry(cli: CLIConfig) -> dict[str, Any]:
             "Use only one or the other."
         )
     if cli.no_gpu_telemetry:
+        if cli.serving_gpus:
+            raise ValueError(
+                "Cannot use --serving-gpus with --no-gpu-telemetry: their power would not be read."
+            )
         return {"enabled": False}
+    serving = {"serving_gpus": cli.serving_gpus} if cli.serving_gpus else {}
     if not cli.gpu_telemetry:
-        return {"enabled": True}
+        return {"enabled": True, **serving}
 
     collector_type, mode, urls, metrics_file = _classify_gpu_telemetry_items(
         cli.gpu_telemetry,
@@ -167,6 +172,7 @@ def build_gpu_telemetry(cli: CLIConfig) -> dict[str, Any]:
         "urls": urls,
         "collector": collector_type,
         "mode": mode,
+        **serving,
     }
     if metrics_file is not None:
         gpu_telemetry["metrics_file"] = metrics_file

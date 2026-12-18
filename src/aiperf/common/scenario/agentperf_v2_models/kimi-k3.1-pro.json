@@ -46,6 +46,9 @@
     },
     "completion": {
       "invalid_above": 0
+    },
+    "power_coverage": {
+      "field_required": true
     }
   }
 }

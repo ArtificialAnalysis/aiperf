@@ -34,6 +34,7 @@ async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(
             --model test-model
             --url {aiperf_mock_server.url}
             --server-metrics {aiperf_mock_server.url}/vllm/metrics
+            --server-cannot-report power
             --endpoint-type chat
             --streaming
             --use-server-token-count
@@ -50,7 +51,7 @@ async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(
     assert [agent.lane for agent in pooled.agents] == [0, 1]
     # Anyone holding the two exported files gets the same figures.
     requests_file = next(result.artifacts_dir.glob("**/profile_export.jsonl"))
-    score = score_export(requests_file, result.json.loop_run)
+    score = score_export(requests_file, result.json.loop_run, declared=["power"])
     assert score.pooled_speed == pooled
     assert score.first_token_waits == result.json.first_token_waits
     assert score.window_throughput == result.json.window_throughput
@@ -62,7 +63,7 @@ async def test_pooled_speed_in_the_results_is_reproduced_from_the_saved_export(
     # Throughput and pooled speed on all traffic count the same output tokens.
     assert score.window_throughput.output_tokens == pooled.all_traffic.output_tokens
     assert score.window_throughput.input_tokens > 0
-    # Every check but the one read from the server's metrics is graded from the per-request file.
+    # Every check but the one read from the server's metrics is graded from the saved files.
     graded = [c for c in result.json.run_checks if c.name != "acceptance_length"]
     assert graded == score.checks
     assert result.json.run_checks_slice_requests == score.checks_slice_requests
@@ -97,6 +98,7 @@ async def test_per_request_file_gives_the_grading_every_field_it_reads(
             --model test-model
             --url {aiperf_mock_server.url}
             --server-metrics {aiperf_mock_server.url}/vllm/metrics
+            --server-cannot-report power
             --endpoint-type chat
             --streaming
             --use-server-token-count

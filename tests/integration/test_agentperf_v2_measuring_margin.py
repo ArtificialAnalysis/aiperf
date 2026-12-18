@@ -21,6 +21,7 @@ def command(dataset: Path, url: str) -> str:
             --model test-model
             --url {url}
             --server-metrics {url}/vllm/metrics
+            --server-cannot-report power
             --endpoint-type chat
             --streaming
             --use-server-token-count

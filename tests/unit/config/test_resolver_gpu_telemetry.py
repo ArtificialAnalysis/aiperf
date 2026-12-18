@@ -29,6 +29,12 @@ def test_no_gpu_telemetry_disables_yaml_gpu_telemetry():
     }
 
 
+def test_serving_gpus_alone_leaves_the_rest_of_yaml_gpu_telemetry():
+    assert build_gpu_telemetry_override(_make_cli(serving_gpus=["GPU-a"])) == {
+        "serving_gpus": ["GPU-a"]
+    }
+
+
 def test_gpu_telemetry_urls_override_yaml_gpu_telemetry():
     assert build_gpu_telemetry_override(
         _make_cli(gpu_telemetry=["localhost:9400"])

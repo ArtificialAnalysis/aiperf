@@ -9,7 +9,7 @@ same checks with the same code. Each check's levels come from the model's settin
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,9 +23,11 @@ from aiperf.common.models.pooled_speed_models import (
 )
 from aiperf.common.models.record_models import reply_capped
 from aiperf.common.models.run_check_models import CheckLevels, RunCheck
+from aiperf.common.models.run_power_models import RunPower
 from aiperf.common.server_reports import DECLARED
 from aiperf.metrics.loop_fairness import LEAST_REQUESTS, fairness
 from aiperf.metrics.loop_figures import request_figures
+from aiperf.metrics.loop_power import run_power
 from aiperf.metrics.loop_scoring import (
     WAIT_LEVELS,
     RequestRow,
@@ -62,6 +64,7 @@ DEFAULT_LEVELS: dict[str, CheckLevels] = {
     "first_token_wait": WAIT_LEVELS,
     "fairness": CheckLevels(invalid_below=90),
     "completion": CheckLevels(invalid_above=0),
+    "power_coverage": CheckLevels(),
 }
 """The levels of each check graded from the records, for a model whose settings file states none."""
 
@@ -75,6 +78,7 @@ That keeps a failed request_records: a file the run found short of records is st
 CHECK_THAT_READS = {
     "prompt_tokens": "prompt_vs_recorded",
     "finish_reasons": "replies_at_cap",
+    "power": "power_coverage",
 }
 """The check that fails when the server leaves out what it reads, by what a server may declare it cannot report."""
 
@@ -652,16 +656,39 @@ def check_rows_sound(
     )
 
 
+def check_power_coverage(power: RunPower | None, levels: CheckLevels) -> RunCheck:
+    """Whether the power of every GPU that serves the model is known for the time the throughput covers."""
+    status, gap_s = RunCheckStatus.OK, None
+    if power is None:
+        status, detail = NOT_APPLICABLE, "Measuring never started."
+    elif power.mean_power_w is None:
+        status, detail = _unreported(levels), power.no_figure_because
+    else:
+        gap_s = max(gpu.longest_gap_s for gpu in power.gpus)
+        detail = f"GPUs named as serving and read all through the measuring window: {len(power.gpus)}. The longest time with no new reading was {gap_s:,.0f} s."
+    return RunCheck(
+        name="power_coverage",
+        status=status,
+        value=gap_s,
+        limits=levels.in_words(" s"),
+        detail=detail,
+    )
+
+
 def score_export(
     requests_file: Path,
     loop_run: LoopRun | None,
     levels: dict[str, CheckLevels] | None = None,
     *,
     declared: Iterable[str] = (),
+    telemetry_file: Path | None = None,
+    serving_gpus: Collection[str] = (),
 ) -> LoopScore:
     """A run's figures and checks, from its profile_export.jsonl and the loop_run in its results file.
 
     ``declared`` is what the run declared its server unable to report, with --server-cannot-report.
+    ``telemetry_file`` is the run's gpu_telemetry_export.jsonl, which its power is worked out from, and ``serving_gpus``
+    the GPUs that served the model: with none named there is no throughput per megawatt.
 
     ``loop_run`` is None for a run that exported none. ``levels`` are the model's; left out, the checks use the
     levels the client ships with. A run in which no request ended wrote no profile_export.jsonl, and is graded
@@ -676,15 +703,30 @@ def score_export(
         rows, window, levels["first_token_wait"], every_row_names_its_lane=named
     )
     unsound = check_rows_sound(rows, every_row_names_its_lane=named)
+    throughput = window_throughput(rows, loop_run)
+    if throughput is not None:
+        throughput.power = run_power(
+            telemetry_file,
+            loop_run,
+            throughput,
+            first_request_ns=min((row.start_ns for row in rows), default=None),
+            serving_gpus=serving_gpus,
+        )
     return LoopScore(
         request_rows=len(rows),
         pooled_speed=pooled_speed(rows, window),
         first_token_waits=waits,
-        window_throughput=window_throughput(rows, loop_run),
+        window_throughput=throughput,
         request_figures=request_figures(rows, window),
         server_silence=server_silence(rows, loop_run),
         checks=_say_declared(
-            request_checks(rows, loop_run, levels, waits=waits), declared
+            [
+                *request_checks(rows, loop_run, levels, waits=waits),
+                check_power_coverage(
+                    throughput.power if throughput else None, levels["power_coverage"]
+                ),
+            ],
+            declared,
         )
         + ([unsound] if unsound else []),
         checks_slice_requests=slice_checks(rows, loop_run, levels),

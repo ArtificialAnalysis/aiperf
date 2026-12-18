@@ -961,6 +961,7 @@ spec:
                       - metrics
                       - prompt_tokens
                       - finish_reasons
+                      - power
                 required:
                 - endpoint
                 x-kubernetes-validations: []

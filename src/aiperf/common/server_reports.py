@@ -4,10 +4,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from typing import Literal
 
-ServerReport = Literal["metrics", "prompt_tokens", "finish_reasons"]
+ServerReport = Literal["metrics", "prompt_tokens", "finish_reasons", "power"]
 
 ENGINE_METRICS = ("vllm:cache_config_info", "vllm:generation_tokens", "sglang:", "trtllm_")  # fmt: skip
 """How the names of a serving engine's own metrics start. For vLLM two that its router, whose metrics are also named
@@ -45,12 +45,54 @@ def why_metrics_cannot_be_used(
     return None
 
 
+def why_power_cannot_be_used(
+    *,
+    gave_power: Collection[str],
+    serving: Collection[str],
+    too_few_readings: Collection[str] = (),
+    unanswered: Collection[str] = (),
+) -> str | None:
+    """Why the power of the GPUs that serve the model cannot be read, in words for the user; None when it can.
+
+    ``gave_power`` are the UUIDs of the GPUs that gave a reading, and ``serving`` those named with --serving-gpus.
+    ``too_few_readings`` gave some, and not enough before the start to show their idle power. ``unanswered`` are the
+    addresses given with --gpu-telemetry that did not answer: with no GPUs named, theirs could never be named later.
+    """
+    if not gave_power:
+        return "no GPU gave a power reading"
+    if unanswered and not serving:
+        return f"{', '.join(unanswered)} gave no GPU readings"
+    if not serving and all(uuid in too_few_readings for uuid in gave_power):
+        return (
+            "no GPU gave enough power readings before the start to show its idle power"
+        )
+    missing = [uuid for uuid in serving if uuid not in gave_power]
+    if missing:
+        return (
+            f"{len(missing)} of the {len(serving)} GPUs in --serving-gpus gave no power reading: "
+            f"{', '.join(missing)}"
+        )
+    thin = [uuid for uuid in serving if uuid in too_few_readings]
+    if thin:
+        return (
+            f"{len(thin)} of the {len(serving)} GPUs in --serving-gpus gave too few power readings before the start "
+            f"to show their idle power: {', '.join(thin)}"
+        )
+    return None
+
+
 DECLARED = "Declared with --server-cannot-report."
 """What a check's detail says when it has nothing to grade because of a declaration."""
 
 HOW_TO_GIVE_METRICS = (
     "Start SGLang with --enable-metrics. Behind a router or Dynamo, pass --server-metrics with the address of every "
     "server or worker, not the front end's."
+)
+
+
+HOW_TO_GIVE_POWER = (
+    "Run a GPU exporter on every node that serves the model, and pass the address of each: --gpu-telemetry "
+    "http://<node>:9400/metrics."
 )
 
 

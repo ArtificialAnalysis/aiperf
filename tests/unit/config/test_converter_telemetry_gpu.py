@@ -24,6 +24,7 @@ from aiperf.config.flags._converter_telemetry import (
     build_gpu_telemetry,
 )
 from aiperf.config.flags.cli_config import CLIConfig
+from aiperf.config.gpu_telemetry import GpuTelemetryConfig
 
 
 def _make_cli(**overrides) -> CLIConfig:
@@ -130,3 +131,56 @@ class TestLocalCollectorWithRemoteUrlsWarning:
         )
         build_gpu_telemetry(cli)
         assert "non-localhost" not in caplog.text.lower()
+
+
+class TestServingGpus:
+    def test_uuids_and_files_of_uuids_make_one_list(self, tmp_path):
+        nodes = tmp_path / "gpus.txt"
+        nodes.write_text("GPU-b\n\nGPU-a\n")
+        cli = _make_cli(serving_gpus=["GPU-a", str(nodes)])
+
+        config = GpuTelemetryConfig(**build_gpu_telemetry(cli))
+
+        assert config.serving_gpus == ["GPU-a", "GPU-b"]
+
+    def test_given_with_exporters_keeps_both(self):
+        cli = _make_cli(serving_gpus=["GPU-a"], gpu_telemetry=["node1:9400"])
+
+        config = GpuTelemetryConfig(**build_gpu_telemetry(cli))
+
+        assert (config.urls, config.serving_gpus) == (["http://node1:9400"], ["GPU-a"])
+
+    @pytest.mark.parametrize("name", ["nodes/gpus.txt", "gpu.txt", "gpus"])
+    def test_file_that_is_not_there_raises(self, name):
+        with pytest.raises(ValueError, match="there is no such file"):
+            GpuTelemetryConfig(serving_gpus=[name])
+
+    def test_file_with_a_line_that_is_no_uuid_names_it(self, tmp_path):
+        nodes = tmp_path / "gpus.txt"
+        nodes.write_text("gpu_uuid\nGPU-a\n")
+
+        with pytest.raises(ValueError, match="'gpu_uuid' is not a GPU's UUID, in"):
+            GpuTelemetryConfig(serving_gpus=[str(nodes)])
+
+    def test_empty_file_raises(self, tmp_path):
+        nodes = tmp_path / "gpus.txt"
+        nodes.write_text("\n")
+
+        with pytest.raises(ValueError, match="lists no GPUs"):
+            GpuTelemetryConfig(serving_gpus=[str(nodes)])
+
+    @pytest.mark.parametrize(
+        "uuid",
+        [
+            "GPU-00000000-aaaa-bbbb-cccc-000000000001",
+            "a2ff75a1-0000-1000-80d3-5a1b2c3d4e5f",
+            "node1.example.com:9400-gpu-3",
+        ],
+        ids=["nvidia", "amd", "named-by-aiperf"],
+    )
+    def test_every_kind_of_uuid_is_taken(self, uuid):
+        assert GpuTelemetryConfig(serving_gpus=[uuid]).serving_gpus == [uuid]
+
+    def test_with_no_gpu_telemetry_raises(self):
+        with pytest.raises(ValueError, match="Cannot use --serving-gpus"):
+            build_gpu_telemetry(_make_cli(serving_gpus=["GPU-a"], no_gpu_telemetry=True))  # fmt: skip

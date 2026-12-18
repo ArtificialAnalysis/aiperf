@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import time
+from urllib.parse import urlsplit
 
 from prometheus_client.parser import text_string_to_metric_families
 
@@ -26,6 +27,10 @@ SCALING_FACTORS = {
     "nvidia_sm_utilization": 100,  # ratio (0-1) -> percentage (0-100)
     "nvidia_power_violation": 1e-3,  # ns -> µs
 }
+
+
+SAME_PAGE_SECONDS = 60
+"""How long a page with no energy counter may stay the same and still count as new readings."""
 
 
 class DCGMTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
@@ -71,6 +76,10 @@ class DCGMTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
         collector_id: str = "telemetry_collector",
     ) -> None:
         self._scaling_factors = SCALING_FACTORS
+        # Without a user name and password, which an address may hold.
+        self._address = urlsplit(dcgm_url).netloc.rpartition("@")[2]
+        self._page_counts_energy = False
+        self._page_changed_s = 0.0
         super().__init__(
             endpoint_url=dcgm_url,
             collection_interval=collection_interval,
@@ -94,9 +103,21 @@ class DCGMTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
             Exception: Any exception from fetch or parse is logged and re-raised
         """
         fetch_result = await self._fetch_metrics_text()
-        if fetch_result.is_duplicate:
+        # A page the same as the last is an old one when it has an energy counter, which moves with every reading.
+        # With none, a GPU that draws the same power gives the same page. That is a reading too, but not for long:
+        # an exporter that hangs goes on serving its last page.
+        now_s = time.monotonic()
+        if not fetch_result.is_duplicate:
+            self._page_changed_s = now_s
+        elif (
+            self._page_counts_energy or now_s - self._page_changed_s > SAME_PAGE_SECONDS
+        ):
             return
         records = self._parse_metrics_to_records(fetch_result.text)
+        self._page_counts_energy = any(
+            record.telemetry_data.nvidia_energy_consumption is not None
+            for record in records
+        )
         await self._send_records_via_callback(records)
 
     def _parse_metrics_to_records(self, metrics_data: str) -> list[TelemetryRecord]:
@@ -148,15 +169,20 @@ class DCGMTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
                         continue
 
                     if gpu_index not in gpu_metadata:
+                        # dcgm-exporter#655 lowercased this label; the
+                        # legacy form is kept for older exporters.
+                        hostname = labels.get("hostname") or labels.get("Hostname")
                         gpu_metadata[gpu_index] = GpuMetadata(
                             gpu_index=gpu_index,
                             # Not every exporter writes these two labels. Without a stand-in the reading
                             # is refused, and with it every GPU's power and utilisation.
                             gpu_model_name=labels.get("modelName") or "unknown",
-                            gpu_uuid=labels.get("UUID") or f"gpu-{gpu_index}",
+                            # Named by its node too: GPUs are told apart by this across nodes.
+                            gpu_uuid=labels.get("UUID")
+                            or f"{hostname or self._address}-gpu-{gpu_index}",
                             pci_bus_id=labels.get("pci_bus_id"),
                             device=labels.get("device"),
-                            hostname=labels.get("Hostname"),
+                            hostname=hostname,
                             namespace=labels.get("namespace"),
                             pod_name=labels.get("pod"),
                             platform=NVIDIA_GPU_TELEMETRY_PLATFORM,

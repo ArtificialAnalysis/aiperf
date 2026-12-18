@@ -123,6 +123,12 @@ class ConsoleRunChecksExporter(AIPerfLoggerMixin):
                 f"window ({throughput.input_tokens:,.0f} input and {throughput.output_tokens:,.0f} output tokens "
                 f"in {throughput.window_s + throughput.idle_skipped_s:,.0f} s)."
             )
+        power = throughput and throughput.power
+        if power is not None and power.tokens_per_second_per_megawatt is not None:
+            lines.append(
+                f"Throughput per megawatt: {power.tokens_per_second_per_megawatt:,.0f} tokens/s, at a mean of "
+                f"{power.mean_power_w:,.0f} W over {len(power.gpus)} GPUs named as serving."
+            )
         silence = self.server_silence
         if silence is not None and silence.longest_from_s is not None:
             lines.append(

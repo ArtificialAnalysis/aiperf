@@ -689,10 +689,85 @@ class TestExporterWithoutModelOrUuidLabels:
         assert [r.gpu_uuid for r in records] == ["GPU-aaaa", "GPU-bbbb"]
         assert records[0].telemetry_data.nvidia_power_usage == 412.5
 
-    def test_reading_with_no_uuid_label_gets_one_from_the_gpus_index(self) -> None:
-        data = 'DCGM_FI_DEV_POWER_USAGE{gpu="3",modelName="B200"} 400.0\n'
+    @pytest.mark.parametrize(
+        ("host_label", "name"),
+        [
+            (',Hostname="node1"', "node1-gpu-3"),
+            (',hostname="node1"', "node1-gpu-3"),
+            ("", "localhost:9401-gpu-3"),
+        ],
+    )
+    def test_reading_with_no_uuid_label_gets_one_from_its_node_and_index(
+        self, host_label: str, name: str
+    ) -> None:
+        """Two nodes can each have a GPU 3, and a GPU's UUID is what tells them apart."""
+        data = (
+            f'DCGM_FI_DEV_POWER_USAGE{{gpu="3",modelName="B200"{host_label}}} 400.0\n'
+        )
         collector = DCGMTelemetryCollector("http://localhost:9401/metrics")
 
         records = collector._parse_metrics_to_records(data)
 
-        assert [(r.gpu_uuid, r.gpu_model_name) for r in records] == [("gpu-3", "B200")]
+        assert [(r.gpu_uuid, r.gpu_model_name) for r in records] == [(name, "B200")]
+        assert records[0].hostname == ("node1" if host_label else None)
+
+
+class TestPageThatDoesNotChange:
+    """An exporter that serves the same page again: an old reading, or a GPU that draws the same power."""
+
+    POWER = 'DCGM_FI_DEV_POWER_USAGE{gpu="0",UUID="GPU-a",modelName="B300"} 220.0\n'
+    ENERGY = 'DCGM_FI_DEV_TOTAL_ENERGY_CONSUMPTION{gpu="0",UUID="GPU-a",modelName="B300"} 5000\n'
+
+    @pytest.mark.parametrize(
+        ("page", "rows"), [(POWER, 3), (POWER + ENERGY, 1)], ids=["power-alone", "energy-counter-stands-still"]
+    )  # fmt: skip
+    @pytest.mark.asyncio
+    async def test_is_a_reading_unless_its_energy_counter_stands_still(
+        self, page: str, rows: int
+    ) -> None:
+        sent: list[TelemetryRecord] = []
+
+        async def keep(records: list[TelemetryRecord], _: str) -> None:
+            sent.extend(records)
+
+        collector = DCGMTelemetryCollector(
+            "http://localhost:9401/metrics", record_callback=keep
+        )
+        response = AsyncMock(headers={"content-type": "text/plain"})
+        response.text.return_value = page
+        response.raise_for_status = MagicMock()
+        with patch("aiohttp.ClientSession.get") as get:
+            get.return_value.__aenter__.return_value = response
+            await collector.initialize()
+            for _ in range(3):
+                await collector.collect_and_process_metrics()
+            await collector.stop()
+
+        assert [r.telemetry_data.nvidia_power_usage for r in sent] == [220.0] * rows
+
+    @pytest.mark.asyncio
+    async def test_of_an_exporter_that_hangs_stops_counting_after_a_minute(
+        self,
+    ) -> None:
+        collector = DCGMTelemetryCollector("http://localhost:9401/metrics")
+        collector._send_records_via_callback = AsyncMock()
+        page = MagicMock(text=self.POWER, is_duplicate=False)
+        collector._fetch_metrics_text = AsyncMock(return_value=page)
+        await collector._collect_and_process_metrics()
+        page.is_duplicate = True
+
+        await collector._collect_and_process_metrics()
+        collector._page_changed_s -= 61
+        await collector._collect_and_process_metrics()
+
+        assert collector._send_records_via_callback.await_count == 2
+
+
+def test_gpu_with_no_uuid_is_not_named_with_the_addresss_password() -> None:
+    collector = DCGMTelemetryCollector("http://user:secret@node1:9400/metrics")
+
+    (record,) = collector._parse_metrics_to_records(
+        'DCGM_FI_DEV_POWER_USAGE{gpu="0",modelName="B300"} 220.0\n'
+    )
+
+    assert record.gpu_uuid == "node1:9400-gpu-0"

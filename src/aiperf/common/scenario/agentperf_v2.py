@@ -38,6 +38,7 @@ AGENTPERF_V2 = ScenarioSpec(
     # Reply length and the cap checks compare with the recording's counts, which a server made.
     require_server_token_count=True,
     require_engine_metrics=True,
+    require_power=True,
     # The recorded requests are chat requests.
     allowed_endpoint_types=("chat",),
     # A server may need a switch to reason as the recording did; every other field is the dataset's or pinned.

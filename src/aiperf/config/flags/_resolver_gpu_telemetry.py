@@ -14,7 +14,11 @@ if TYPE_CHECKING:
 
 def build_gpu_telemetry_override(cli: CLIConfig) -> dict[str, Any] | None:
     """Build only explicit GPU-telemetry CLI overrides for config-file mode."""
-    fields_set = cli.model_fields_set & {"gpu_telemetry", "no_gpu_telemetry"}
+    fields_set = cli.model_fields_set & {
+        "gpu_telemetry",
+        "no_gpu_telemetry",
+        "serving_gpus",
+    }
     if not fields_set:
         return None
 
@@ -26,6 +30,8 @@ def build_gpu_telemetry_override(cli: CLIConfig) -> dict[str, Any] | None:
         override["enabled"] = built["enabled"]
     elif "gpu_telemetry" in fields_set:
         override.update(built)
+    elif "serving_gpus" in fields_set and "serving_gpus" in built:
+        override["serving_gpus"] = built["serving_gpus"]
 
     return override or None
 

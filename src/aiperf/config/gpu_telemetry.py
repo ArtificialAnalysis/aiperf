@@ -9,10 +9,11 @@ GPU Telemetry - Live or replayed GPU metrics collection configuration.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Annotated, Any, Self
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from aiperf.common.enums import GPUTelemetryMode
 from aiperf.config.base import BaseConfig
@@ -21,6 +22,29 @@ from aiperf.plugin.enums import GPUTelemetryCollectorType
 __all__ = [
     "GpuTelemetryConfig",
 ]
+
+
+# NVIDIA's, AMD's, and the name aiperf gives a GPU whose exporter reports none.
+_GPU_UUID = re.compile(r"(GPU|MIG)-[^\s/.,]+|[0-9a-fA-F-]{16,}|\S+-gpu-\d+")
+
+
+def read_gpu_list(items: list[str]) -> list[str]:
+    """The GPUs in ``items``, each once: UUIDs, and files that list them one to a line."""
+    uuids: list[str] = []
+    for item in items:
+        listed, where = [item], "and there is no such file"
+        if Path(item).is_file():
+            listed, where = Path(item).read_text().splitlines(), f"in {item}"
+        for uuid in filter(None, map(str.strip, listed)):
+            if not _GPU_UUID.fullmatch(uuid):
+                raise ValueError(
+                    f"{uuid!r} is not a GPU's UUID, {where}. `nvidia-smi --query-gpu=uuid --format=csv,noheader` "
+                    "lists a node's, and `amd-smi list` an AMD one's."
+                )
+            uuids.append(uuid)
+    if items and not uuids:
+        raise ValueError(f"{', '.join(items)} lists no GPUs.")
+    return list(dict.fromkeys(uuids))
 
 
 class GpuTelemetryConfig(BaseConfig):
@@ -66,6 +90,15 @@ class GpuTelemetryConfig(BaseConfig):
         ),
     ]
 
+    serving_gpus: Annotated[
+        list[str],
+        Field(
+            default_factory=list,
+            description="UUIDs of the GPUs that serve the model, on every node, or files that list them one to a line. "
+            "Only these count in the run's power. A scenario that gives throughput per megawatt gives none without them.",
+        ),
+    ]
+
     metrics_file: Annotated[
         Path | None,
         Field(
@@ -92,6 +125,12 @@ class GpuTelemetryConfig(BaseConfig):
             description="GPU telemetry display mode. Summary emits aggregate console output; realtime_dashboard enables live dashboard updates.",
         ),
     ]
+
+    @field_validator("serving_gpus", mode="after")
+    @classmethod
+    def read_serving_gpu_files(cls, items: list[str]) -> list[str]:
+        """Put the UUIDs a file lists in place of its name."""
+        return read_gpu_list(items)
 
     @model_validator(mode="before")
     @classmethod

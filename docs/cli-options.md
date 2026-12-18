@@ -398,7 +398,7 @@ Path to an AIPerf YAML config to validate.
 
 Grade a run again from the files it exported.
 
-Reads ``profile_export.jsonl`` and ``profile_export_aiperf.json``, and prints as JSON the run's figures, its checks and whether it is a valid submission. The run grades itself the same way, from the same file, so the two agree; a later aiperf grades an older run by its own rules.
+Reads ``profile_export.jsonl``, ``profile_export_aiperf.json`` and, for the power, ``gpu_telemetry_export.jsonl``. Prints as JSON the run's figures, its checks and whether it is a valid submission. The run grades itself the same way, from the same file, so the two agree; a later aiperf grades an older run by its own rules.
 
 Taken from the results file as the run left them: the measuring window and idle skips, a check that is not graded from the per-request records, such as ``acceptance_length``, a check the saved file cannot support, and a reason that is not a failed check, such as ``unsafe_override``. A stop is read from ``run_stop``.
 
@@ -420,6 +420,10 @@ The run's --profile-export-prefix, if it set one.
 ### `--model` `<str>`
 
 The model whose levels grade the run, such as kimi-k3.1-pro. Needed for a run made from a file of your own, whose results do not name the dataset's model.
+
+### `--serving-gpus` `<list>`
+
+The GPUs that served the model: UUIDs, or files that list them one to a line. Left out, the ones the run named. The saved file holds every GPU the run read, so they can be named afterwards.
 
 <hr/>
 
@@ -1340,7 +1344,7 @@ Convert scenario lock errors to warnings; stamps submission_valid=false in the a
 
 #### `--server-cannot-report` `<list>`
 
-What the server cannot report, of: metrics, prompt_tokens, finish_reasons. A scenario that needs one then starts and stays valid with a flag instead of being refused or failed; a submission has to say why. No-op without --scenario.
+What the server cannot report, of: metrics, prompt_tokens, finish_reasons, power (that of its GPUs). A scenario that needs one then starts and stays valid with a flag instead of being refused or failed; a submission has to say why. No-op without --scenario.
 
 ### Warmup
 
@@ -1587,6 +1591,10 @@ Seconds between TCP-handshake RTT probes during profiling (default: 1.0s). Only 
 #### `--gpu-telemetry` `<list>`
 
 Enable GPU telemetry console display and optionally specify: (1) 'pynvml' or 'amdsmi' to use a local GPU library instead of DCGM HTTP endpoints, (2) 'dashboard' for realtime dashboard mode, (3) custom DCGM exporter URLs (e.g., http://node1:9401/metrics), (4) custom metrics CSV file (e.g., custom_gpu_metrics.csv). Default: DCGM mode with localhost:9400 and localhost:9401 endpoints. Examples: --gpu-telemetry pynvml | --gpu-telemetry amdsmi | --gpu-telemetry dashboard node1:9400.
+
+#### `--serving-gpus` `<list>`
+
+The GPUs that serve the model, on every node: their UUIDs, or files that list them one to a line. Only these count in the run's power, each once. A scenario that gives throughput per megawatt gives none without them; elsewhere every GPU that is read counts when none is named.
 
 #### `--no-gpu-telemetry`
 
@@ -2937,7 +2945,7 @@ Convert scenario lock errors to warnings; stamps submission_valid=false in the a
 
 #### `--server-cannot-report` `<list>`
 
-What the server cannot report, of: metrics, prompt_tokens, finish_reasons. A scenario that needs one then starts and stays valid with a flag instead of being refused or failed; a submission has to say why. No-op without --scenario.
+What the server cannot report, of: metrics, prompt_tokens, finish_reasons, power (that of its GPUs). A scenario that needs one then starts and stays valid with a flag instead of being refused or failed; a submission has to say why. No-op without --scenario.
 
 ### Warmup
 
@@ -3184,6 +3192,10 @@ Seconds between TCP-handshake RTT probes during profiling (default: 1.0s). Only 
 #### `--gpu-telemetry` `<list>`
 
 Enable GPU telemetry console display and optionally specify: (1) 'pynvml' or 'amdsmi' to use a local GPU library instead of DCGM HTTP endpoints, (2) 'dashboard' for realtime dashboard mode, (3) custom DCGM exporter URLs (e.g., http://node1:9401/metrics), (4) custom metrics CSV file (e.g., custom_gpu_metrics.csv). Default: DCGM mode with localhost:9400 and localhost:9401 endpoints. Examples: --gpu-telemetry pynvml | --gpu-telemetry amdsmi | --gpu-telemetry dashboard node1:9400.
+
+#### `--serving-gpus` `<list>`
+
+The GPUs that serve the model, on every node: their UUIDs, or files that list them one to a line. Only these count in the run's power, each once. A scenario that gives throughput per megawatt gives none without them; elsewhere every GPU that is read counts when none is named.
 
 #### `--no-gpu-telemetry`
 
@@ -4529,7 +4541,7 @@ Convert scenario lock errors to warnings; stamps submission_valid=false in the a
 
 #### `--server-cannot-report` `<list>`
 
-What the server cannot report, of: metrics, prompt_tokens, finish_reasons. A scenario that needs one then starts and stays valid with a flag instead of being refused or failed; a submission has to say why. No-op without --scenario.
+What the server cannot report, of: metrics, prompt_tokens, finish_reasons, power (that of its GPUs). A scenario that needs one then starts and stays valid with a flag instead of being refused or failed; a submission has to say why. No-op without --scenario.
 
 ### Warmup
 
@@ -4776,6 +4788,10 @@ Seconds between TCP-handshake RTT probes during profiling (default: 1.0s). Only 
 #### `--gpu-telemetry` `<list>`
 
 Enable GPU telemetry console display and optionally specify: (1) 'pynvml' or 'amdsmi' to use a local GPU library instead of DCGM HTTP endpoints, (2) 'dashboard' for realtime dashboard mode, (3) custom DCGM exporter URLs (e.g., http://node1:9401/metrics), (4) custom metrics CSV file (e.g., custom_gpu_metrics.csv). Default: DCGM mode with localhost:9400 and localhost:9401 endpoints. Examples: --gpu-telemetry pynvml | --gpu-telemetry amdsmi | --gpu-telemetry dashboard node1:9400.
+
+#### `--serving-gpus` `<list>`
+
+The GPUs that serve the model, on every node: their UUIDs, or files that list them one to a line. Only these count in the run's power, each once. A scenario that gives throughput per megawatt gives none without them; elsewhere every GPU that is read counts when none is named.
 
 #### `--no-gpu-telemetry`
 
@@ -6628,7 +6644,7 @@ Convert scenario lock errors to warnings; stamps submission_valid=false in the a
 
 #### `--server-cannot-report` `<list>`
 
-What the server cannot report, of: metrics, prompt_tokens, finish_reasons. A scenario that needs one then starts and stays valid with a flag instead of being refused or failed; a submission has to say why. No-op without --scenario.
+What the server cannot report, of: metrics, prompt_tokens, finish_reasons, power (that of its GPUs). A scenario that needs one then starts and stays valid with a flag instead of being refused or failed; a submission has to say why. No-op without --scenario.
 
 ### Warmup
 
@@ -6875,6 +6891,10 @@ Seconds between TCP-handshake RTT probes during profiling (default: 1.0s). Only 
 #### `--gpu-telemetry` `<list>`
 
 Enable GPU telemetry console display and optionally specify: (1) 'pynvml' or 'amdsmi' to use a local GPU library instead of DCGM HTTP endpoints, (2) 'dashboard' for realtime dashboard mode, (3) custom DCGM exporter URLs (e.g., http://node1:9401/metrics), (4) custom metrics CSV file (e.g., custom_gpu_metrics.csv). Default: DCGM mode with localhost:9400 and localhost:9401 endpoints. Examples: --gpu-telemetry pynvml | --gpu-telemetry amdsmi | --gpu-telemetry dashboard node1:9400.
+
+#### `--serving-gpus` `<list>`
+
+The GPUs that serve the model, on every node: their UUIDs, or files that list them one to a line. Only these count in the run's power, each once. A scenario that gives throughput per megawatt gives none without them; elsewhere every GPU that is read counts when none is named.
 
 #### `--no-gpu-telemetry`
 

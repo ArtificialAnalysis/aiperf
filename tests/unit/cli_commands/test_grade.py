@@ -6,10 +6,12 @@ from typing import Any
 import orjson
 import pytest
 
-from aiperf.cli_commands.grade import grade
+from aiperf.cli_commands.grade import app, grade
 from aiperf.common.enums import RunCheckStatus
 from aiperf.common.models.export_models import JsonExportData
+from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
 from aiperf.common.models.run_check_models import RunCheck
+from aiperf.gpu_telemetry import amdsmi_collector
 
 S = 1_000_000_000
 REPLY = {
@@ -100,6 +102,143 @@ def test_grade_run_whose_server_metrics_were_unreachable_is_flagged_for_it(
     statuses = {check["name"]: check["status"] for check in verdict["run_checks"]}
     assert statuses["acceptance_length"] == "not_reported"
     assert verdict["submission_valid"] is True
+
+
+def write_run_with_power(directory: Path, checks: list[RunCheck]) -> None:
+    """A run of two seconds on GPU-a, with an idle GPU-b on the same exporter."""
+    window = MeasuringWindow(start_ns=10 * S, end_ns=12 * S, ended_by="slices")
+    loop_run = LoopRun(lanes=1, window=window)
+    write_run(directory, checks, [], rows=orjson.dumps(REPLY) + b"\n", loop_run=loop_run, request_rows=1)  # fmt: skip
+    (directory / "gpu_telemetry_export.jsonl").write_bytes(
+        b"\n".join(
+            orjson.dumps(
+                {
+                    "timestamp_ns": 9 * S,
+                    "gpu_index": index,
+                    "gpu_uuid": uuid,
+                    "gpu_model_name": "B300",
+                    "telemetry_data": {"nvidia_power_usage": watts},
+                }
+            )
+            for index, (uuid, watts) in enumerate([("GPU-a", 800), ("GPU-b", 200)])
+        )
+    )
+
+
+def power_check(verdict: dict[str, Any]) -> dict[str, Any]:
+    return next(c for c in verdict["run_checks"] if c["name"] == "power_coverage")
+
+
+def test_grade_run_that_named_no_gpus_is_valid_once_they_are_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_run_with_power(
+        tmp_path, [stored_check("power_coverage", RunCheckStatus.FAIL)]
+    )
+    as_kimi_run(tmp_path, server_cannot_report=[])
+
+    grade(tmp_path)
+    unnamed = graded(capsys)
+    (tmp_path / "gpus.txt").write_text("GPU-a\n")
+    grade(tmp_path, serving_gpus=[str(tmp_path / "gpus.txt")])
+    named = graded(capsys)
+
+    assert "run_check_failed:power_coverage" in unnamed["submission_invalid_reasons"]
+    assert unnamed["window_throughput"]["power"]["mean_power_w"] is None
+    assert "run_check_failed:power_coverage" not in named["submission_invalid_reasons"]
+    assert named["window_throughput"]["power"]["mean_power_w"] == 800
+    assert power_check(named)["status"] == "ok"
+
+
+@pytest.mark.parametrize(
+    ("checks", "cannot_report"),
+    [
+        pytest.param([stored_check("power_coverage", RunCheckStatus.NOT_REPORTED)], ["power"], id="declared"),
+        pytest.param([], [], id="from-before-power-was-checked"),
+    ],
+)  # fmt: skip
+def test_grade_run_with_no_power_is_flagged_and_not_failed_when(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    checks: list[RunCheck],
+    cannot_report: list[str],
+) -> None:
+    write_run_with_power(tmp_path, checks)
+    (tmp_path / "gpu_telemetry_export.jsonl").unlink()
+    as_kimi_run(tmp_path, server_cannot_report=cannot_report)
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    assert power_check(verdict)["status"] == "not_reported"
+    assert "run_check_failed:power_coverage" not in verdict["submission_invalid_reasons"]  # fmt: skip
+
+
+def test_grade_takes_several_gpus_after_one_option() -> None:
+    _, bound, _ = app.parse_args(["run", "--serving-gpus", "GPU-a", "GPU-b"])
+
+    assert bound.arguments["serving_gpus"] == ["GPU-a", "GPU-b"]
+
+
+def test_grade_with_a_gpu_list_that_is_not_there_says_so(tmp_path: Path) -> None:
+    write_run(tmp_path, [], [], rows=orjson.dumps(REPLY) + b"\n")
+
+    with pytest.raises(SystemExit, match="Could not use --serving-gpus: 'gpu.txt'"):
+        grade(tmp_path, serving_gpus=["gpu.txt"])
+
+
+def test_grade_with_a_power_file_it_cannot_use_still_grades_the_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    window = MeasuringWindow(start_ns=10 * S, end_ns=12 * S, ended_by="slices")
+    loop_run = LoopRun(lanes=1, window=window)
+    write_run(tmp_path, [], [], rows=orjson.dumps(REPLY) + b"\n", loop_run=loop_run)
+    row = {
+        "timestamp_ns": 9 * S,
+        "gpu_index": -1,
+        "gpu_uuid": "GPU-a",
+        "gpu_model_name": "B300",
+        "telemetry_data": {"nvidia_power_usage": 800},
+    }
+    (tmp_path / "gpu_telemetry_export.jsonl").write_bytes(orjson.dumps(row))
+
+    grade(tmp_path)
+
+    verdict = graded(capsys)
+    assert verdict["submission_valid"] is True
+    assert verdict["window_throughput"]["tokens_per_second"] > 0
+    power = verdict["window_throughput"]["power"]
+    assert power["tokens_per_second_per_megawatt"] is None
+    assert "could not be worked out" in power["no_figure_because"]
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        pytest.param({"gpu_telemetry": {"collector": "amdsmi"}}, id="a-library-this-machine-lacks"),
+        pytest.param({"datasets": [{"system_prompt_file": "/not/on/this/machine.txt"}]}, id="a-file-this-machine-lacks"),
+        pytest.param({"an_option_of_another_version": True}, id="another-version-of-aiperf"),
+    ],
+)  # fmt: skip
+def test_grade_run_made_on_another_machine(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    settings: dict[str, Any],
+) -> None:
+    monkeypatch.setattr(amdsmi_collector, "amdsmi", None)
+    write_run(tmp_path, checks=[], reasons=[], rows=orjson.dumps(REPLY) + b"\n")
+    results_file = tmp_path / "profile_export_aiperf.json"
+    results = orjson.loads(results_file.read_bytes())
+    results["input_config"] = {
+        "models": ["m"],
+        "endpoint": {"urls": ["http://server:8000"]},
+    } | settings
+    results_file.write_bytes(orjson.dumps(results))
+
+    grade(tmp_path)
+
+    assert graded(capsys)["submission_valid"] is True
 
 
 def as_kimi_run(directory: Path, **metadata: object) -> None:

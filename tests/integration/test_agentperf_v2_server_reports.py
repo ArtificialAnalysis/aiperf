@@ -75,7 +75,7 @@ async def test_run_whose_engine_metrics_cannot_be_read_sends_nothing(
 @pytest.mark.parametrize(
     ("option", "invalid_for_it"),
     [
-        pytest.param("--server-cannot-report metrics", False, id="declared"),
+        pytest.param("--server-cannot-report metrics power", False, id="declared"),
         pytest.param("--unsafe-override", True, id="overridden"),
     ],
 )  # fmt: skip
@@ -98,7 +98,9 @@ async def test_run_that_goes_on_without_the_engines_metrics_is_flagged_for_it(
     metadata = result.json.metadata
     reasons = metadata["submission_invalid_reasons"]
     assert ("engine_metrics_not_read" in reasons) is invalid_for_it
-    assert metadata["server_cannot_report"] == ([] if invalid_for_it else ["metrics"])
+    assert metadata["server_cannot_report"] == (
+        [] if invalid_for_it else ["metrics", "power"]
+    )
 
 
 @pytest.mark.integration
@@ -111,7 +113,8 @@ async def test_usage_of_a_few_replies_is_saved_as_the_server_sent_it(
 
     async with server_with_a_short_context(too_long=()) as url:
         result = await cli.run(
-            command(dataset, url, "--server-cannot-report metrics"), timeout=120.0
+            command(dataset, url, "--server-cannot-report metrics power"),
+            timeout=120.0,
         )
 
     # On a first reply and on one that follows on, for each record processor.
@@ -134,7 +137,9 @@ async def test_run_on_tensorrt_llm_whose_metrics_are_on_its_other_page_starts(
     pages = {"/metrics": lambda _: b'[{"iter": 1}]', "/prometheus/metrics": lambda _: page}  # fmt: skip
 
     async with server_with_a_short_context((), pages) as url:
-        result = await cli.run(command(dataset, url), timeout=120.0)
+        result = await cli.run(
+            command(dataset, url, "--server-cannot-report power"), timeout=120.0
+        )
 
     checks = {check.name: check for check in result.json.run_checks}
     assert checks["acceptance_length"].status == "not_applicable"

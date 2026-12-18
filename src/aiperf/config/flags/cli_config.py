@@ -2425,9 +2425,9 @@ class CLIConfig(BaseConfig):
         list[ServerReport] | None,
         Field(
             default=None,
-            description="What the server cannot report, of: metrics, prompt_tokens, finish_reasons. "
-            "A scenario that needs one then starts and stays valid with a flag instead of being refused or failed; "
-            "a submission has to say why. No-op without --scenario.",
+            description="What the server cannot report, of: metrics, prompt_tokens, finish_reasons, power (that of its "
+            "GPUs). A scenario that needs one then starts and stays valid with a flag instead of being refused or "
+            "failed; a submission has to say why. No-op without --scenario.",
         ),
         BeforeValidator(parse_str_or_list),
         CLIParameter(
@@ -3106,6 +3106,21 @@ class CLIConfig(BaseConfig):
         BeforeValidator(parse_str_or_list),
         CLIParameter(
             name=("--gpu-telemetry",),
+            consume_multiple=True,
+            group=Groups.GPU_TELEMETRY,
+        ),
+    ] = None
+
+    serving_gpus: Annotated[
+        list[str] | None,
+        Field(
+            description="The GPUs that serve the model, on every node: their UUIDs, or files that list them one to a line. "
+            "Only these count in the run's power, each once. A scenario that gives throughput per megawatt gives none "
+            "without them; elsewhere every GPU that is read counts when none is named.",
+        ),
+        BeforeValidator(parse_str_or_list),
+        CLIParameter(
+            name=("--serving-gpus",),
             consume_multiple=True,
             group=Groups.GPU_TELEMETRY,
         ),

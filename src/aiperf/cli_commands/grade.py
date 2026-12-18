@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated, Any
 
-from cyclopts import App
+from cyclopts import App, Parameter
 
 if TYPE_CHECKING:
     from aiperf.common.models.export_models import JsonExportData
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 app = App(name="grade")
 
 
-def _run_model(results: JsonExportData) -> str | None:
+def _run_model(results: JsonExportData, input_config: dict[str, Any]) -> str | None:
     """The model folder of the run's dataset, from its results file: an older file gives it only in its config."""
     metadata = getattr(results, "metadata", None) or {}
     held_to = (metadata.get("model_settings") or {}).get("model")
@@ -26,10 +26,20 @@ def _run_model(results: JsonExportData) -> str | None:
         return held_to
     dataset = metadata.get("dataset") or {}
     subset = dataset.get("hf_subset")
-    if not subset and results.input_config is not None:
-        datasets = results.input_config.model_dump().get("datasets") or [{}]
+    if not subset:
+        datasets = input_config.get("datasets") or [{}]
         subset = datasets[0].get("hf_subset")
     return subset.split("/")[0] if subset else None
+
+
+def _named_gpus(results: JsonExportData) -> list[str]:
+    """The GPUs the run named as serving the model."""
+    throughput = results.window_throughput
+    power = throughput and throughput.power
+    if power is None or not power.gpus_named:
+        return []
+    named = [gpu.gpu_uuid for gpu in power.gpus] + power.gpus_without_readings
+    return list(dict.fromkeys(named))
 
 
 def _no_count_of_requests() -> RunCheck:
@@ -158,11 +168,14 @@ def grade(
     *,
     profile_export_prefix: str | None = None,
     model: str | None = None,
+    serving_gpus: Annotated[
+        list[str] | None, Parameter(consume_multiple=True, negative=())
+    ] = None,
 ) -> None:
     """Grade a run again from the files it exported.
 
-    Reads ``profile_export.jsonl`` and ``profile_export_aiperf.json``, and prints as JSON the run's figures, its
-    checks and whether it is a valid submission. The run grades itself the same way, from the same file, so the
+    Reads ``profile_export.jsonl``, ``profile_export_aiperf.json`` and, for the power, ``gpu_telemetry_export.jsonl``.
+    Prints as JSON the run's figures, its checks and whether it is a valid submission. The run grades itself the same way, from the same file, so the
     two agree; a later aiperf grades an older run by its own rules.
 
     Taken from the results file as the run left them: the measuring window and idle skips, a check that is not
@@ -178,6 +191,8 @@ def grade(
         profile_export_prefix: The run's --profile-export-prefix, if it set one.
         model: The model whose levels grade the run, such as kimi-k3.1-pro. Needed for a run made from a file of
             your own, whose results do not name the dataset's model.
+        serving_gpus: The GPUs that served the model: UUIDs, or files that list them one to a line. Left out, the ones
+            the run named. The saved file holds every GPU the run read, so they can be named afterwards.
     """
     import orjson
 
@@ -185,6 +200,7 @@ def grade(
     from aiperf.common.scenario.model_settings import scenario_model_settings
     from aiperf.common.scenario.registry import SCENARIOS
     from aiperf.config.artifacts import ArtifactsConfig
+    from aiperf.config.gpu_telemetry import read_gpu_list
     from aiperf.metrics.loop_grading import (
         CHECK_THAT_READS,
         levels_for,
@@ -197,14 +213,17 @@ def grade(
     requests_file = artifacts.profile_export_jsonl_file
     if not results_file.is_file():
         sys.exit(f"Not a run's artifact directory, missing: {results_file}")
-    results = JsonExportData.model_validate_json(results_file.read_bytes())
+    exported = orjson.loads(results_file.read_bytes())
+    # Checked as a new run's, the settings would need the files and libraries of the machine that made the run.
+    input_config = exported.pop("input_config", None) or {}
+    results = JsonExportData.model_validate(exported)
     # A run in which no request ended wrote no per-request file, and its results say it counted none.
     if not requests_file.is_file() and results.request_rows != 0:
         sys.exit(f"Not a run's artifact directory, missing: {requests_file}")
     metadata = getattr(results, "metadata", None) or {}
     scenario = SCENARIOS.get(metadata.get("scenario") or "")
     # The levels are this aiperf's for the model, whatever the run was graded with.
-    model = model or _run_model(results)
+    model = model or _run_model(results, input_config)
     settings = scenario_model_settings(metadata.get("scenario"), model)
     pins_settings = scenario is not None and scenario.model_settings_dir is not None
     try:
@@ -214,9 +233,23 @@ def grade(
     # A run from before a missing field failed a run: what its file lacks, its own client may have left out.
     if "server_cannot_report" not in metadata:
         levels = without_requiring(levels, CHECK_THAT_READS)
+    # One from before power was checked read no idle power, and said nothing when it had none.
+    if all(check.name != "power_coverage" for check in results.run_checks or ()):
+        levels = without_requiring(levels, ["power"])
     declared = metadata.get("server_cannot_report") or ()
     try:
-        score = score_export(requests_file, results.loop_run, levels, declared=declared)
+        gpus = read_gpu_list(serving_gpus) if serving_gpus else _named_gpus(results)
+    except ValueError as e:
+        sys.exit(f"Could not use --serving-gpus: {e}")
+    try:
+        score = score_export(
+            requests_file,
+            results.loop_run,
+            levels,
+            declared=declared,
+            telemetry_file=artifacts.profile_export_gpu_telemetry_jsonl_file,
+            serving_gpus=gpus,
+        )
     except (orjson.JSONDecodeError, KeyError, TypeError, ValueError) as e:
         sys.exit(f"Could not read {requests_file} as a run's per-request file: {e!r}")
     checks = _checks(score, results)

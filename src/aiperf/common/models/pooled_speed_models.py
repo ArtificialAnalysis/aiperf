@@ -4,6 +4,7 @@ from pydantic import Field, NonNegativeFloat, NonNegativeInt
 
 from aiperf.common.models.base_models import AIPerfBaseModel
 from aiperf.common.models.run_check_models import RunCheck
+from aiperf.common.models.run_power_models import RunPower
 
 
 class SpeedCount(AIPerfBaseModel):
@@ -84,6 +85,10 @@ class WindowThroughput(AIPerfBaseModel):
         default=0,
         description="Of those, the requests whose input tokens are the server's count, because the dataset records "
         "none for the turn.",
+    )
+    power: RunPower | None = Field(
+        default=None,
+        description="The GPUs' power over the same time, and throughput per megawatt.",
     )
 
 
