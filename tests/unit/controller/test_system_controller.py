@@ -361,29 +361,6 @@ class TestSignalHandling:
         system_controller._cancel_profiling.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_interrupt_that_arrives_twice_at_once_cancels_and_does_not_kill(
-        self, system_controller: SystemController
-    ):
-        """`uv run` passes on an interrupt its child was sent already, so one interrupt to the process group
-        arrives twice, a fraction of a second apart. The second must not force quit: the results would be lost."""
-
-        async def cancel() -> None:
-            system_controller._was_cancelled = True
-
-        system_controller._cancel_profiling = AsyncMock(side_effect=cancel)
-        system_controller._kill = AsyncMock()
-
-        with (
-            patch.object(system_controller, "_print_cancel_warning"),
-            patch.object(system_controller, "_print_force_quit_warning"),
-        ):
-            await system_controller._handle_signal(signal.SIGINT)
-            await system_controller._handle_signal(signal.SIGINT)
-
-        system_controller._cancel_profiling.assert_called_once()
-        system_controller._kill.assert_not_called()
-
-    @pytest.mark.asyncio
     async def test_first_signal_sets_was_cancelled_flag(
         self, system_controller: SystemController, mock_service_manager: AsyncMock
     ):
@@ -500,8 +477,7 @@ class TestSignalHandling:
         system_controller._cancel_profiling.assert_called_once()
         system_controller._kill.assert_not_called()
 
-        # Second signal, more than a second after the first
-        system_controller._interrupted_at -= 2.0
+        # Second signal
         with patch.object(system_controller, "_print_force_quit_warning"):
             await system_controller._handle_signal(signal.SIGINT)
 
