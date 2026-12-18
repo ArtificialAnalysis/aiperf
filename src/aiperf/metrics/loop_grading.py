@@ -9,6 +9,7 @@ same checks with the same code. Each check's levels come from the model's settin
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -22,6 +23,7 @@ from aiperf.common.models.pooled_speed_models import (
 )
 from aiperf.common.models.record_models import reply_capped
 from aiperf.common.models.run_check_models import CheckLevels, RunCheck
+from aiperf.common.server_reports import DECLARED
 from aiperf.metrics.loop_fairness import LEAST_REQUESTS, fairness
 from aiperf.metrics.loop_figures import request_figures
 from aiperf.metrics.loop_scoring import (
@@ -68,6 +70,37 @@ CARRIED_OVER = frozenset({"acceptance_length", "request_records"})
 
 That keeps a failed request_records: a file the run found short of records is still short when graded again.
 """
+
+
+CHECK_THAT_READS = {
+    "prompt_tokens": "prompt_vs_recorded",
+    "finish_reasons": "replies_at_cap",
+}
+"""The check that fails when the server leaves out what it reads, by what a server may declare it cannot report."""
+
+
+def without_requiring(
+    levels: dict[str, CheckLevels], reports: Iterable[str]
+) -> dict[str, CheckLevels]:
+    """The levels, with the checks that read these reports flagged for their absence instead of failed."""
+    lifted = {CHECK_THAT_READS.get(report) for report in reports}
+    return {
+        name: level.model_copy(update={"field_required": False})
+        if name in lifted
+        else level
+        for name, level in levels.items()
+    }
+
+
+def _say_declared(checks: list[RunCheck], declared: Iterable[str]) -> list[RunCheck]:
+    """The checks, with the declaration named on each that has nothing to grade because of it."""
+    excused = {CHECK_THAT_READS.get(report) for report in declared}
+    return [
+        check.model_copy(update={"detail": f"{check.detail} {DECLARED}"})
+        if check.name in excused and check.status == NOT_REPORTED
+        else check
+        for check in checks
+    ]
 
 
 def levels_for(settings: ModelSettings | None) -> dict[str, CheckLevels]:
@@ -623,14 +656,18 @@ def score_export(
     requests_file: Path,
     loop_run: LoopRun | None,
     levels: dict[str, CheckLevels] | None = None,
+    *,
+    declared: Iterable[str] = (),
 ) -> LoopScore:
     """A run's figures and checks, from its profile_export.jsonl and the loop_run in its results file.
+
+    ``declared`` is what the run declared its server unable to report, with --server-cannot-report.
 
     ``loop_run`` is None for a run that exported none. ``levels`` are the model's; left out, the checks use the
     levels the client ships with. A run in which no request ended wrote no profile_export.jsonl, and is graded
     on no requests.
     """
-    levels = levels or DEFAULT_LEVELS
+    levels = without_requiring(levels or DEFAULT_LEVELS, declared)
     window = loop_run.window if loop_run else None
     rows = list(read_request_rows(requests_file)) if requests_file.is_file() else []
     # A file that comes with a loop_run was written by a client that names the lane on every row.
@@ -646,7 +683,9 @@ def score_export(
         window_throughput=window_throughput(rows, loop_run),
         request_figures=request_figures(rows, window),
         server_silence=server_silence(rows, loop_run),
-        checks=request_checks(rows, loop_run, levels, waits=waits)
+        checks=_say_declared(
+            request_checks(rows, loop_run, levels, waits=waits), declared
+        )
         + ([unsound] if unsound else []),
         checks_slice_requests=slice_checks(rows, loop_run, levels),
     )

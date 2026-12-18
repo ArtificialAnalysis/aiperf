@@ -141,6 +141,7 @@ class TestProfileConfigure:
         ) as mock_collector_class:
             mock_collector = AsyncMock()
             mock_collector.is_url_reachable = AsyncMock(return_value=True)
+            mock_collector.read_page = AsyncMock(return_value="")
             mock_collector_class.return_value = mock_collector
 
             await manager._profile_configure_command(
@@ -165,6 +166,7 @@ class TestProfileConfigure:
         ) as mock_collector_class:
             mock_collector = AsyncMock()
             mock_collector.is_url_reachable = AsyncMock(return_value=False)
+            mock_collector.read_page = AsyncMock(return_value="")
             mock_collector_class.return_value = mock_collector
 
             await manager._profile_configure_command(
@@ -191,6 +193,7 @@ class TestProfileConfigure:
         ) as mock_collector_class:
             mock_collector = AsyncMock()
             mock_collector.is_url_reachable = AsyncMock(return_value=True)
+            mock_collector.read_page = AsyncMock(return_value="")
             mock_collector_class.return_value = mock_collector
 
             await manager._profile_configure_command(
@@ -896,6 +899,7 @@ class TestExceptionHandling:
         ) as mock_collector_class:
             mock_collector = AsyncMock()
             mock_collector.is_url_reachable = AsyncMock(return_value=True)
+            mock_collector.read_page = AsyncMock(return_value="")
             mock_collector.initialize = AsyncMock()
             mock_collector.collect_and_process_metrics.side_effect = Exception(
                 "Baseline failed"
@@ -1883,6 +1887,7 @@ class TestScrapeHangContainment:
 
         hanging = MagicMock()
         hanging.is_url_reachable = AsyncMock(return_value=True)
+        hanging.read_page = AsyncMock(return_value="")
         hanging.initialize = AsyncMock()
         hanging.collect_and_process_metrics = AsyncMock(side_effect=_hang)
 

@@ -37,6 +37,7 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from aiperf.common.aiperf_logger import AIPerfLogger
+from aiperf.common.server_reports import ServerReport
 from aiperf.config.accuracy import (
     AccuracyConfig,
 )
@@ -409,6 +410,15 @@ class BenchmarkConfig(BaseConfig, BenchmarkHelpersMixin):
             description="Convert scenario lock errors to warnings; stamps "
             "submission_valid=false in the resolved scenario outcome. No-op "
             "without ``scenario``. Plain data; consumed by the ScenarioResolver.",
+        ),
+    ]
+
+    server_cannot_report: Annotated[
+        list[ServerReport],
+        Field(
+            default_factory=list,
+            description="What the server is declared unable to report. A scenario that needs one flags the run for "
+            "it instead of refusing or failing it. No-op without ``scenario``.",
         ),
     ]
 

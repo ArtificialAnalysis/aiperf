@@ -8,10 +8,12 @@ A failed check makes the run an invalid submission; its results are still writte
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from aiperf.common.constants import NANOS_PER_SECOND
 from aiperf.common.enums import CreditPhase, RunCheckStatus
 from aiperf.common.exceptions import PostProcessorDisabled
 from aiperf.common.finite import is_finite_value
@@ -26,13 +28,18 @@ from aiperf.common.models.server_metrics_models import (
     CounterMetricData,
     GaugeMetricData,
 )
+from aiperf.common.redact import redact_url
 from aiperf.common.scenario.registry import get_scenario
+from aiperf.common.server_reports import DECLARED, is_engine_metric
 from aiperf.post_processors.base_metrics_processor import BaseMetricsProcessor
 
 if TYPE_CHECKING:
     from aiperf.common.messages import MetricRecordsData
     from aiperf.common.models import MetricResult
-    from aiperf.common.models.server_metrics_models import ServerMetricsResults
+    from aiperf.common.models.server_metrics_models import (
+        ServerMetricsEndpointSummary,
+        ServerMetricsResults,
+    )
     from aiperf.config.resolution.plan import BenchmarkRun
 
 
@@ -105,11 +112,32 @@ def summarize_lengths(lengths: np.ndarray) -> LengthSummary:
     )
 
 
+_NOT_COLLECTED = "No server metrics were collected"
+_UNREACHABLE = "were unreachable"
+_NOT_THE_ENGINES = "gave none of the serving engine's own metrics while the run went"
+_STOPPED = "stopped answering"
+METRICS_SILENT_S = 60
+"""How long before a run's end the engine's metrics may last have been read. Servers in good order: a second or two."""
+_UNANSWERED = "gave no metrics"
+ACCEPTANCE_LENGTH_LIMITS = "flag when the server's metrics were not read"
+
+
 def check_acceptance_length(
     server_metrics_results: ServerMetricsResults | None,
     per_request_length: float | None,
+    *,
+    endpoints_configured: list[str],
+    endpoints_reachable: list[str],
+    unanswered: Sequence[str] = (),
+    declared: bool = False,
 ) -> RunCheck:
-    """Warn when neither the server's metrics nor its replies give an acceptance length."""
+    """The acceptance length the server's metrics or its replies give; no flag when they give none.
+
+    A server with no speculative decoding has none to report, so metrics that were read and hold none are no flag:
+    the submission says whether it uses speculative decoding. Metrics that could not be read, that stopped
+    answering, that are a router's or a front end's, or that one of several servers did not give, are a flag:
+    nothing in the run then shows whether the server does.
+    """
     found = [(per_request_length, "per-request stats")] if per_request_length else []
     summaries = server_metrics_results and server_metrics_results.endpoint_summaries
     for summary in (summaries or {}).values():
@@ -140,13 +168,63 @@ def check_acceptance_length(
                     (1.0 + accepted_total / draft_total, "vllm:spec_decode counters")
                 )
     length, source = found[0] if found else (None, "")
+    if found:
+        detail = f"{length:.2f} tokens per verify step, from {source}, over the whole profiling phase."
+    else:
+        detail = _why_no_acceptance_length(endpoints_configured, endpoints_reachable, _engine_endpoints(server_metrics_results), unanswered)  # fmt: skip
+        detail += f" {DECLARED}" if declared else ""
+        detail += " A server that uses speculative decoding should report one."
+    # A length that came with the replies covers the run whatever became of the metrics.
+    if not per_request_length:
+        detail += _stopped_answering(server_metrics_results)
     return RunCheck(
         name="acceptance_length",
-        status=RunCheckStatus.OK if found else RunCheckStatus.WARN,
+        status=status_of_acceptance_length(detail, given=bool(found)),
         value=length,
-        limits="warn when missing",
-        detail=f"{length:.2f} tokens per verify step, from {source}, over the whole "
-        "profiling phase."
-        if found
-        else "No acceptance length in the server's metrics or replies.",
+        limits=ACCEPTANCE_LENGTH_LIMITS,
+        detail=detail,
     )
+
+
+def _engine_endpoints(
+    results: ServerMetricsResults | None,
+) -> list[ServerMetricsEndpointSummary]:
+    """The endpoints that gave a serving engine's own metrics during the run."""
+    summaries = (results and results.endpoint_summaries) or {}
+    return [s for s in summaries.values() if any(map(is_engine_metric, s.metrics))]
+
+
+def _stopped_answering(results: ServerMetricsResults | None) -> str:
+    """What to say of engine metrics that were read and then stopped, well before the run ended; nothing otherwise."""
+    silent_s = [(results.end_ns - s.info.last_fetch_ns) / NANOS_PER_SECOND for s in _engine_endpoints(results)]  # fmt: skip
+    if max(silent_s, default=0) <= METRICS_SILENT_S:
+        return ""
+    return f" The engine's metrics {_STOPPED} {max(silent_s):,.0f} s before the run ended: nothing after that is in them."
+
+
+def _why_no_acceptance_length(
+    configured: list[str],
+    reachable: list[str],
+    engines_own: list[ServerMetricsEndpointSummary],
+    unanswered: Sequence[str],
+) -> str:
+    """What to say of a run that gives none: which metrics were read, and whose they were."""
+    if not configured:
+        return f"{_NOT_COLLECTED}, and no reply carried an acceptance length."
+    if not reachable:
+        urls = ", ".join(redact_url(url) for url in configured)
+        return f"Server metrics at {urls} {_UNREACHABLE}, and no reply carried an acceptance length."
+    if unanswered:
+        return f"Server metrics at {', '.join(unanswered)} {_UNANSWERED}, and no reply carried an acceptance length."
+    urls = ", ".join(redact_url(url) for url in reachable)
+    if not engines_own:
+        return f"Server metrics from {urls} {_NOT_THE_ENGINES}, and no reply carried an acceptance length."
+    return f"Server metrics from {urls} had no acceptance-length series, and no reply carried one."
+
+
+def status_of_acceptance_length(detail: str, *, given: bool) -> RunCheckStatus:
+    """The status of the check, from its detail, which is all a saved run keeps of why it gives no length."""
+    unread = any(why in detail for why in (_UNREACHABLE, _NOT_COLLECTED, _NOT_THE_ENGINES, _UNANSWERED, _STOPPED))  # fmt: skip
+    if unread:
+        return RunCheckStatus.NOT_REPORTED
+    return RunCheckStatus.OK if given else RunCheckStatus.NOT_APPLICABLE
