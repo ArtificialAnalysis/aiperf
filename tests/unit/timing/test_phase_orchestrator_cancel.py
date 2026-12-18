@@ -38,6 +38,9 @@ class _CancellingRunner:
     def cancel(self) -> None:
         self.cancelled = True
 
+    async def publish_cancelled(self) -> None:
+        pass
+
     async def run(self, *, is_final_phase: bool, seamless_to_next: bool) -> None:
         _CancellingRunner.started.append(self.phase)
         if self.phase == _CancellingRunner.cancel_during:
