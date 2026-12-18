@@ -455,6 +455,7 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
         *,
         finish_reason: str | None = None,
         first_token_perf_ns: int | None = None,
+        last_content_perf_ns: int | None = None,
     ) -> MetricRecordMetadata:
         """Create a metric record metadata based on a parsed response record."""
 
@@ -495,6 +496,9 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             request_end_ns=request_end_ns,
             first_token_ns=compute_time_ns(
                 start_time_ns, start_perf_ns, first_token_perf_ns
+            ),
+            last_content_ns=compute_time_ns(
+                start_time_ns, start_perf_ns, last_content_perf_ns
             ),
             conversation_id=record.request_info.conversation_id,
             turn_index=record.request_info.turn_index,
@@ -591,6 +595,11 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             if parsed_record.has_error
             else None
         )
+        last_content_perf_ns = (
+            self.inference_result_parser.last_content_perf_ns(record)
+            if parsed_record.has_error
+            else None
+        )
 
         # Free raw SSE messages now that parsing extracted what it needs.
         # Skip when RAW export is active -- the raw writer needs them.
@@ -603,6 +612,7 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             last_response_perf_ns,
             finish_reason=parsed_record.finish_reason,
             first_token_perf_ns=first_token_perf_ns,
+            last_content_perf_ns=last_content_perf_ns,
         )
 
         # Flag context-overflow records for the records-side "skip" path when

@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 from pathlib import Path
 
-import orjson
 import pytest
 
+from aiperf.metrics.loop_scoring import read_request_rows
 from tests.harness.utils import AIPerfCLI
 from tests.integration.test_agentperf_v2_run_stop import write_loop_dataset
 
@@ -50,22 +50,18 @@ async def test_requests_sent_in_the_margin_after_the_first_replies_are_not_measu
     loop_run = result.json.loop_run
     assert loop_run.window.start_ns - loop_run.first_replies_ns >= MARGIN_NS
     requests_file = next(result.artifacts_dir.glob("**/profile_export.jsonl"))
-    rows = [
-        orjson.loads(line)["metadata"]
-        for line in requests_file.read_bytes().splitlines()
-    ]
+    rows = list(read_request_rows(requests_file))
     in_margin = [
         row
         for row in rows
-        if loop_run.first_replies_ns
-        <= row["request_start_ns"]
-        < loop_run.window.start_ns
+        if loop_run.first_replies_ns <= row.start_ns < loop_run.window.start_ns
     ]
     assert in_margin
-    assert all(row["outside_slice"] for row in in_margin)
-    assert not all(row["outside_slice"] for row in rows)
+    assert not any(row.measured for row in in_margin)
+    assert any(row.measured for row in rows)
     # Each lane's first request, and what it sent of its slice in the margin.
     assert sum(loop_run.slice_turns_before_measuring) > loop_run.lanes
+    assert result.json.pooled_speed.all_traffic.tokens_per_second > 0
     # A run that changes the margin is not a valid submission.
     reasons = result.json.metadata["submission_invalid_reasons"]
     assert "changed_setting:AIPERF_LOOP_MEASURE_MARGIN_SECONDS" in reasons

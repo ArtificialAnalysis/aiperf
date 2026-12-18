@@ -31,6 +31,8 @@ AGENTPERF_V2 = ScenarioSpec(
     require_cache_bust=CacheBustTarget.FIRST_TURN_PREFIX,
     run_checks=True,
     model_settings_dir="agentperf_v2_models",
+    # Pooled speed is worked out from the per-request file.
+    require_request_records=True,
     # The recording sets what is sent and when; the submitter sets the user count and where to send it.
     fixed_run_shape=True,
     # Reply length and the cap checks compare with the recording's counts, which a server made.

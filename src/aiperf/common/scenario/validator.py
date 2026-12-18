@@ -27,6 +27,7 @@ import orjson
 
 from aiperf.common.aiperf_logger import AIPerfLogger
 from aiperf.common.changed_settings import changed_settings
+from aiperf.common.enums import ExportLevel
 from aiperf.common.scenario.base import (
     ScenarioLockError,
     ScenarioOutcome,
@@ -113,6 +114,7 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
     _apply_invalidating_settings(spec, applied, invalid_reasons=invalid_reasons)
     _apply_allowed_extra_inputs(run, spec, violations, applied)
     _apply_allowed_endpoint_types(run, spec, violations, applied)
+    _apply_require_request_records(run, spec, violations, applied)
     _apply_fixed_run_shape(run, spec, violations, applied)
     _apply_require_server_token_count(run, spec, violations, applied)
 
@@ -905,6 +907,30 @@ def _apply_invalidating_settings(
             )
             invalid_reasons.append(f"changed_setting:{name}")
     applied.append("invalidating_settings")
+
+
+def _apply_require_request_records(
+    run: BenchmarkRun,
+    spec: ScenarioSpec,
+    violations: list[ScenarioViolation],
+    applied: list[str],
+) -> None:
+    """Refuse an export level that writes no per-request file."""
+    if not spec.require_request_records:
+        return
+    export_level = run.cfg.artifacts.export_level
+    if export_level == ExportLevel.SUMMARY:
+        violations.append(
+            ScenarioViolation(
+                flag="--export-level",
+                current_value=str(export_level),
+                required_value="records",
+                message=f"scenario {spec.name!r} works out its figures from the per-request file, which this "
+                "level does not write",
+            )
+        )
+    else:
+        applied.append("require_request_records")
 
 
 def _run_shape_settings(run: BenchmarkRun) -> Iterator[tuple[str, Any, str]]:

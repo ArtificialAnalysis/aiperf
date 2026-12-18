@@ -235,6 +235,52 @@ class TestBufferedJSONLWriterMixin:
         await writer._close_file()
 
     @pytest.mark.asyncio
+    async def test_write_failed_record_that_could_not_be_written_is_not_forgotten(
+        self, temp_output_file
+    ) -> None:
+        writer = BufferedJSONLWriterMixin[SampleRecord](
+            output_file=temp_output_file, batch_size=1
+        )
+        await writer.initialize()
+
+        # Not a record: it cannot be serialized, so it never reaches the file.
+        await writer.buffered_write(object())
+        await writer.buffered_write(SampleRecord(id=2, value="second"))
+        await asyncio.gather(*list(writer._flush_tasks), return_exceptions=True)
+
+        # The later write succeeded, but the file still lacks a record.
+        assert writer.write_failed
+        await writer._close_file()
+
+    @pytest.mark.asyncio
+    async def test_write_failed_flush_that_a_later_one_made_good_is_not_a_failure(
+        self, temp_output_file
+    ) -> None:
+        writer = BufferedJSONLWriterMixin[SampleRecord](
+            output_file=temp_output_file, batch_size=1
+        )
+        await writer.initialize()
+        real_write = writer._file_handle.write
+        attempts = 0
+
+        async def flaky_write(data: bytes) -> None:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise OSError("temporary disk error")
+            await real_write(data)
+
+        writer._file_handle.write = flaky_write
+        await writer.buffered_write(SampleRecord(id=1, value="first"))
+        await asyncio.gather(*list(writer._flush_tasks), return_exceptions=True)
+        assert writer.write_failed
+
+        await writer.flush_buffer()
+
+        assert not writer.write_failed
+        await writer._close_file()
+
+    @pytest.mark.asyncio
     async def test_transient_batch_write_failure_recovers_on_later_flush(
         self, temp_output_file
     ) -> None:
