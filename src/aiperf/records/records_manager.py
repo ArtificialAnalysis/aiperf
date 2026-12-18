@@ -68,7 +68,9 @@ from aiperf.common.models import (
     TimesliceResult,
     WorkerProcessingStats,
 )
+from aiperf.common.models.dataset_models import DatasetSource
 from aiperf.common.results_markers import CHECKPOINTS_DIR_NAME
+from aiperf.common.scenario.registry import SCENARIOS
 from aiperf.common.types import MetricTagT
 from aiperf.common.utils import yield_to_event_loop
 from aiperf.config.comm import ZMQDualBindConfig
@@ -470,6 +472,34 @@ def _pooled_spec_decode_histogram(
     return populated[0] if populated else None
 
 
+def processed_line(valid: int, refused: int, errors: int, total: int) -> str:
+    """The closing count of a phase's requests.
+
+    A request refused as too long for the context is counted with the valid ones, so that it does not trip the
+    failed-request threshold. It got no reply, and a loop's results count it as failed: the line names it apart.
+    """
+    if not refused:
+        return f"Processed {valid} valid requests and {errors} errors ({total} total)."
+    return (
+        f"Processed {valid - refused} valid requests, {refused} refused as too long for the context, "
+        f"and {errors} errors ({total} total)."
+    )
+
+
+def overflow_record_writer(
+    scenario_name: str | None,
+    stream_exporters: dict[StreamExporterType, StreamExporterProtocol],
+) -> StreamExporterProtocol | None:
+    """The per-request file's writer when the scenario is a loop, whose file keeps overflowed requests; else None.
+
+    Nothing but that file sees an overflowed request.
+    """
+    scenario = SCENARIOS.get(scenario_name or "")
+    if scenario is None or scenario.loop is None:
+        return None
+    return stream_exporters.get(StreamExporterType.RECORD_EXPORT)
+
+
 class RecordsManager(PullClientMixin, BaseComponentService):
     """Collects and processes benchmark results from workers.
 
@@ -698,6 +728,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         # for non-DAG runs. The top-level profile summary spans every concrete
         # profiling phase, so its branch counters do too.
         self._latest_branch_stats: BranchStats | None = None
+        self._dataset_source: DatasetSource | None = None
 
         # Per-concrete-phase BranchStats snapshots. The index is part of the
         # key because named phase lists may contain several profiling phases.
@@ -744,6 +775,9 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         )
         self._stream_exporters: dict[StreamExporterType, StreamExporterProtocol] = (
             load_stream_exporters(self, excluded_record_types={"server_metrics"})
+        )
+        self._overflow_record_writer = overflow_record_writer(
+            self.run.cfg.scenario, self._stream_exporters
         )
         # Summarize-time cross-accumulator analyzers (e.g. energy efficiency),
         # each carrying its live-instance and summary dependencies.
@@ -1079,12 +1113,28 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         self, message: RecordsMessage, phase: CreditPhase
     ) -> None:
         """Advance the records-side success counter for a skipped-overflow record."""
-        self._skipped_context_overflow_counts_by_phase[phase] = (
-            self._skipped_context_overflow_counts_by_phase.get(phase, 0) + 1
-        )
+        if self._overflow_record_writer is not None:
+            # As in _dispatch_record, a failed write must not skip the count below.
+            results = await asyncio.gather(
+                *(
+                    self._overflow_record_writer.process_record(record)
+                    for record in message.records
+                    if isinstance(record, MetricRecordsData)
+                ),
+                return_exceptions=True,
+            )
+            for result in results:
+                if isinstance(result, BaseException):
+                    self.error(
+                        f"Failed to write an overflowed request to the per-request file: {result!r}"
+                    )
         # Intentional skip: count as success so --failed-request-threshold and
         # console error counts stay honest. message.error (if any) describes
         # the overflow classification, not a failed request.
+        # Both counts move together, after the write: the refused are taken from the successes.
+        self._skipped_context_overflow_counts_by_phase[phase] = (
+            self._skipped_context_overflow_counts_by_phase.get(phase, 0) + 1
+        )
         self._records_tracker.update_from_request(message.metadata, None)
         if (
             phase in self._complete_credit_phases
@@ -1206,9 +1256,13 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             if phase == CreditPhase.PROFILING
             else self._records_tracker.create_stats_for_phase(phase)
         )
+        refused = self._skipped_context_overflow_counts_by_phase.get(phase, 0)
         self.info(
-            lambda: (
-                f"Processed {phase_stats.success_records} valid requests and {phase_stats.error_records} errors ({phase_stats.total_records} total)."
+            lambda: processed_line(
+                phase_stats.success_records,
+                refused,
+                phase_stats.error_records,
+                phase_stats.total_records,
             )
         )
 
@@ -1396,6 +1450,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         for handler in (*self._accumulators.values(), *self._stream_exporters.values()):
             if hasattr(handler, "on_dataset_configured"):
                 handler.on_dataset_configured(message.metadata)
+        self._dataset_source = message.metadata.source
         self._dataset_configured_event.set()
 
     @on_message(MessageType.CREDIT_PHASE_START)
@@ -2425,12 +2480,16 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         run_checks_accumulator = summary_ctx.accumulators.get(
             AccumulatorType.RUN_CHECKS
         )
+        runs_checks = isinstance(run_checks_accumulator, RunChecksAccumulator)
         run_checks = (
             run_checks_accumulator.run_checks(
                 self._skipped_context_overflow_counts_by_phase.get(phase, 0)
             )
-            if isinstance(run_checks_accumulator, RunChecksAccumulator)
+            if runs_checks
             else None
+        )
+        run_diagnostics = (
+            run_checks_accumulator.run_diagnostics() if runs_checks else None
         )
 
         # Set by the stall watchdog when it forced finalization on a run that
@@ -2465,6 +2524,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 ),
                 run_checks=run_checks,
                 measuring_start_s=self.measuring_start_s,
+                run_diagnostics=run_diagnostics,
+                dataset_source=self._dataset_source,
             ),
             errors=error_results,
         )

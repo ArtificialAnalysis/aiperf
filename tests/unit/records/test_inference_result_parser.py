@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import orjson
@@ -15,7 +16,9 @@ from aiperf.common.models import (
     TextResponseData,
     Usage,
 )
+from aiperf.common.models.record_models import SSEMessage
 from aiperf.endpoints.openai_chat import ChatEndpoint
+from aiperf.records.inference_result_parser import InferenceResultParser
 from tests.unit.records.conftest import (
     create_invalid_record,
     create_test_request_info,
@@ -1003,3 +1006,121 @@ class TestChatTemplateOptOutDefault:
         assert result == 8
         tokenizer._tokenizer.apply_chat_template.assert_not_called()
         tokenizer.encode.assert_called_once()
+
+
+class TestFirstContentPerfNs:
+    """When a failed request's first content arrived, read from its raw messages."""
+
+    @staticmethod
+    def parser_reading(parsed_by_perf_ns: dict[int, object]) -> SimpleNamespace:
+        def parse_response(response):
+            parsed = parsed_by_perf_ns[response.perf_ns]
+            if isinstance(parsed, Exception):
+                raise parsed
+            return parsed
+
+        return SimpleNamespace(
+            endpoint=SimpleNamespace(parse_response=parse_response),
+            debug=lambda message: message(),
+        )
+
+    @staticmethod
+    def record_with_messages_at(*perf_ns: int) -> SimpleNamespace:
+        return SimpleNamespace(
+            responses=[SimpleNamespace(perf_ns=at) for at in perf_ns]
+        )
+
+    def test_first_message_with_content_gives_the_time(self):
+        parser = self.parser_reading(
+            {
+                10: None,
+                20: ParsedResponse(perf_ns=20, data=None),
+                30: ParsedResponse(perf_ns=30, data=TextResponseData(text="Hi")),
+                40: ParsedResponse(perf_ns=40, data=TextResponseData(text=" there")),
+            }
+        )
+
+        first = InferenceResultParser.first_content_perf_ns(
+            parser, self.record_with_messages_at(10, 20, 30, 40)
+        )
+
+        assert first == 30
+
+    def test_message_that_cannot_be_read_is_passed_over(self):
+        parser = self.parser_reading(
+            {
+                10: ValueError("not JSON"),
+                20: ParsedResponse(perf_ns=20, data=TextResponseData(text="Hi")),
+            }
+        )
+
+        first = InferenceResultParser.first_content_perf_ns(
+            parser, self.record_with_messages_at(10, 20)
+        )
+
+        assert first == 20
+
+    def test_request_that_received_nothing_has_none(self):
+        parser = self.parser_reading({})
+
+        assert (
+            InferenceResultParser.first_content_perf_ns(
+                parser, SimpleNamespace(responses=None)
+            )
+            is None
+        )
+
+    def test_reply_read_in_full_and_then_found_at_fault_keeps_its_first_content(self):
+        # Its raw messages are freed once it is read; a fault found after that must not lose the token it had.
+        record = SimpleNamespace(
+            responses=None,
+            _parsed_responses_cache=[
+                ParsedResponse(perf_ns=10, data=None),
+                ParsedResponse(perf_ns=20, data=TextResponseData(text="Hi")),
+            ],
+        )
+
+        first = InferenceResultParser.first_content_perf_ns(
+            self.parser_reading({}), record
+        )
+
+        assert first == 20
+
+    @pytest.mark.parametrize(
+        ("delta", "found_at"),
+        [
+            param({"reasoning_content": "Let me think"}, 3, id="reasoning"),
+            param({"content": "Hello"}, 3, id="answer"),
+            param(
+                {"tool_calls": [{"index": 0, "function": {"name": "read", "arguments": ""}}]},
+                3,
+                id="tool-call",
+            ),
+        ],
+    )  # fmt: skip
+    def test_chat_reply_first_content_is_past_the_role_chunk_and_before_the_end(
+        self, delta: dict, found_at: int
+    ):
+        """The real chat endpoint: a comment, the empty role chunk, the usage chunk and [DONE] carry no content."""
+
+        def chunk(delta: dict | None = None, **more) -> str:
+            choices = [] if delta is None else [{"index": 0, "delta": delta}]
+            body = {"object": "chat.completion.chunk", "choices": choices, **more}
+            return "data: " + orjson.dumps(body).decode()
+
+        stream = [
+            ": keep-alive",
+            chunk({"role": "assistant", "content": ""}),
+            chunk(delta),
+            chunk({"content": " more"}),
+            chunk(usage={"completion_tokens": 5}),
+            "data: [DONE]",
+        ]
+        record = SimpleNamespace(
+            responses=[SSEMessage.parse(raw, at) for at, raw in enumerate(stream, 1)]
+        )
+        parser = SimpleNamespace(
+            endpoint=ChatEndpoint.__new__(ChatEndpoint), debug=lambda message: message()
+        )
+
+        assert InferenceResultParser.first_content_perf_ns(parser, record) == found_at
