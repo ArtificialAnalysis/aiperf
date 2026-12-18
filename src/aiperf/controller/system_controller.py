@@ -176,6 +176,7 @@ class SystemController(
             warn_accuracy_temperature()
 
         self._was_cancelled = False
+        self._interrupted_at: float | None = None
         # List of required service types, in no particular order
         # These are services that must be running before the system controller can start profiling
         self.required_services: dict[ServiceTypeT, int] = {
@@ -1699,6 +1700,7 @@ class SystemController(
             return
 
         # FIRST Ctrl+C - Graceful cancel with warning
+        self._interrupted_at = time.monotonic()
         self._print_cancel_warning()
         self.warning(f"Graceful shutdown requested (signal {sig})")
         await self._cancel_profiling()
