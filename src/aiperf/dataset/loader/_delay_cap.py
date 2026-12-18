@@ -58,6 +58,7 @@ class DelayCapTracker:
     """
 
     __slots__ = (
+        "cap_forbidden",
         "cap_seconds",
         "capped_count",
         "max_observed_ms",
@@ -65,9 +66,16 @@ class DelayCapTracker:
         "uncapped_huge_count",
     )
 
-    def __init__(self, cap_seconds: float | None) -> None:
-        """Initialize with an optional cap (seconds); ``None`` disables clamping."""
+    def __init__(
+        self, cap_seconds: float | None, *, cap_forbidden: bool = False
+    ) -> None:
+        """Initialize with an optional cap (seconds); ``None`` disables clamping.
+
+        ``cap_forbidden`` is for a scenario that replays long pauses on purpose and refuses a cap: the summary
+        then reports them without advising one.
+        """
         self.cap_seconds = cap_seconds
+        self.cap_forbidden = cap_forbidden
         self.capped_count = 0
         self.max_observed_ms = 0.0
         self.non_finite_count = 0
@@ -127,6 +135,13 @@ class DelayCapTracker:
             )
             return
         if self.cap_seconds is None and self.uncapped_huge_count > 0:
+            if self.cap_forbidden:
+                log.info(
+                    f"{self.uncapped_huge_count:,} turn(s) have a recorded pause over "
+                    f"{UNCAPPED_DELAY_WARN_MS / 1000.0:.0f}s (longest: {self.max_observed_ms / 1000.0:,.0f} s). "
+                    f"The scenario replays pauses as recorded."
+                )
+                return
             log.warning(
                 f"Authored inter-turn delay exceeds {UNCAPPED_DELAY_WARN_MS / 1000.0:.0f}s "
                 f"on {self.uncapped_huge_count:,} turn(s) (max observed: "
