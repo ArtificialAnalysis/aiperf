@@ -39,6 +39,7 @@ pre-commit install    # Install pre-commit hooks
 | `make first-time-setup` | Full environment setup (venv + install + hooks) |
 | `make install` | Install project, mock server, and fake amdsmi bindings in editable mode |
 | `make install-app` | Install project only |
+| `make install-app-locked` | Install project only, at the exact versions in `uv.lock` (what CI's `make ci-install` uses) |
 | `make install-mock-server` | Install mock server only |
 | `make install-mock-amdsmi` | Install fake `amdsmi` bindings to exercise the AMD telemetry path on non-AMD hardware (see [Mocking a ROCm Environment](docs/reference/mock-amdsmi.md)) |
 | `make test` | Unit tests (parallel, excludes integration) |
@@ -113,35 +114,12 @@ The repository uses pre-commit hooks defined in `.pre-commit-config.yaml`:
 - `ruff-format` - Format with ruff
 
 **Project-specific hooks:**
-- `check-spdx-headers` - Validate SPDX headers on all tracked first-party source files
+- `add-license` - Add SPDX copyright headers
 - `generate-cli-docs` - Regenerate CLI documentation when Python files change
 - `generate-env-vars-docs` - Regenerate env var docs when environment.py changes
 - `generate-plugin-artifacts` - Regenerate plugin enums/overloads/schemas
 - `validate-plugin-schemas` - Validate plugin YAML against schemas
 - `test-imports` - Verify all modules can be imported
-
-#### SPDX headers
-
-Every tracked first-party source file must carry an SPDX copyright line and
-`SPDX-License-Identifier: Apache-2.0` within its first 10 lines, using valid
-comment syntax for that file type. Add or repair headers with:
-
-```bash
-make add-copyright args="path/to/file.py path/to/another-file.yaml"
-make check-spdx-headers
-```
-
-The checker fails closed when it encounters a new file type. Add an appropriate
-comment-style handler to `tools/add_copyright.py` and classify the type in
-`tools/check_spdx_headers.py` before committing that file.
-
-The only exemptions are explicit third-party vendor trees, canonical license
-inputs and symlinks, and formats that cannot safely carry source comments:
-notebooks, JSON/JSONL and lock data, plain-text test data, and binary image,
-audio, font, and spreadsheet assets. Empty source files and all `Dockerfile.*`
-variants still require headers. The fixer preserves syntax-critical preambles,
-including shebangs and encoding cookies, Docker parser directives, Markdown
-frontmatter, HTML doctypes, and CSS charset declarations.
 
 Run pre-commit after every code change, even before creating commits. Do not wait until commit time to discover problems.
 
@@ -224,6 +202,37 @@ Contributions intended to add significant new functionality must follow a more c
 
 Feature branches use `<username>/feature-name` format, forked from `main`.
 
+## Required Checks
+
+A PR can merge into `main` only after the `pre-commit` and `Unit Tests Gate` checks pass. `Unit Tests Gate` is the last job in `.github/workflows/run-unit-tests.yml` and fails unless every selected unit test job passed.
+
+Unit tests run on NVIDIA runners, so copy-pr-bot copies each PR to a `pull-request/<number>` branch to run them. A PR is copied automatically only when its author is trusted and every commit is cryptographically signed (GPG or SSH; this is separate from the DCO sign-off below). Fork PRs, PRs with unsigned commits, and bot PRs such as Dependabot's wait for a maintainer to review them and comment `/ok to test <sha>`. Until then the PR shows `Unit Tests Gate` as expected and cannot merge. Docs-only PRs are not exempt, because several unit tests check the docs. Repository admins can bypass the requirement when needed.
+
+The copied PR runs a subset of the unit test matrix: Linux on Python 3.13, macOS on Python 3.12, and Windows x64 on Python 3.11. A new copy cancels the run on the previous head. The full matrix, which adds the remaining Python versions, Windows ARM, and the BoTorch regression tests, runs in the merge queue.
+
+Once the subset passes and the PR is approved, a maintainer adds it to the merge queue with **Merge when ready** (or `gh pr merge <number> --squash`). The queue tests the PR on top of the latest `main` and any PRs queued ahead of it, and merges it when the full matrix passes, so the PR branch does not need to be kept up to date with `main` and does not need another `/ok to test` for the queue run. A queue failure removes the PR from the queue; push a fix, or add it to the queue again if a job flaked. If a job on the PR head fails from a known flake, rerun the failed jobs with `gh run rerun <run-id> --failed`, which also reruns `Unit Tests Gate`.
+
+## Documenting a Runnable Command
+
+A tutorial's `aiperf profile` command is executed in CI against a real
+inference server only if the block carrying it is tagged, so an untagged guide
+rots silently -- a renamed flag leaves a copy-pasteable command that no longer
+works, and nothing fails until a user tries it.
+
+Tag at least one command in a new guide by wrapping its fenced block in a pair
+of HTML comments named `aiperf-run-{server}-endpoint-server`, the closing one
+prefixed with a slash. `docs/tutorial.md` shows the exact syntax, and
+[`tests/ci/test_docs_end_to_end/README.md`](tests/ci/test_docs_end_to_end/README.md)
+documents the available server groups, the `weight=` attribute, and how to run
+the suite locally.
+
+`tools/check_docs_e2e_tags.py` fails a PR that adds a doc with an untagged
+`aiperf profile` command.
+
+> Spelling a tag out in full here would be a mistake: the harness parses every
+> markdown file in the repo and does not skip code fences, so the example would
+> be collected and run as a real benchmark.
+
 ## Running GitHub Actions Locally
 
 You can use the `act` tool to run GitHub Actions locally. See [act usage](https://nektosact.com/introduction.html).
@@ -233,6 +242,12 @@ act -j run-integration-tests
 ```
 
 You can also use the Visual Studio Code extension [GitHub Local Actions](https://marketplace.visualstudio.com/items?itemName=SanjulaGanepola.github-local-actions).
+
+## Nightly Slack Alerts
+
+The nightly workflow ends with a `notify-slack` job that calls the reusable `.github/workflows/notify-slack.yml`. It lists the run's jobs through the Actions API and, when any job failed, timed out, or was cancelled, posts one Slack alert per configured webhook. Advisory jobs listed in the caller's `ignored_jobs` input (currently Suggest Shard Weights) are not reported, and nothing is posted for a green run or when the run itself was cancelled.
+
+Configuration lives in repository settings. `SLACK_NOTIFY_NIGHTLY_WEBHOOK_URL` (secret) is the incoming webhook for the release automation channel and falls back to the legacy `NIGHTLY_SLACK_WEBHOOK` secret. `SLACK_NOTIFY_AIPERF_DEV_WEBHOOK_URL` (secret) is the webhook for the AIPerf dev channel. `NIGHTLY_SLACK_MENTION` (variable) holds optional Slack IDs to mention, `S...` for a team or `U...` for a user, comma separated. Every webhook is optional; with none configured the job logs a warning and stays green.
 
 ## Signing Off Your Work
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit, urlunsplit
 
 from aiperf.common.aiperf_logger import AIPerfLogger
@@ -25,6 +26,9 @@ from aiperf.config.control_hooks import (
     RESET_KV_CACHE_RETRYABLE_STATUS_CODES,
 )
 from aiperf.config.endpoint import EndpointConfig
+
+if TYPE_CHECKING:
+    from aiperf.auth.base_signer import RequestSignerProtocol
 
 _logger = AIPerfLogger(__name__)
 
@@ -56,6 +60,8 @@ class PreparedEndpointControlHooks:
     """Timeout seconds for profiler start/stop POSTs."""
     reset_max_retry_seconds: float
     """Total time budget for retrying a retryable reset_kv_cache POST failure."""
+    profiler_start_body: dict[str, Any] | None = None
+    """Optional JSON object sent only with profiler start requests."""
 
 
 def unique_endpoint_origins(urls: list[str]) -> list[str]:
@@ -76,6 +82,11 @@ def prepare_endpoint_control_hooks(
 ) -> PreparedEndpointControlHooks:
     """Resolve relative control-hook paths against each unique endpoint origin."""
     origins = unique_endpoint_origins(endpoint.urls)
+    profiler_origins = (
+        unique_endpoint_origins([str(url) for url in endpoint.server_profiler.urls])
+        if endpoint.server_profiler and endpoint.server_profiler.urls is not None
+        else origins
+    )
     reset_path = (
         endpoint.reset_kv_cache.path
         if endpoint.reset_kv_cache and endpoint.reset_kv_cache.path
@@ -115,17 +126,20 @@ def prepare_endpoint_control_hooks(
             else []
         ),
         profiler_start_urls=(
-            [join_origin_path(o, start_path) for o in origins]
+            [join_origin_path(o, start_path) for o in profiler_origins]
             if endpoint.server_profiler is not None
             else []
         ),
         profiler_stop_urls=(
-            [join_origin_path(o, stop_path) for o in origins]
+            [join_origin_path(o, stop_path) for o in profiler_origins]
             if endpoint.server_profiler is not None
             else []
         ),
         profiler_timeout_s=float(profiler_timeout),
         reset_max_retry_seconds=float(reset_max_retry_seconds),
+        profiler_start_body=(
+            endpoint.server_profiler.start_body if endpoint.server_profiler else None
+        ),
     )
 
 
@@ -135,6 +149,7 @@ async def _post_with_retry(
     headers: dict[str, str],
     timeout_s: float,
     max_retry_seconds: float,
+    signer: RequestSignerProtocol | None,
 ) -> None:
     """POST with bounded exponential-backoff retry on retryable failures only.
 
@@ -148,7 +163,9 @@ async def _post_with_retry(
     backoff = DEFAULT_RETRY_BACKOFF_SECONDS
     while True:
         try:
-            await control_plane_post(url=url, headers=headers, timeout_s=timeout_s)
+            await control_plane_post(
+                url=url, headers=headers, timeout_s=timeout_s, signer=signer
+            )
             return
         except ControlPlaneHttpError as error:
             is_retryable = (
@@ -167,6 +184,7 @@ async def _post_with_retry(
 async def run_reset_kv_cache(
     hooks: PreparedEndpointControlHooks,
     headers: dict[str, str],
+    signer: RequestSignerProtocol | None = None,
 ) -> None:
     """POST reset_kv_cache to every prepared reset URL (fatal on first failure).
 
@@ -179,19 +197,30 @@ async def run_reset_kv_cache(
             headers=headers,
             timeout_s=hooks.timeout_s,
             max_retry_seconds=hooks.reset_max_retry_seconds,
+            signer=signer,
         )
 
 
 async def start_server_profiler(
     hooks: PreparedEndpointControlHooks,
     headers: dict[str, str],
+    signer: RequestSignerProtocol | None = None,
 ) -> None:
     """POST profiler start to every origin; reverse-stop on partial failure."""
     started: list[str] = []
+    body_kwargs = (
+        {"json_body": hooks.profiler_start_body}
+        if hooks.profiler_start_body is not None
+        else {}
+    )
     try:
         for url in hooks.profiler_start_urls:
             await control_plane_post(
-                url=url, headers=headers, timeout_s=hooks.profiler_timeout_s
+                url=url,
+                headers=headers,
+                timeout_s=hooks.profiler_timeout_s,
+                signer=signer,
+                **body_kwargs,
             )
             started.append(url)
     except BaseException:
@@ -205,6 +234,7 @@ async def start_server_profiler(
                     url=stop_url,
                     headers=headers,
                     timeout_s=hooks.profiler_timeout_s,
+                    signer=signer,
                 )
             except Exception as cleanup_exc:
                 msg = (
@@ -224,6 +254,7 @@ async def start_server_profiler(
 async def stop_server_profiler(
     hooks: PreparedEndpointControlHooks,
     headers: dict[str, str],
+    signer: RequestSignerProtocol | None = None,
 ) -> None:
     """Best-effort stop on every origin; raise one aggregated error if any fail.
 
@@ -236,7 +267,10 @@ async def stop_server_profiler(
     for url in hooks.profiler_stop_urls:
         try:
             await control_plane_post(
-                url=url, headers=headers, timeout_s=hooks.profiler_timeout_s
+                url=url,
+                headers=headers,
+                timeout_s=hooks.profiler_timeout_s,
+                signer=signer,
             )
         except ControlPlaneHttpError as error:
             failures.append(str(error))

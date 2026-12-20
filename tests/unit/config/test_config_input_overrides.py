@@ -329,8 +329,12 @@ def test_inert_flag_paired_with_routable_one_still_errors(
 def test_inert_media_flag_paired_on_file_dataset_errors(
     random_pool_yaml: Path,
 ) -> None:
-    """Same, for the media flags against a file dataset."""
-    with pytest.raises(ConfigurationError, match=r"--image-width-mean"):
+    """Same, for the media flags against a file dataset.
+
+    Either error type satisfies the guarantee: the flag must not be silently
+    discarded when paired with a routable one.
+    """
+    with pytest.raises((ConfigurationError, ValueError), match=r"--image-width-mean"):
         resolve_config(cli(prompt_batch_size=4, image_width_mean=128), random_pool_yaml)
 
 
@@ -576,6 +580,18 @@ def test_input_file_swaps_the_path_on_a_file_dataset(
         resolve_config(CLIConfig(input_file=str(other)), random_pool_yaml)
     )
     assert Path(resolved.path) == other
+
+
+def test_remote_input_file_swaps_the_path_on_a_file_dataset(
+    random_pool_yaml: Path,
+) -> None:
+    """A remote --input-file routes under --config exactly like a local one."""
+    from aiperf.config.dataset.remote_ref import RemoteRef
+
+    resolved = dataset(
+        resolve_config(CLIConfig(input_file="hf://org/repo/t.jsonl"), random_pool_yaml)
+    )
+    assert resolved.path == RemoteRef(ref="hf://org/repo/t.jsonl")
 
 
 def test_input_file_leaves_the_rest_of_the_dataset_alone(

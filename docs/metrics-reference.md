@@ -20,9 +20,12 @@ This document provides a comprehensive reference of all metrics available in AIP
     - [Time to Second Token (TTST)](#time-to-second-token-ttst)
     - [Time to First Output Token (TTFO)](#time-to-first-output-token-ttfo)
     - [Decode Duration](#decode-duration)
+    - [Full Decode Duration](#full-decode-duration)
     - [Inter Token Latency (ITL)](#inter-token-latency-itl)
+    - [Full-Response Inter Token Latency](#full-response-inter-token-latency)
     - [Inter Chunk Latency (ICL)](#inter-chunk-latency-icl)
     - [Output Token Throughput Per User](#output-token-throughput-per-user)
+    - [Full-Response Output Token Throughput Per User](#full-response-output-token-throughput-per-user)
     - [Prefill Throughput Per User](#prefill-throughput-per-user)
   - [Token Based Metrics](#token-based-metrics)
     - [Output Token Count](#output-token-count)
@@ -32,6 +35,7 @@ This document provides a comprehensive reference of all metrics available in AIP
     - [Total Output Sequence Length](#total-output-sequence-length)
     - [Total Input Sequence Length](#total-input-sequence-length)
     - [E2E Output Token Throughput](#e2e-output-token-throughput)
+    - [E2E Normalized Interactivity](#e2e-normalized-interactivity)
     - [Output Token Throughput](#output-token-throughput)
     - [Total Token Throughput](#total-token-throughput)
   - [Image Metrics](#image-metrics)
@@ -54,6 +58,7 @@ This document provides a comprehensive reference of all metrics available in AIP
     - [Overall Draft Acceptance Rate](#overall-draft-acceptance-rate)
     - [Accepted per Verified](#accepted-per-verified)
     - [Spec Decode Steps](#spec-decode-steps)
+    - [Zero-Step Requests](#zero-step-requests)
     - [Accepted / Draft Token Counts](#accepted--draft-token-counts)
     - [Pooled Acceptance Histogram](#pooled-acceptance-histogram)
   - [Usage Field Metrics](#usage-field-metrics)
@@ -209,7 +214,9 @@ any knowledge of the individual request/response data.
 ## Streaming Metrics
 
 > [!NOTE]
-> All metrics in this section require the `--streaming` flag with a token-producing endpoint and at least one non-empty response chunk.
+> All metrics in this section require `--streaming` with a token-producing endpoint and one or more qualifying parsed responses. By default, a qualifying response has non-empty parsed content. With `--allow-empty-content`, an OpenAI Chat Completions `chat.completion.chunk` with an explicitly empty (`""`) `content`, `reasoning_content`, or `reasoning` string also qualifies. Missing fields, `null`, role/handshake metadata, and other non-content chunks do not qualify.
+
+Qualifying responses form one shared response timeline. Enabling `--allow-empty-content` can therefore change TTFT, TTST, Request Latency, Decode Duration, ICL, ITL, Prefill Throughput Per User, and the per-user output-throughput metrics together. It does not change token accounting: token normalization remains Output Sequence Length (OSL)-based, and an empty decoded string adds no client output or reasoning tokens. When server usage is available, its reported token counts remain authoritative with `--allow-empty-content` enabled.
 
 ### Time to First Token (TTFT)
 
@@ -232,7 +239,7 @@ ttft_seconds = ttft_ns / 1e9
 **Notes:**
 - Includes network latency, queuing time, prompt processing, and generation of the first token (or chunk of tokens).
 - Raw timestamps are in nanoseconds; converted to milliseconds for display and seconds for rate calculations.
-- Response chunks refer to individual messages with non-empty content received during streaming.
+- Uses the first qualifying parsed response on the shared response timeline. By default this is non-empty parsed content; with `--allow-empty-content`, an explicit empty Chat Completions content or reasoning string can be first.
 
 ---
 
@@ -252,7 +259,7 @@ ttst_ms = ttst_ns / 1e6
 ```
 
 **Notes:**
-- Requires at least 2 non-empty response chunks to compute the time between first and second tokens.
+- Requires at least 2 qualifying parsed responses on the shared response timeline. With `--allow-empty-content`, either response can be an explicit empty Chat Completions content or reasoning string.
 - Raw timestamps are in nanoseconds; converted to milliseconds for display.
 
 ---
@@ -277,7 +284,7 @@ ttfo_ms = ttfo_ns / 1e6
 **Notes:**
 - TTFO vs TTFT: Time to First Output (TTFO) measures time to the first non-reasoning token, while Time to First Token (TTFT) measures time to any first token including reasoning tokens. For models without reasoning, TTFO and TTFT are equivalent.
 - Non-reasoning tokens include TextResponseData with non-empty text, or ReasoningResponseData with non-empty content field (regardless of reasoning field).
-- Requires at least one non-empty non-reasoning response chunk.
+- Requires at least one non-empty non-reasoning response chunk. `--allow-empty-content` never makes an empty content or reasoning string satisfy TTFO.
 
 ---
 
@@ -285,7 +292,7 @@ ttfo_ms = ttfo_ns / 1e6
 
 **Type:** [Record Metric](#record-metrics)
 
-Measures the client-observed wall-clock interval between the first and final non-empty streamed content responses. Unlike ITL, this metric is not normalized by the number of generated tokens.
+Measures the client-observed wall-clock interval between the first and final qualifying parsed responses on the shared response timeline. Unlike ITL, this metric is not normalized by the number of generated tokens.
 
 **Formula:**
 ```python
@@ -296,9 +303,33 @@ decode_duration_ms = decode_duration_ns / 1e6
 
 **Notes:**
 - This is an end-to-end client observation. It includes response delivery and client-observed gaps after TTFT; it does not isolate server kernel execution time.
+- With `--allow-empty-content`, explicit empty Chat Completions content or reasoning strings participate in both ends of this interval. For example, a trailing Kimi K3 empty-content chunk extends Decode Duration.
 - Compare Decode Duration with Output Sequence Length when early stopping or a generation-length change is possible.
 - A run can have similar Decode Duration but a much higher ITL if it produces fewer output tokens.
 - Requires valid `time_to_first_token` and `request_latency` metrics.
+
+---
+
+### Full Decode Duration
+
+**Type:** [Record Metric](#record-metrics)
+
+Measures the client-observed wall-clock interval from the first qualifying parsed
+response until the HTTP response is fully consumed. Unlike Decode
+Duration, it includes time after the last parsed content chunk, such as generation
+that a structured-output parser suppresses before the terminal usage response.
+
+**Formula:**
+```python
+full_decode_duration_ns = request.end_perf_ns - first_qualifying_response.perf_ns
+```
+
+**Notes:**
+- This is a client-observed full-response duration, not server kernel execution time.
+- It includes terminal serialization, transport, and client-processing overhead.
+- It requires an explicit request-end timestamp and at least one qualifying parsed response. Its end is always `request.end_perf_ns`, even when `--allow-empty-content` changes the shared response timeline.
+- It cannot be reconstructed from existing profile exports. The exported `request_end_ns` is stamped at the last streamed response chunk, whereas this metric anchors on the request's own completion timestamp, so `(request_end_ns - request_start_ns) - time_to_first_token_ns` omits exactly the post-final-chunk tail that Full Decode Duration is meant to capture.
+- The optional exported `metadata.response_body_eof_ns` records the HTTP body-EOF observation, including fully read error responses. It is distinct from `request.end_perf_ns`, which can include client processing after EOF. The EOF field does not change Full Decode Duration or require a qualifying content response.
 
 ---
 
@@ -322,13 +353,44 @@ inter_token_latency_ms = inter_token_latency_ns / 1e6
 ```
 
 **Notes:**
-- By default the divisor is `output_sequence_length - 1`, which is exact for servers that stream one token per chunk. This is the formula every run uses unless `--per-chunk-usage` is enabled.
+- By default the divisor is `output_sequence_length - 1`, which is exact for servers that stream one token per chunk. This is the formula every run uses unless `--per-chunk-usage` is enabled, or the first qualifying response is an explicit empty chunk under `--allow-empty-content`. That chunk sets TTFT without carrying a token, so every output token falls in the decode window and the divisor is `output_sequence_length`.
 - **Opt-in first-chunk correction (`--per-chunk-usage`).** The decode window (`request_latency - time_to_first_token`) covers only the tokens that arrive *after* the first content chunk. When a server bundles several tokens into the first streamed chunk (for example TRT-LLM's `stream-interval`), assuming a single token over-counts the decode tokens and inflates Output Token Throughput Per User (`1 / ITL`). Passing `--per-chunk-usage` (which also requires `--use-server-token-count`, a `chat` endpoint, and `--streaming`) makes the server report cumulative per-chunk usage via `stream_options.continuous_usage_stats`; the divisor then becomes `output_sequence_length - tokens_in_first_content_chunk`, where that count is the server-reported cumulative `completion_tokens` (reasoning included, matching OSL which is `output + reasoning = completion`) through the first content chunk. Requires a server that honors `continuous_usage_stats` (e.g. vLLM, TRT-LLM); otherwise the divisor stays `output_sequence_length - 1`.
 - Requires an output sequence length of at least 2, plus valid `time_to_first_token`, `request_latency`, and `output_sequence_length` metrics. If the first-chunk count is inconsistent with OSL (>= OSL), the divisor degrades to `output_sequence_length - 1` and a one-time warning is logged rather than dropping the metric.
-- ITL is generated-token-normalized decode duration. It is not the total wall-clock decode duration.
+- ITL is generated-token-normalized decode duration on the shared response timeline. It is not the total wall-clock decode duration, and empty decoded strings do not add client tokens to OSL.
 - Compare runs at equivalent output lengths, or inspect Decode Duration and Output Sequence Length alongside ITL.
 - Streaming chunks can contain multiple tokens. ITL uses token count, while ICL uses chunk arrival timestamps.
 - Result is in seconds when used for throughput calculations (Output Token Throughput Per User).
+- Assumes the output token count describes the parsed-content interval. If a server reports tokens that its response parser suppresses, use Full-Response Inter Token Latency.
+
+---
+
+### Full-Response Inter Token Latency
+
+**Type:** [Record Metric](#record-metrics)
+
+Measures the average token interval over the full client-observed decode window,
+from the first qualifying parsed response through explicit HTTP request
+completion.
+
+**Formula:**
+```python
+# Default: assume one token in the first content chunk.
+full_response_inter_token_latency_ns = (
+    full_decode_duration_ns / (output_sequence_length - 1)
+)
+
+# With --per-chunk-usage and a valid server-reported first-content-chunk count:
+full_response_inter_token_latency_ns = (
+    full_decode_duration_ns / (output_sequence_length - tokens_in_first_content_chunk)
+)
+```
+
+**Notes:**
+- Requires an output sequence length of at least 2 tokens and a valid Full Decode Duration.
+- Uses the same conditional divisor as Inter Token Latency while extending the interval through HTTP response completion: `output_sequence_length` when the first qualifying response is an explicit empty chunk under `--allow-empty-content`, `output_sequence_length - tokens_in_first_content_chunk` when `--per-chunk-usage` reports a positive first-content-chunk count smaller than OSL, otherwise `output_sequence_length - 1`. Empty decoded strings do not add client tokens.
+- With server-reported token counting, it keeps the duration and token count aligned when a response parser suppresses generated tokens.
+- This remains a client-observed average, not a distribution of raw engine token-to-token timestamps.
+- Streaming chunks can contain multiple tokens. A response delivered entirely in one content chunk may not expose a meaningful post-first-content decode interval.
 
 ---
 
@@ -344,7 +406,7 @@ inter_chunk_latency = [request.content_responses[i].perf_ns - request.content_re
 ```
 
 **Notes:**
-- Requires at least 2 response chunks.
+- Requires at least 2 qualifying parsed responses on the shared response timeline. With `--allow-empty-content`, explicit empty Chat Completions content or reasoning strings are included.
 - Unlike ITL (which produces a single average), ICL provides the full distribution of inter-chunk times.
 - Useful for detecting variability, jitter, or issues in streaming delivery.
 - Analyzing ICL distributions can reveal batching behavior, scheduling issues, or network variability.
@@ -367,8 +429,35 @@ output_token_throughput_per_user = 1.0 / inter_token_latency_seconds
 
 **Notes:**
 - Computes the inverse of ITL to show tokens per second from an individual user's perspective.
+- Uses the same shared response timeline and OSL normalization as ITL; empty decoded strings do not increase the client token total.
 - Differs from Output Token Throughput (aggregate across all concurrent requests) by focusing on single-request experience.
 - Useful for understanding the user experience independent of concurrency effects.
+- Assumes the output token count describes the content-delivery interval. If a server reports tokens that its response parser suppresses, compare it with the full-response metric pair.
+
+---
+
+### Full-Response Output Token Throughput Per User
+
+**Type:** [Record Metric](#record-metrics)
+
+Measures a per-request output token rate over the full client-observed decode
+window, including time after the final parsed content response.
+
+**Formula:**
+```python
+full_response_output_token_throughput_per_user = (
+    1.0 / full_response_inter_token_latency_seconds
+)
+```
+
+**Notes:**
+- Computes the inverse of Full-Response Inter Token Latency, mirroring the relationship between Output Token Throughput Per User and Inter Token Latency.
+- Excludes TTFT but measures through `request.end_perf_ns`, regardless of where qualifying responses appear on the shared response timeline.
+- Uses OSL normalization; explicit empty decoded strings do not add client tokens.
+- With server-reported token counting, this approximates raw engine decode TPS when the response parser suppresses generated tokens.
+- It remains a client-observed approximation because AIPerf does not have raw engine first/last-token timestamps.
+- Aggregate latency percentiles and throughput percentiles are not interchangeable: `1 / p75(latency)` describes the slow tail, while `p75(throughput)` describes the fast side of the reciprocal distribution.
+- Compare the full-response metric pair with the existing metric pair to detect a gap between parsed content delivery and full response completion.
 
 ---
 
@@ -513,6 +602,34 @@ e2e_output_token_throughput = output_sequence_length / request_latency_seconds
 - Available for non-streaming responses (unlike Output Token Throughput Per User which requires streaming).
 - Flags: `PRODUCES_TOKENS_ONLY | LARGER_IS_BETTER`
 - Depends on Output Sequence Length and Request Latency metrics.
+- Its `p10`/`p25` percentiles are numerically the same order statistic as [E2E Normalized Interactivity](#e2e-normalized-interactivity)'s `p90`/`p75` — see that metric for when to prefer the named InferenceX scalar.
+
+---
+
+### E2E Normalized Interactivity
+
+**Type:** [Derived Metric](#derived-metrics) (injected post-aggregation)
+
+> [!NOTE]
+> Emitted as two named percentile scalars, `e2e_normalized_interactivity_p90` and `e2e_normalized_interactivity_p75`, in tokens/sec/user. Reproduces the x-axis InferenceX renders for AgentX Pareto curves, so `aiperf profile` yields the point directly with no post-processing. Available for both streaming and non-streaming responses.
+
+The rate at which a user receives output tokens **including** the prefill wait (TTFT). Unlike [Output Token Throughput Per User](#output-token-throughput-per-user) (`1 / ITL`, decode-only), it charges the whole end-to-end latency, so a large TTFT relative to the tokens produced pulls it down — prefill-delaying cannot inflate it.
+
+**Formula:**
+```python
+# per-request ratio, in seconds per output token
+ratio = request_latency_seconds / output_sequence_length
+# invert AFTER taking the percentile (slow-tail convention)
+e2e_normalized_interactivity_p90 = 1.0 / percentile(ratio, 90)
+e2e_normalized_interactivity_p75 = 1.0 / percentile(ratio, 75)
+```
+
+**Notes:**
+- The percentile is taken over the seconds-per-token ratio and then inverted (`1 / p(x)`, **not** `p(1 / x)`). A higher percentile names a slower, more pessimistic tail, so `p90` is the effective token rate of the 90th-percentile worst request. This differs from `p90` of the per-request rate, which would report the fast tail.
+- **Relationship to [E2E Output Token Throughput](#e2e-output-token-throughput).** Because `x -> 1/x` is monotone, `1 / p90(latency/OSL)` is the same order statistic as `p10(OSL/latency)` *over the same requests*. The two differ only in the space the linear interpolation happens in: on a 300-request run they agree to roughly `1e-9` relative, widening to about `1e-3` for small (n < 100) heavy-tailed samples. Note this metric additionally requires `TTFT > 0` and `ISL > 0`, whereas `E2EOutputTokenThroughputMetric` drops a record only when `request_latency` is zero, so the two populations can diverge on a run with zero-length inputs. They are kept as a distinct named family because they pin InferenceX's exact convention (invert *after* the percentile). Prefer this metric when you need the exact AgentX Pareto x-axis; the throughput percentiles are equivalent otherwise.
+- Request-weighted: every request with positive, finite `request_latency`, `output_sequence_length`, and (when present) `time_to_first_token` and `input_sequence_length` contributes one sample, matching InferenceX's filter. The filter can shrink the sample; `count` is not exported for this derived scalar, so a `debug` log reports how many requests were dropped.
+- Percentile uses numpy-linear interpolation, matching InferenceX's `quantile`, so values line up exactly for identical inputs.
+- Reported once per run (not per `--slice-duration` timeslice), matching InferenceX's run-level definition.
 
 ---
 
@@ -573,6 +690,7 @@ num_images = count_image_content_parts(wire_payload)
 **Notes:**
 - Requires at least one image in at least one turn.
 - Counts UUID cache-only references as logical images even when their URL is empty.
+- Anthropic Messages requests include images nested inside `tool_result` content blocks.
 - Does not measure uploaded image bytes or cache misses.
 - Not displayed in console output (`console_group = MetricConsoleGroup.NONE`).
 
@@ -661,7 +779,7 @@ video_peak_memory = response.data.peak_memory_mb
 Per-request input audio duration in seconds. Hidden from the console summary; available in JSON / CSV record exports for characterizing dataset shape and verifying RTFx calculations.
 
 **Notes:**
-- Only computed when the request carries `audio_duration_seconds` (e.g., ASR datasets such as LibriSpeech).
+- Only computed when the request carries `audio_duration_seconds` (e.g., ASR datasets such as LibriSpeech, or a `--custom-dataset-type single_turn` entry with an explicit `audio_duration_seconds` field).
 - Aggregate stats (avg, p50, p99) are computed automatically.
 
 ### Inverse Real-Time Factor (RTFx)
@@ -725,10 +843,15 @@ total_reasoning_tokens = sum(r.reasoning_token_count for r in records if r.valid
 > [!NOTE]
 > All metrics in this section read only the engine-neutral per-request
 > [`SpecDecodeAcceptanceRecord`](reference/spec-decode-acceptance.md) attached to
-> each record. They are fully engine-agnostic: any engine whose adapter fills the
-> record lights them up unchanged, and none of them branch on the engine. When
+> each record. They are fully engine-agnostic: none of them branch on the engine,
+> only on which fields its adapter could fill. An **aggregate-only** engine
+> (llama.cpp) reports draft totals but no verify-step count, so its requests feed
+> the draft acceptance rates and token counts, while every metric that needs steps
+> skips them and is absent when no request in the run has steps. When
 > spec decode is off (or a request had no verify steps) the record is absent and
-> every metric here drops out cleanly -- nothing is shown or exported.
+> every metric here drops out cleanly -- nothing is shown or exported. The one
+> exception is [Zero-Step Requests](#zero-step-requests), which counts the
+> requests that reported stats but never ran a verify step.
 
 <!-- -->
 
@@ -757,6 +880,7 @@ spec_decode_acceptance_length = 1 + num_accepted_draft_tokens / num_spec_steps
 
 **Notes:**
 - Averages per-request means equally. Compare against [Token-Weighted Acceptance Length](#token-weighted-acceptance-length), which weights by verify steps. The two can diverge when requests differ in how many verify steps they run and that step count correlates with per-request acceptance -- e.g. a few long, high-acceptance requests pull the token-weighted value above the equal-per-request mean. They coincide when every request runs a similar number of steps.
+- Not reported for aggregate-only (llama.cpp) requests, which have no step count.
 
 ---
 
@@ -768,10 +892,11 @@ Run-level acceptance length weighting every verify step equally rather than ever
 
 **Formula:**
 ```python
-spec_decode_token_weighted_acceptance_length = 1 + sum(num_accepted_draft_tokens) / sum(num_spec_steps)
+spec_decode_token_weighted_acceptance_length = 1 + sum(stepped_accepted_draft_tokens) / sum(num_spec_steps)
 ```
 
 **Notes:**
+- The numerator is `total_stepped_accepted_draft_tokens` (internal), which counts only records that report a step count. Aggregate-only engines (llama.cpp) add accepted tokens without steps, so including them would inflate the length. Those requests still count toward the overall draft acceptance rate.
 - Reported **alongside** the per-request-mean acceptance length and clearly labeled, because the two answer different questions (per-request vs per-step weighting).
 
 ---
@@ -813,6 +938,9 @@ Per-request emitted tokens over verified tokens: accepted drafts plus one bonus 
 spec_decode_accepted_per_verified = (num_accepted_draft_tokens + num_spec_steps) / (num_draft_tokens + num_spec_steps)  # = (j + 1) / (l + 1)
 ```
 
+**Notes:**
+- Not reported for aggregate-only (llama.cpp) requests, which have no step count.
+
 ---
 
 ### Spec Decode Steps
@@ -821,13 +949,34 @@ spec_decode_accepted_per_verified = (num_accepted_draft_tokens + num_spec_steps)
 
 Per-request number of speculative verification steps (`num_spec_steps`). Equals the sum of the request's acceptance-histogram counts. The run-level `total_spec_decode_steps` is its sum across requests.
 
+**Notes:**
+- Not reported for aggregate-only (llama.cpp) requests, which have no step count.
+
+---
+
+### Zero-Step Requests
+
+**Type:** [Aggregate Metric](#aggregate-metrics) · **Unit:** requests
+
+The number of requests whose engine reported spec-decode stats but that ran no verify step (`num_spec_steps == 0`), e.g. `max_tokens: 1`, EOS as the first token, or an NGram drafter that never matched. These requests have no acceptance record, so none of the per-request metrics above include them; this count says how many were excluded.
+
+**Formula:**
+```python
+spec_decode_zero_step_requests = sum(1 for r in records if r.spec_decode_zero_step)
+```
+
+**Notes:**
+- Absent when no request was zero-step. A Spec Decode section showing only this row means speculation never fired, as opposed to spec decode being off, which shows no section at all.
+- Only vLLM reports zero-step requests; TensorRT-LLM omits the payload for them, so they are indistinguishable from spec decode being off.
+- Aggregate only (`NO_INDIVIDUAL_RECORDS`): not written to the per-record JSONL.
+
 ---
 
 ### Accepted / Draft Token Counts
 
 **Type:** [Record Metrics](#record-metrics) · **Unit:** tokens · `console_group = NONE`
 
-`spec_decode_accepted_draft_tokens` (`num_accepted_draft_tokens`) and `spec_decode_draft_tokens` (`num_draft_tokens`) travel per request and sum into `total_accepted_draft_tokens` / `total_draft_tokens`. They are exported to JSON/CSV/JSONL but hidden from the console to keep the section compact.
+`spec_decode_accepted_draft_tokens` (`num_accepted_draft_tokens`) and `spec_decode_draft_tokens` (`num_draft_tokens`) travel per request and sum into `total_accepted_draft_tokens` / `total_draft_tokens`. They are exported to JSON/CSV/JSONL but hidden from the console to keep the section compact. Both totals include aggregate-only (llama.cpp) requests.
 
 ---
 
@@ -949,18 +1098,21 @@ usage_prompt_cache_read_tokens = response.usage.cache_read_input_tokens  # from 
 
 **Type:** [Record Metric](#record-metrics)
 
-The number of prompt tokens written to cache (cache creations) as reported by the API's `usage.cache_creation_input_tokens` field for a single request. Anthropic-specific.
+The number of prompt tokens written to cache (cache creations) as reported by the API for a single request. Recognizes nested `cache_write_tokens` (Moonshot Chat Completions/Responses and vLLM Responses), nested `created_cache_tokens` (vLLM Chat), top-level `cache_creation_input_tokens` (Anthropic), and top-level `cacheWriteInputTokens` (Bedrock).
 
 **Formula:**
 ```python
-usage_prompt_cache_write_tokens = response.usage.cache_creation_input_tokens  # from last non-None response
+usage_prompt_cache_write_tokens = record.final_usage.prompt_cache_write_tokens
 ```
 
 **Notes:**
 - Taken from the API response `usage` object, not computed by AIPerf.
-- Reported only by APIs that bill cache writes separately (Anthropic). OpenAI does not surface cache writes — they happen transparently and are not billed separately, so this metric is empty for OpenAI workloads.
-- Cache writes are typically billed at a premium relative to ordinary input tokens but enable cheap reads on subsequent requests, so the metric is intentionally not flagged "larger is better."
-- For streaming responses, uses the last non-None value reported.
+- OpenAI itself does not report cache writes, but compatible servers may expose them in `prompt_tokens_details` or `input_tokens_details`. Absent, null or invalid nested values remain unavailable; nested counts must be nonnegative integers, excluding booleans. An explicit zero remains a reported zero.
+- vLLM Responses can return zero when the engine does not track cache writes. AIPerf includes that zero in the total because the API cannot distinguish it from a measured zero. A zero total alone does not prove that no writes occurred.
+- Lookup checks `prompt_tokens_details` before `input_tokens_details`, and within each object checks `cache_write_tokens` before `created_cache_tokens`. If neither object contains a recognized write field, it falls back to top-level `cache_creation_input_tokens`, then `cacheWriteInputTokens`. Missing or non-object details do not block fallback; a present null or invalid count stops lookup.
+- Measures the API's token classification, not physical CPU/GPU copy bytes or duration. It does not establish a cache-retention guarantee or calculate a bill.
+- Writes may enable subsequent cache reads but can also indicate cache churn, so the metric is intentionally not flagged "larger is better." Billing semantics depend on the server; AIPerf does not infer them from this count.
+- For streaming responses, reads the final usage snapshot. An explicit unknown in that snapshot does not reuse an earlier write count.
 
 ---
 
@@ -1192,15 +1344,22 @@ overall_usage_prompt_cache_read_pct = (
 
 **Type:** [Derived Metric](#derived-metrics)
 
-The sum of all API-reported prompt cache-write (cache creation) tokens across all requests. Anthropic-specific.
+The sum of available API-reported prompt cache-write (cache creation) token counts across valid requests. Supports Moonshot Chat Completions and Responses, vLLM-compatible usage, Anthropic, and Bedrock through the same normalized per-record metric.
 
 **Formula:**
 ```python
-total_usage_prompt_cache_write_tokens = sum(r.usage_prompt_cache_write_tokens for r in records if r.valid)
+reported_writes = [
+    r.usage_prompt_cache_write_tokens
+    for r in records
+    if r.valid and r.usage_prompt_cache_write_tokens is not None
+]
+total_usage_prompt_cache_write_tokens = sum(reported_writes) if reported_writes else None
 ```
 
 **Notes:**
-- Aggregates server-reported cache-write prompt tokens across all requests (Anthropic top-level `cache_creation_input_tokens`). Empty for OpenAI workloads.
+- Aggregates [Usage Prompt Cache Write Tokens](#usage-prompt-cache-write-tokens), including nested `cache_write_tokens` / `created_cache_tokens` and top-level `cache_creation_input_tokens` / `cacheWriteInputTokens`, with the same field precedence and fallback rules.
+- Explicit zeros participate in the sum. Unknown or unreported counts do not become zero; if no valid request reports a count, the metric is unavailable. A total over the available counts does not establish reporting coverage for requests with unknown writes.
+- OpenAI itself does not report cache writes; compatible servers may. This is a token-count total, not physical copy volume, retention duration, or a billing calculation.
 
 ---
 
@@ -1685,7 +1844,8 @@ total_error_isl = sum(r.error_isl for r in records if not r.valid)
 
 **Type:** [Record Metric](#record-metrics)
 
-Measures the total end-to-end time from sending a request until receiving the final response. For streaming requests with multiple responses, this measures until the last response is received. This is the complete time experienced by the client for a single request.
+Measures the time from request start until the final qualifying parsed response
+on the shared response timeline. Usage-only and terminal responses are excluded.
 
 **Formula:**
 ```python
@@ -1693,8 +1853,9 @@ request_latency_ns = request.content_responses[-1].perf_ns - request.start_perf_
 ```
 
 **Notes:**
-- Includes all components: network time, queuing, prompt processing, token generation, and response transmission.
-- For streaming requests, measures from request start to the final chunk received.
+- Includes network time, queuing, prompt processing, and content delivery through the final qualifying parsed response. With `--allow-empty-content`, a trailing explicit empty Kimi K3 content chunk extends Request Latency (and therefore Decode Duration).
+- It can be shorter than the HTTP lifecycle when a response parser suppresses generated content or terminal usage arrives later.
+- Use `http_req_duration` for the complete HTTP exchange and Full Decode Duration, Full-Response ITL, or Full-Response Output Token Throughput Per User for the post-TTFT interval through `request.end_perf_ns`.
 
 ---
 
@@ -1809,6 +1970,10 @@ These metrics appear only when network latency calibration is enabled (with
 `--network-latency-automatic` or `--network-latency-mean`). They make benchmark runs
 taken from different client network locations comparable by removing the client-to-endpoint
 network round-trip from the reported latencies.
+
+YAML configurations can enable calibration with `benchmark.networkLatency.enabled: true`.
+These settings are preserved when `--config` is used unless a network-latency CLI flag
+is explicitly supplied.
 
 With `--network-latency-automatic`, AIPerf opens a fresh TCP connection to the endpoint
 host:port on an interval throughout profiling (`--network-latency-ping-interval`, default 1s)
@@ -2125,7 +2290,9 @@ http_req_chunks_received = trace.response_chunks_count
 > [!NOTE]
 > Each vendor's metrics render in their own console section — `GPU Power Efficiency (NVIDIA)` (`console_group = MetricConsoleGroup.GPU_POWER_EFFICIENCY_NVIDIA`) and `GPU Power Efficiency (AMD)` (`MetricConsoleGroup.GPU_POWER_EFFICIENCY_AMD`) — separate from the main metrics table. A section is omitted entirely when no GPU of that vendor reported.
 
-**Energy source.** Per-vendor total GPU energy is taken from the vendor's energy counter delta when available (`source = dcgm_counter` for NVIDIA; `source = power_integration` fallback for amdsmi when only the power gauge is exposed), and the time-averaged fleet power is derived from it as `total_gpu_energy / profiling_duration_s`. If neither signal is present the family is skipped for that vendor.
+**Energy source.** Per-vendor total GPU energy is taken from that vendor's energy counter delta when available (`source = dcgm_counter`), and the time-averaged fleet power is derived from it as `total_gpu_energy / profiling_duration_s`. When only the power gauge is exposed, energy is integrated from it instead (`source = power_integration`, energy = fleet power * duration). If neither signal is present the family is skipped for that vendor.
+
+The `power_integration` fallback is vendor-agnostic: `EnergyEfficiencyAnalyzer._resolve_energy` selects on whether the energy counter reported, not on which vendor asked. It therefore covers AMD GPUs exposing only the power gauge and NVIDIA GPUs without the NVML total-energy counter alike, so a pre-Volta card still reports power efficiency metrics, integrated from power rather than counted, provided no GPU on that platform reported the counter. The choice is fleet-wide, not per GPU: in a mixed-generation fleet one reporting GPU sends the whole platform down the counter branch, and the GPUs without a counter then contribute power but no energy, so `total_gpu_energy` is short by their share while still labelled `dcgm_counter`.
 
 The family is skipped entirely when GPU telemetry is not collected. Each tag is independently omitted when its underlying signal is unavailable (e.g. `nvidia_energy_per_user` only appears for concurrency runs; `nvidia_goodput_per_watt` only when goodput SLOs are configured). NVIDIA tags: `nvidia_energy_delay_product`, `nvidia_performance_per_watt`, `nvidia_output_tps_per_watt`, `nvidia_goodput_per_watt`, `nvidia_average_gpu_power`, `nvidia_total_gpu_energy`, `nvidia_total_gpu_power`, `nvidia_energy_per_total_token`, `nvidia_energy_per_output_token`, `nvidia_energy_per_request`, `nvidia_output_tokens_per_joule`, `nvidia_energy_per_user`. AMD tags follow the same pattern with the `amd_` prefix.
 

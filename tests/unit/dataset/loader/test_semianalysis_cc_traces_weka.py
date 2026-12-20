@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for ``SemiAnalysisCCTracesWekaLoader``."""
 
+import asyncio
+import threading
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -32,7 +34,7 @@ def user_config():
     """A real v2 BenchmarkRun (named ``user_config`` for minimal churn)."""
     from tests.unit.dataset.loader.conftest import make_weka_run
 
-    return make_weka_run(model_names=["test-model"])
+    return make_weka_run(model_names=["test-model"], weka_nested_timestamp_basis="auto")
 
 
 def _make_trace_dict(
@@ -51,6 +53,29 @@ def _make_trace_dict(
     }
 
 
+def _subagent(marker_t: float, inner_t: float) -> dict[str, Any]:
+    return {
+        "t": marker_t,
+        "type": "subagent",
+        "agent_id": "agent-1",
+        "subagent_type": "Explore",
+        "duration_ms": 100,
+        "total_tokens": 11,
+        "tool_use_count": 0,
+        "status": "completed",
+        "requests": [
+            {
+                "t": inner_t,
+                "type": "n",
+                "model": "m",
+                "in": 10,
+                "out": 1,
+            }
+        ],
+        "models": ["m"],
+    }
+
+
 @pytest.fixture
 async def loader(user_config) -> SemiAnalysisCCTracesWekaLoader:
     pg = MagicMock()
@@ -64,6 +89,51 @@ async def loader(user_config) -> SemiAnalysisCCTracesWekaLoader:
 
 
 # Constructor wiring
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["preflight", "reconstruction"])
+async def test_slow_weka_processing_keeps_the_event_loop_responsive(
+    loader: SemiAnalysisCCTracesWekaLoader,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+) -> None:
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Event()
+    release = threading.Event()
+    responsive = False
+
+    def slow_processing(data: Any) -> list[Any]:
+        loop.call_soon_threadsafe(entered.set)
+        assert release.wait(timeout=20), "Weka processing blocked the event loop"
+        assert responsive, "the heartbeat task could not run during Weka processing"
+        return []
+
+    async def heartbeat() -> None:
+        nonlocal responsive
+        await entered.wait()
+        responsive = True
+        release.set()
+
+    if stage == "preflight":
+        monkeypatch.setattr(loader, "_validate_rows", slow_processing)
+        monkeypatch.setattr(
+            "aiperf.dataset.loader.base_hf_dataset.BaseHFDatasetLoader.load_dataset",
+            AsyncMock(return_value={"dataset": []}),
+        )
+        operation = loader.load_dataset()
+    else:
+        monkeypatch.setattr(loader._weka, "convert_to_conversations", slow_processing)
+        operation = loader.convert_to_conversations({})
+
+    pulse = asyncio.create_task(heartbeat())
+    try:
+        assert await operation == []
+        await asyncio.wait_for(pulse, timeout=20)
+    finally:
+        release.set()
+        pulse.cancel()
+        await asyncio.gather(pulse, return_exceptions=True)
 
 
 @pytest.mark.asyncio
@@ -89,14 +159,17 @@ class TestConstructorWiring:
         )
         assert loader._weka.prompt_generator is pg
 
-    async def test_propagates_default_block_size(self, user_config) -> None:
+    async def test_default_block_size_is_not_a_block_size_override(
+        self, user_config
+    ) -> None:
+        """Each row declares its own block_size; the plugin default must not override it."""
         loader = SemiAnalysisCCTracesWekaLoader(
             run=user_config,
             hf_dataset_name=_NO_SUBAGENTS_HF_DATASET_NAME,
             prompt_generator=MagicMock(),
-            default_block_size=64,
+            default_block_size=128,
         )
-        assert loader._weka._block_size == 64
+        assert loader._weka._user_block_size_override is None
 
     async def test_streaming_forced_off_even_when_caller_passes_true(
         self, user_config
@@ -191,6 +264,30 @@ class TestLoadDatasetRowValidation:
             pytest.raises(DatasetLoaderError, match="Duplicate trace id"),
         ):
             await loader.load_dataset()
+
+    async def test_timestamp_preflight_scans_rows_before_context_filter(self) -> None:
+        from tests.unit.dataset.loader.conftest import make_weka_run
+
+        run = make_weka_run(
+            model_names=["test-model"],
+            max_context_length=100,
+            weka_nested_timestamp_basis="auto",
+        )
+        loader = SemiAnalysisCCTracesWekaLoader(
+            run=run,
+            hf_dataset_name=_NO_SUBAGENTS_HF_DATASET_NAME,
+            prompt_generator=MagicMock(),
+        )
+        valid = _make_trace_dict("valid")
+        malformed_filtered_out = _make_trace_dict("malformed")
+        malformed_filtered_out["requests"][0]["in"] = 1_000
+        malformed_filtered_out["requests"].append(_subagent(10.0, float("nan")))
+
+        with pytest.raises(
+            DatasetLoaderError,
+            match=r"Trace 'malformed' in row 1.*must be finite",
+        ):
+            loader._validate_rows([valid, malformed_filtered_out])
 
 
 # Delegation to WekaTraceLoader

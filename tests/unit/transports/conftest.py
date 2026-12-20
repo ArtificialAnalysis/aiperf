@@ -25,10 +25,16 @@ class MockStreamReader:
 
     def __init__(self, chunks: list[bytes]):
         self._chunks = chunks
+        self._eof = False
 
     async def iter_any(self):
         for chunk in self._chunks:
             yield chunk
+        self._eof = True
+
+    def at_eof(self) -> bool:
+        """Report EOF only after the iterator has consumed all chunks."""
+        return self._eof
 
     def __aiter__(self):
         return self.iter_any()
@@ -42,6 +48,14 @@ def create_model_endpoint_info(
     api_key: str | None = None,
     headers: list[tuple[str, str]] | None = None,
     connection_reuse_strategy: ConnectionReuseStrategy = ConnectionReuseStrategy.POOLED,
+    auth_type: str | None = None,
+    aws_region: str | None = None,
+    aws_service: str | None = None,
+    aws_profile: str | None = None,
+    sagemaker_endpoint_name: str | None = None,
+    sagemaker_target_model: str | None = None,
+    sagemaker_inference_component_name: str | None = None,
+    sagemaker_target_variant: str | None = None,
 ) -> ModelEndpointInfo:
     """Factory function to create ModelEndpointInfo instances."""
     return ModelEndpointInfo(
@@ -57,6 +71,14 @@ def create_model_endpoint_info(
             api_key=api_key,
             headers=headers or [],
             connection_reuse_strategy=connection_reuse_strategy,
+            auth_type=auth_type,
+            aws_region=aws_region,
+            aws_service=aws_service,
+            aws_profile=aws_profile,
+            sagemaker_endpoint_name=sagemaker_endpoint_name,
+            sagemaker_target_model=sagemaker_target_model,
+            sagemaker_inference_component_name=sagemaker_inference_component_name,
+            sagemaker_target_variant=sagemaker_target_variant,
         ),
     )
 
@@ -140,7 +162,7 @@ def create_mock_response(
         text=AsyncMock(return_value=text_content),
         content=Mock(
             spec=aiohttp.StreamReader,
-            at_eof=AsyncMock(return_value=False),
+            at_eof=Mock(return_value=True),
             read=AsyncMock(),
             readuntil=AsyncMock(),
         ),
@@ -170,7 +192,9 @@ def socket_factory_setup():
     """Fixture providing common socket factory test setup."""
 
     def _setup():
-        with patch("aiohttp.TCPConnector") as mock_connector_class:
+        with patch(
+            "aiperf.transports.aiohttp_client.PoolCheckingTCPConnector"
+        ) as mock_connector_class:
             create_tcp_connector()
             socket_factory = mock_connector_class.call_args[1]["socket_factory"]
             return mock_connector_class, socket_factory
@@ -214,6 +238,8 @@ def assert_error_request_record(
     assert isinstance(record, RequestRecord)
     assert record.error is not None
     assert len(record.responses) == 0
+    assert record.end_perf_ns is not None
+    assert record.end_perf_ns >= record.start_perf_ns
 
     if expected_error_code is not None:
         assert record.error.code == expected_error_code

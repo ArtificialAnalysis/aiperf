@@ -13,7 +13,7 @@ from aiperf.common.base_component_service import BaseComponentService
 from aiperf.common.control_hooks import prepare_endpoint_control_hooks
 from aiperf.common.control_structs import Command
 from aiperf.common.endpoint_auth import auth_headers_for_endpoint
-from aiperf.common.enums import CommandType, MessageType
+from aiperf.common.enums import CommandType, MessageType, ProfileCancelReason
 from aiperf.common.environment import Environment
 from aiperf.common.event_loop_monitor import EventLoopMonitor
 from aiperf.common.exceptions import InvalidStateError
@@ -26,15 +26,21 @@ from aiperf.common.messages import (
     DatasetConfigurationFailedNotification,
     DatasetConfiguredNotification,
     HeartbeatMessage,
+    ServerMetricsStatusMessage,
+    ServerMetricsWarmupBoundaryReadyMessage,
 )
 from aiperf.common.models import DatasetMetadata
+from aiperf.common.models.model_endpoint_info import ModelEndpointInfo
 from aiperf.credit.sticky_router import StickyCreditRouter
-from aiperf.plugin.enums import ServiceRunType, ServiceType
+from aiperf.plugin import plugins
+from aiperf.plugin.enums import PluginType, ServiceRunType, ServiceType
 from aiperf.timing.config import TimingConfig
 from aiperf.timing.phase.publisher import PhasePublisher
 from aiperf.timing.phase_orchestrator import PhaseOrchestrator
 
 if TYPE_CHECKING:
+    from aiperf.auth.base_signer import RequestSignerProtocol
+    from aiperf.common.control_hooks import PreparedEndpointControlHooks
     from aiperf.config.resolution.plan import BenchmarkRun
 
 
@@ -64,10 +70,13 @@ class TimingManager(BaseComponentService):
         self.debug("Timing manager __init__")
         self.config = TimingConfig.from_run(self.run)
 
+        self._server_metrics_warmup_boundary_ready = asyncio.Event()
+        self._server_metrics_status_received = asyncio.Event()
         self.phase_publisher = PhasePublisher(
             pub_client=self.pub_client,
             service_id=self.service_id,
             profile_cancel_sender=self._request_profile_cancel,
+            warmup_boundary_ready=self._server_metrics_warmup_boundary_ready,
         )
 
         self._dataset_configured_event = asyncio.Event()
@@ -108,6 +117,30 @@ class TimingManager(BaseComponentService):
         """
         if message.service_type == ServiceType.WORKER:
             self.sticky_router.note_worker_heartbeat(message.service_id)
+
+    @on_message(MessageType.SERVER_METRICS_STATUS)
+    async def _on_server_metrics_status(
+        self, message: ServerMetricsStatusMessage
+    ) -> None:
+        """Track whether collection is actually running for the warmup barrier.
+
+        Configure publishes this before phases start. When no Prometheus
+        endpoints are reachable the manager shuts down at PROFILE_START and
+        never publishes SERVER_METRICS_WARMUP_BOUNDARY_READY, so PhaseRunner
+        must skip the flush/ack wait unless status reports active collectors.
+        """
+        self.phase_publisher.update_server_metrics_runtime_status(
+            enabled=message.enabled,
+            endpoints_reachable=message.endpoints_reachable,
+        )
+        self._server_metrics_status_received.set()
+
+    @on_message(MessageType.SERVER_METRICS_WARMUP_BOUNDARY_READY)
+    async def _on_server_metrics_warmup_boundary_ready(
+        self, _message: ServerMetricsWarmupBoundaryReadyMessage
+    ) -> None:
+        """Release PhaseRunner's wait after the warmup metrics boundary settles."""
+        self._server_metrics_warmup_boundary_ready.set()
 
     @on_message(MessageType.DATASET_CONFIGURED_NOTIFICATION)
     async def _on_dataset_configured_notification(
@@ -162,6 +195,7 @@ class TimingManager(BaseComponentService):
         endpoint = self.run.cfg.endpoint
         control_hooks = prepare_endpoint_control_hooks(endpoint)
         control_headers = auth_headers_for_endpoint(endpoint)
+        control_signer = self._create_control_signer(control_hooks)
 
         # Create orchestrator that executes phases
         self._phase_orchestrator = PhaseOrchestrator(
@@ -171,9 +205,42 @@ class TimingManager(BaseComponentService):
             dataset_metadata=self._dataset_metadata,
             control_hooks=control_hooks,
             control_headers=control_headers,
+            control_signer=control_signer,
             run=self.run,
         )
+        if control_signer is not None:
+            # Attached before initialize() so the signer resolves credentials
+            # and runs its periodic re-resolution task under the
+            # orchestrator's lifecycle, exactly as the transport signer runs
+            # under the worker's.
+            self._phase_orchestrator.attach_child_lifecycle(control_signer)
         await self._phase_orchestrator.initialize()
+
+    def _create_control_signer(
+        self, control_hooks: PreparedEndpointControlHooks
+    ) -> RequestSignerProtocol | None:
+        """Build the control-plane request signer, or None when unneeded.
+
+        Constructed rather than context-managed because control hooks fire
+        across the whole run (profiler start at phase begin, stop at phase
+        end); the orchestrator owns its lifecycle instead.
+
+        The orchestrator only ever signs profiler start/stop POSTs, so a run
+        without profiler hooks skips the signer entirely: resolving botocore's
+        credential chain is blocking startup I/O (SSO, ``credential_process``)
+        that can fail, and failing a run over a request it will never send is
+        strictly worse than not building the signer.
+        """
+        auth_type = self.run.cfg.endpoint.auth_type
+        if not auth_type:
+            return None
+        if (
+            not control_hooks.profiler_start_urls
+            and not control_hooks.profiler_stop_urls
+        ):
+            return None
+        signer_class = plugins.get_class(PluginType.REQUEST_SIGNER, auth_type)
+        return signer_class(model_endpoint=ModelEndpointInfo.from_run(self.run))
 
     async def _wait_for_dataset_or_failure(self) -> None:
         """Wait for either the dataset-configured or dataset-failed event.
@@ -219,8 +286,33 @@ class TimingManager(BaseComponentService):
         self._worker_floor_abort_started = False
 
         self.debug("Starting profiling")
-        task = self.execute_async(self._phase_orchestrator.start())
+        task = self.execute_async(self._start_phase_orchestrator())
         task.add_done_callback(self._on_phase_orchestrator_done)
+
+    async def _start_phase_orchestrator(self) -> None:
+        """Start phases once server metrics status has been applied.
+
+        PROFILE_START and SERVER_METRICS_STATUS travel on different channels,
+        so the command can win the race. Without the status, PhaseRunner sees
+        collection as inactive and skips the warmup barrier while warmup tagged
+        scrapes are still running. Wait a bounded time for the status when
+        server metrics are enabled; on timeout fall back to the inactive path.
+        """
+        if (
+            self.run.cfg.server_metrics.enabled
+            and not self._server_metrics_status_received.is_set()
+        ):
+            timeout = min(Environment.SERVER_METRICS.SCRAPE_TIMEOUT, 5.0)
+            try:
+                await asyncio.wait_for(
+                    self._server_metrics_status_received.wait(), timeout=timeout
+                )
+            except TimeoutError:
+                self.warning(
+                    f"No server metrics status after {timeout:.1f}s; "
+                    "starting phases with the warmup barrier disabled"
+                )
+        await self._phase_orchestrator.start()
 
     def _on_phase_orchestrator_done(self, task: asyncio.Task) -> None:
         """Surface phase-orchestrator failures to the SystemController.
@@ -316,7 +408,9 @@ class TimingManager(BaseComponentService):
                 )
             )
 
-    async def _request_profile_cancel(self) -> None:
+    async def _request_profile_cancel(
+        self, reason: ProfileCancelReason | None = None
+    ) -> None:
         """Ask the controller to relay PROFILE_CANCEL to the peer services.
 
         The ROUTER is the only path between two non-controller services, so a
@@ -327,11 +421,19 @@ class TimingManager(BaseComponentService):
 
         Best effort: every caller is already on a terminal abort path and must
         continue to its own teardown even if the control channel is gone.
+
+        Args:
+            reason: Why the run is being aborted, surfaced by the controller's
+                relay as an exit error. ``None`` for callers with no dedicated
+                ``ProfileCancelReason`` member yet (e.g. worker-loss aborts).
         """
+        payload: dict[str, str] = {"origin_service_id": self.service_id}
+        if reason is not None:
+            payload["reason"] = reason
         try:
             await self.send_command_to_controller(
                 CommandType.PROFILE_CANCEL,
-                payload=orjson.dumps({"origin_service_id": self.service_id}),
+                payload=orjson.dumps(payload),
             )
         except Exception as e:  # noqa: BLE001 - abort path must not be blocked by transport failure
             self.warning(f"Failed to request PROFILE_CANCEL from controller: {e!r}")

@@ -83,6 +83,8 @@ def _build_prompts(cli: CLIConfig) -> dict[str, Any]:
         prompts["batch_size"] = cli.prompt_batch_size
     if "cache_bust" in s:
         prompts["cache_bust"] = {"target": cli.cache_bust}
+    if "cache_bust_media_uuids" in s:
+        prompts.setdefault("cache_bust", {})["media_uuids"] = cli.cache_bust_media_uuids
     if "prompt_corpus" in s and cli.prompt_corpus is not None:
         prompts["corpus"] = cli.prompt_corpus
     return prompts
@@ -233,17 +235,17 @@ def _build_video(cli: CLIConfig) -> dict[str, Any]:
 # --- top-level dataset assembly -------------------------------------------
 
 
-def _parse_dataset_filters(values: list[str]) -> dict[str, str]:
+def _parse_dataset_filters(
+    values: list[str], *, flag: str = "--dataset-filter"
+) -> dict[str, str]:
     filters: dict[str, str] = {}
     for item in values:
         key, separator, value = item.partition("=")
         key, value = key.strip(), value.strip()
         if not separator or not key or not value:
-            raise ValueError(
-                f"Invalid --dataset-filter {item!r}; expected non-empty key=value"
-            )
+            raise ValueError(f"Invalid {flag} {item!r}; expected non-empty key=value")
         if key in filters:
-            raise ValueError(f"Duplicate --dataset-filter key {key!r}")
+            raise ValueError(f"Duplicate {flag} key {key!r}")
         filters[key] = value
     return filters
 
@@ -256,7 +258,10 @@ _VERBATIM_DATASET_FIELDS = (
     ("input_file", "path", True),
     ("public_dataset", "dataset", True),
     ("hf_dataset_subset", "hf_subset", False),
+    ("hf_mooncake_dataset", "hf_mooncake_dataset", False),
+    ("hf_mooncake_split", "hf_mooncake_split", False),
     ("hf_weka_dataset", "hf_weka_dataset", False),
+    ("weka_nested_timestamp_basis", "weka_nested_timestamp_basis", False),
     ("custom_dataset_type", "format", False),
     ("dataset_sampling_strategy", "sampling", False),
     ("conversation_num_dataset_entries", "entries", True),
@@ -271,18 +276,17 @@ _VERBATIM_DATASET_FIELDS = (
     # synthetic-only subtables below they must NOT be popped per-type.
     ("system_prompt", "system_prompt", False),
     ("system_prompt_file", "system_prompt_file", False),
+    ("end_conversation_on_truncation", "end_conversation_on_truncation", False),
 )
 
 
 def _implies_public_dataset(cli: CLIConfig) -> bool:
-    """True when the CLI selects a public dataset (explicit or via --hf-weka-dataset).
-
-    ``--hf-weka-dataset`` alone auto-selects ``weka_hf``; reject/type paths that
-    key off ``cli.public_dataset`` must treat that as public too.
-    """
     if cli.public_dataset:
         return True
-    return _set(cli, "hf_weka_dataset") and cli.hf_weka_dataset is not None
+    return any(
+        _set(cli, field) and getattr(cli, field) is not None
+        for field in ("hf_weka_dataset", "hf_mooncake_dataset")
+    )
 
 
 def _flat_dataset_fields(cli: CLIConfig) -> dict[str, Any]:
@@ -292,6 +296,10 @@ def _flat_dataset_fields(cli: CLIConfig) -> dict[str, Any]:
         value = getattr(cli, field)
         if _set(cli, field) and (keep_none or value is not None):
             out[key] = value
+    if _set(cli, "mooncake_trace_to_hf_mapping"):
+        out["mooncake_trace_to_hf_mapping"] = _parse_dataset_filters(
+            cli.mooncake_trace_to_hf_mapping, flag="--mooncake-trace-to-hf-mapping"
+        )
     if _set(cli, "dataset_filters"):
         out["filters"] = _parse_dataset_filters(cli.dataset_filters)
     # --hf-weka-dataset alone auto-selects --public-dataset weka_hf (docs +
@@ -300,6 +308,11 @@ def _flat_dataset_fields(cli: CLIConfig) -> dict[str, Any]:
         from aiperf.plugin.enums import PublicDatasetType
 
         out["dataset"] = PublicDatasetType.WEKA_HF
+
+    if "hf_mooncake_dataset" in out and "dataset" not in out:
+        from aiperf.plugin.enums import PublicDatasetType
+
+        out["dataset"] = PublicDatasetType.MOONCAKE_HF
     return out
 
 
@@ -644,6 +657,41 @@ _FILE_DATASET_INCOMPATIBLE_TRIGGERS: tuple[tuple[str, str], ...] = (
     ("conversation_turn_delay_mean", "--conversation-turn-delay-mean"),
     ("conversation_turn_delay_stddev", "--conversation-turn-delay-stddev"),
     ("conversation_turn_delay_ratio", "--conversation-turn-delay-ratio"),
+    # Synthetic media SHAPE and rankings generation, unlike the batch-size
+    # members above, have no rescue path and no field on FileDataset/
+    # PublicDataset to receive them. Kept in sync with the _build_*
+    # functions by tests/unit/config/test_synthetic_only_flag_rejection.py.
+    ("rankings_passages_mean", "--rankings-passages-mean"),
+    ("rankings_passages_stddev", "--rankings-passages-stddev"),
+    ("rankings_passages_prompt_token_mean", "--rankings-passages-prompt-token-mean"),
+    (
+        "rankings_passages_prompt_token_stddev",
+        "--rankings-passages-prompt-token-stddev",
+    ),
+    ("rankings_query_prompt_token_mean", "--rankings-query-prompt-token-mean"),
+    ("rankings_query_prompt_token_stddev", "--rankings-query-prompt-token-stddev"),
+    ("audio_length_mean", "--audio-length-mean"),
+    ("audio_length_stddev", "--audio-length-stddev"),
+    ("audio_format", "--audio-format"),
+    ("audio_depths", "--audio-depths"),
+    ("audio_sample_rates", "--audio-sample-rates"),
+    ("audio_num_channels", "--audio-num-channels"),
+    ("image_height_mean", "--image-height-mean"),
+    ("image_height_stddev", "--image-height-stddev"),
+    ("image_width_mean", "--image-width-mean"),
+    ("image_width_stddev", "--image-width-stddev"),
+    ("image_format", "--image-format"),
+    ("video_duration", "--video-duration"),
+    ("video_fps", "--video-fps"),
+    ("video_width", "--video-width"),
+    ("video_height", "--video-height"),
+    ("video_synth_type", "--video-synth-type"),
+    ("video_format", "--video-format"),
+    ("video_codec", "--video-codec"),
+    ("video_audio_sample_rate", "--video-audio-sample-rate"),
+    ("video_audio_channels", "--video-audio-num-channels"),
+    ("video_audio_codec", "--video-audio-codec"),
+    ("video_audio_depth", "--video-audio-depth"),
 )
 
 
@@ -773,7 +821,7 @@ def _raise_file_dataset_violation(
         and attr in _RANDOM_POOL_BATCH_SIZE_FLAGS
         and getattr(cli, attr) != 1
     ]
-    if set_batch_flags and cli.input_file is not None and Path(cli.input_file).is_dir():
+    if set_batch_flags and isinstance(cli.input_file, Path) and cli.input_file.is_dir():
         raise ValueError(
             f"{', '.join(set_batch_flags)} is not supported when --input-file is a "
             "directory: each file forms a separately named pool, and batching "
@@ -1095,11 +1143,11 @@ def _apply_inter_turn_delay_cap(d: dict[str, Any], cli: CLIConfig) -> None:
 def _apply_trace_delay_flags(d: dict[str, Any], cli: CLIConfig) -> None:
     """Route trace-replay delay knobs onto ``FileDataset``/``PublicDataset``.
 
-    ``--ignore-trace-delays``, ``--use-think-time-only``, and
-    ``--trace-idle-gap-cap-seconds`` live on
-    both FILE and PUBLIC dataset models and bake into ``Turn.delay`` /
-    ``Turn.timestamp`` at load time. Without this route the CLI flags are
-    silently dropped (YAML / scenario paths set the fields directly).
+    These flags live on both FILE and PUBLIC dataset models. Ignore/think-only
+    affect ``Turn.delay`` / ``Turn.timestamp`` at load time; the trace idle cap
+    is consumed by the AgentX runtime watchdog without rewriting either field.
+    Without this route the CLI flags are silently dropped (YAML / scenario
+    paths set the fields directly).
     Mutual exclusivity of ignore vs think-only is enforced by the dataset
     model validators after conversion.
     """
@@ -1396,6 +1444,13 @@ def _run_dataset_rejections(
         cli, declared_format=declared_format if override_mode else None
     )
 
+    if cli.mooncake_trace_to_hf_mapping and not (
+        _implies_public_dataset(cli) or declared_type == DatasetType.PUBLIC
+    ):
+        raise ValueError(
+            "--mooncake-trace-to-hf-mapping requires a public dataset of type mooncake_hf"
+        )
+
     if cli.dataset_filters and not (
         _implies_public_dataset(cli) or declared_type == DatasetType.PUBLIC
     ):
@@ -1452,6 +1507,27 @@ def _seed_declared_identity(
         # types legitimately support.
         for key in _SYNTHETIC_ONLY_SUBTABLES:
             d.pop(key, None)
+
+
+def reject_parquet_without_reader(cli: CLIConfig) -> None:
+    """Fail early when a local parquet input is paired with a format that cannot read it.
+
+    The profiling builder runs format-specific readers (dag root counting,
+    trace sniffing) that open the input as text, so this runs before them
+    rather than letting a parquet file die in a ``UnicodeDecodeError``. A remote
+    reference is not a local path; the access preflight checks it after download.
+    """
+    from aiperf.common.record_files import is_parquet_input, require_parquet_reader
+
+    if (
+        not isinstance(cli.input_file, Path)
+        or cli.custom_dataset_type is None
+        or not is_parquet_input(cli.input_file)
+    ):
+        return
+    require_parquet_reader(
+        cli.custom_dataset_type, is_directory=cli.input_file.is_dir()
+    )
 
 
 def build_dataset(
@@ -1572,3 +1648,5 @@ def _apply_corpus_and_cache_bust(d: dict[str, Any], cli: CLIConfig) -> None:
         prompts["corpus"] = cli.prompt_corpus
     if "cache_bust" in s:
         d["cache_bust"] = {"target": cli.cache_bust}
+    if "cache_bust_media_uuids" in s:
+        d.setdefault("cache_bust", {})["media_uuids"] = cli.cache_bust_media_uuids

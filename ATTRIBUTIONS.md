@@ -1,5 +1,5 @@
 <!--
-SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-FileCopyrightText: Copyright (c) 2024-2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 SPDX-License-Identifier: Apache-2.0
 -->
 
@@ -12,7 +12,7 @@ This document provides attribution information for public domain assets used in 
 ### Shakespeare Complete Works
 
 **Asset Information:**
-- **File(s)**: [`aiperf/dataset/generator/assets/shakespeare.txt`](aiperf/dataset/generator/assets/shakespeare.txt)
+- **File(s)**: [`src/aiperf/dataset/generator/assets/shakespeare.txt`](src/aiperf/dataset/generator/assets/shakespeare.txt)
 - **Author**: William Shakespeare (1564-1616)
 - **License**: Public Domain
 - **Status**: Works created before copyright law; no restrictions apply
@@ -27,10 +27,10 @@ This document provides attribution information for public domain assets used in 
 
 **Asset Information:**
 - **Files**:
-  - [`aiperf/dataset/generator/assets/source_images/0bfd8fdf-457f-43c8-9253-a2346d37d26a_1024.jpg`](aiperf/dataset/generator/assets/source_images/0bfd8fdf-457f-43c8-9253-a2346d37d26a_1024.jpg) - [Object 103QTD](https://www.getty.edu/art/collection/object/103QTD)
-  - [`aiperf/dataset/generator/assets/source_images/119544eb-9bbf-47d1-8d93-a51de6370295_861.jpg`](aiperf/dataset/generator/assets/source_images/119544eb-9bbf-47d1-8d93-a51de6370295_861.jpg) - [Object 103SNG](https://www.getty.edu/art/collection/object/103SNG)
-  - [`aiperf/dataset/generator/assets/source_images/1ba066e0-7291-4ef4-8a6e-e8724af7f046_865.jpg`](aiperf/dataset/generator/assets/source_images/1ba066e0-7291-4ef4-8a6e-e8724af7f046_865.jpg) - [Object 10962M](https://www.getty.edu/art/collection/object/10962M)
-  - [`aiperf/dataset/generator/assets/source_images/c946f826-4a9a-4ca2-b891-9f791d38092b_1024.jpg`](aiperf/dataset/generator/assets/source_images/c946f826-4a9a-4ca2-b891-9f791d38092b_1024.jpg) - [Object 103RQ6](https://www.getty.edu/art/collection/object/103RQ6)
+  - [`src/aiperf/dataset/generator/assets/source_images/0bfd8fdf-457f-43c8-9253-a2346d37d26a_1024.jpg`](src/aiperf/dataset/generator/assets/source_images/0bfd8fdf-457f-43c8-9253-a2346d37d26a_1024.jpg) - [Object 103QTD](https://www.getty.edu/art/collection/object/103QTD)
+  - [`src/aiperf/dataset/generator/assets/source_images/119544eb-9bbf-47d1-8d93-a51de6370295_861.jpg`](src/aiperf/dataset/generator/assets/source_images/119544eb-9bbf-47d1-8d93-a51de6370295_861.jpg) - [Object 103SNG](https://www.getty.edu/art/collection/object/103SNG)
+  - [`src/aiperf/dataset/generator/assets/source_images/1ba066e0-7291-4ef4-8a6e-e8724af7f046_865.jpg`](src/aiperf/dataset/generator/assets/source_images/1ba066e0-7291-4ef4-8a6e-e8724af7f046_865.jpg) - [Object 10962M](https://www.getty.edu/art/collection/object/10962M)
+  - [`src/aiperf/dataset/generator/assets/source_images/c946f826-4a9a-4ca2-b891-9f791d38092b_1024.jpg`](src/aiperf/dataset/generator/assets/source_images/c946f826-4a9a-4ca2-b891-9f791d38092b_1024.jpg) - [Object 103RQ6](https://www.getty.edu/art/collection/object/103RQ6)
 - **License**: CC0 1.0 Universal (Public Domain Dedication)
 - **Attribution** (recommended): Digital image courtesy of Getty's Open Content Program
 
@@ -226,41 +226,6 @@ This document provides attribution information for public domain assets used in 
 > LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
-
-### PrismJS (syntax highlighting)
-
-**Asset Information:**
-- **File(s)**: [`src/aiperf/api/static/vendor/prism-core.js`](src/aiperf/api/static/vendor/prism-core.js), [`src/aiperf/api/static/vendor/prism-python.js`](src/aiperf/api/static/vendor/prism-python.js), [`src/aiperf/api/static/vendor/prism-bash.js`](src/aiperf/api/static/vendor/prism-bash.js), and [`src/aiperf/api/static/vendor/prism-tomorrow.css`](src/aiperf/api/static/vendor/prism-tomorrow.css) (vendored files, v1.30.0)
-- **Source**: [PrismJS/prism](https://github.com/PrismJS/prism/tree/v1.30.0) (npm: `prismjs`)
-- **Author**: Lea Verou and PrismJS contributors
-- **Copyright**: Copyright (c) 2012 Lea Verou
-- **License**: MIT License
-- **Usage**: Same-origin syntax highlighting for Python and Bash snippets in the legacy API dashboard.
-- **Upstream notices**: `prism-tomorrow.css` identifies Rose Pritchard as its author and states that the theme is based on Chris Kempson's Tomorrow Night Eighties theme. `prism-core.js` identifies Lea Verou as its author.
-
-**License Text:**
-
-> MIT LICENSE
->
-> Copyright (c) 2012 Lea Verou
->
-> Permission is hereby granted, free of charge, to any person obtaining a copy
-> of this software and associated documentation files (the "Software"), to deal
-> in the Software without restriction, including without limitation the rights
-> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-> copies of the Software, and to permit persons to whom the Software is
-> furnished to do so, subject to the following conditions:
->
-> The above copyright notice and this permission notice shall be included in
-> all copies or substantial portions of the Software.
->
-> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-> THE SOFTWARE.
 
 ### Preact (browser runtime)
 
@@ -526,39 +491,6 @@ This document provides attribution information for public domain assets used in 
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
-### js-yaml (YAML parser)
-
-**Asset Information:**
-- **File(s)**: [`src/aiperf/operator/ui/vendor/js-yaml.mjs`](src/aiperf/operator/ui/vendor/js-yaml.mjs) (vendored ESM build, v4.1.1)
-- **Source**: [nodeca/js-yaml](https://github.com/nodeca/js-yaml) (npm: `js-yaml`)
-- **Author**: Vitaly Puzrin and js-yaml contributors
-- **License**: MIT License
-- **Usage**: Same-origin YAML parser for launch manifests before they are submitted to protected operator routes.
-
-**License Text:**
-
-> The MIT License (MIT)
->
-> Copyright (C) 2011-2015 by Vitaly Puzrin
->
-> Permission is hereby granted, free of charge, to any person obtaining a copy
-> of this software and associated documentation files (the "Software"), to deal
-> in the Software without restriction, including without limitation the rights
-> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-> copies of the Software, and to permit persons to whom the Software is
-> furnished to do so, subject to the following conditions:
->
-> The above copyright notice and this permission notice shall be included in
-> all copies or substantial portions of the Software.
->
-> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-> THE SOFTWARE.
-
 ### Chart.js (charting runtime)
 
 **Asset Information:**
@@ -592,12 +524,51 @@ This document provides attribution information for public domain assets used in 
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
+### PrismJS (syntax highlighting)
+
+**Asset Information:**
+- **File(s)**: [`src/aiperf/api/static/vendor/prism-core.js`](src/aiperf/api/static/vendor/prism-core.js), [`prism-python.js`](src/aiperf/api/static/vendor/prism-python.js), [`prism-bash.js`](src/aiperf/api/static/vendor/prism-bash.js), [`prism-tomorrow.css`](src/aiperf/api/static/vendor/prism-tomorrow.css) (vendored builds, v1.30.0)
+- **Source**: [PrismJS/prism](https://github.com/PrismJS/prism) (npm: `prismjs`)
+- **Author**: Lea Verou
+- **License**: MIT License
+- **Usage**: Same-origin syntax highlighting (Python/Bash) for the local `aiperf profile` HTML dashboard.
+
+**License Text:**
+
+> MIT LICENSE
+>
+> Copyright (c) 2012 Lea Verou
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in
+> all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+> THE SOFTWARE.
+
 ## Usage Summary
 
 - **Public domain assets** (ShareGPT conversation data) - no legal restrictions on use
-- **MIT-licensed assets** (tiktoken encoding data, fzstd zstd decompressor, PrismJS, Preact, Preact Signals, js-yaml, and Chart.js) - permissive, requires copyright notice retention
+- **MIT-licensed assets** (tiktoken encoding data, fzstd zstd decompressor) - permissive, requires copyright notice retention
 - **All assets compatible with Apache 2.0** license used by this project
 - **No endorsement implied** by original sources
 
 ---
-*Last updated: September 22, 2026*
+*Last updated: August 17, 2026*
+
+## Native Rust build
+
+The experimental native build under `rust/` is a separate distribution. Its
+third-party attributions are in [`rust/ATTRIBUTIONS.md`](rust/ATTRIBUTIONS.md),
+and it is licensed under [`rust/LICENSE`](rust/LICENSE).

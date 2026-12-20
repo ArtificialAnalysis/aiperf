@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, mock_open, patch
 
 import pytest
@@ -14,7 +16,6 @@ from aiperf.dataset.loader import (
     RandomPoolDatasetLoader,
     SingleTurnDatasetLoader,
 )
-from aiperf.dataset.loader.speed_bench import SpeedBenchLoader
 from aiperf.plugin.enums import CustomDatasetType, DatasetSamplingStrategy
 from tests.unit.dataset.composer.conftest import make_run
 
@@ -30,6 +31,57 @@ class TestInitialization:
 
         assert composer is not None
         assert isinstance(composer, CustomDatasetComposer)
+
+
+@pytest.mark.parametrize("basis", ["auto", "absolute", "relative"])
+@pytest.mark.parametrize("explicit_format", [False, True])
+def test_weka_basis_rejected_after_single_turn_resolution(
+    tmp_path: Path, basis: str, explicit_format: bool
+) -> None:
+    path = tmp_path / "single.jsonl"
+    path.touch()
+    kwargs = (
+        {"custom_dataset_type": CustomDatasetType.SINGLE_TURN}
+        if explicit_format
+        else {}
+    )
+    cli = CLIConfig(
+        model_names=["test-model"],
+        input_file=str(path),
+        weka_nested_timestamp_basis=basis,
+        **kwargs,
+    )
+    composer = CustomDatasetComposer(run=make_run(cli), tokenizer=None)
+    with (
+        patch.object(
+            composer, "_infer_dataset_type", return_value=CustomDatasetType.SINGLE_TURN
+        ),
+        patch.object(composer, "_create_loader_instance") as create_loader,
+        pytest.raises(ValueError, match="weka-nested-timestamp-basis.*single_turn"),
+    ):
+        composer.create_dataset()
+    create_loader.assert_not_called()
+
+
+def test_weka_basis_allowed_after_automatic_weka_resolution(tmp_path: Path) -> None:
+    path = tmp_path / "weka.json"
+    path.touch()
+    cli = CLIConfig(
+        model_names=["test-model"],
+        input_file=str(path),
+        weka_nested_timestamp_basis="relative",
+    )
+    composer = CustomDatasetComposer(run=make_run(cli), tokenizer=None)
+    composer.loader = Mock()
+    composer.loader.convert_to_conversations.return_value = []
+    with (
+        patch.object(
+            composer, "_infer_dataset_type", return_value=CustomDatasetType.WEKA_TRACE
+        ),
+        patch.object(composer, "_create_loader_instance") as create_loader,
+    ):
+        assert composer.create_dataset() == []
+    create_loader.assert_called_once_with(CustomDatasetType.WEKA_TRACE)
 
 
 MOCK_SINGLE_TURN_CONTENT = """{"text": "Write a haiku.", "output_length": 50}
@@ -88,20 +140,6 @@ class TestCoreFunctionality:
         )
         composer._create_loader_instance(dataset_type)
         assert isinstance(composer.loader, expected_instance)
-
-    def test_create_loader_instance_passes_speed_bench_category_metadata(
-        self, custom_config, mock_tokenizer
-    ):
-        dataset_type = CustomDatasetType("speed_bench_coding")
-        custom_config.custom_dataset_type = dataset_type
-
-        composer = CustomDatasetComposer(
-            run=make_run(custom_config), tokenizer=mock_tokenizer
-        )
-        composer._create_loader_instance(dataset_type)
-
-        assert isinstance(composer.loader, SpeedBenchLoader)
-        assert composer.loader.category == "coding"
 
     def test_no_category_in_kwargs_when_none(self, custom_config, mock_tokenizer):
         from aiperf.plugin.schema.schemas import CustomDatasetLoaderMetadata
@@ -474,16 +512,111 @@ class TestExplicitCustomDatasetType:
 
         composer.create_dataset()
         assert isinstance(composer.loader, DagJsonlLoader)
+        assert composer.loader._materializer.emit_media_uuid is False
+
+    @pytest.mark.parametrize("media_uuids", [True, False])
+    def test_dag_jsonl_forwards_cache_bust_media_uuids(
+        self, tmp_path: Path, mock_tokenizer: Mock, media_uuids: bool
+    ) -> None:
+        jsonl = tmp_path / "mm.dag.jsonl"
+        jsonl.write_text(
+            '{"session_id": "s", "turns": [{"media_segments": '
+            '[{"media_hash": "img", "kind": "image", "width": 8, "height": 8}]}]}\n'
+        )
+        cli_config = CLIConfig(
+            model_names=["test-model"],
+            endpoint_type="chat",
+            input_file=str(jsonl),
+            cache_bust="system_suffix",
+            cache_bust_media_uuids=media_uuids,
+        )
+        composer = CustomDatasetComposer(
+            run=make_run(cli_config), tokenizer=mock_tokenizer
+        )
+        (conv,) = composer.create_dataset()
+        assert composer.loader._materializer.emit_media_uuid is media_uuids
+        part = conv.turns[0].raw_messages[0]["content"][0]
+        assert ("uuid" in part) is media_uuids
+
+    def test_dag_jsonl_forwards_tokenizer_for_structural_span_calibration(
+        self, tmp_path: Path, mock_tokenizer: Mock
+    ) -> None:
+        def _two_tokens_per_long_word(text: str, **_kwargs: Any) -> list[int]:
+            out: list[int] = []
+            for idx, word in enumerate(text.split()):
+                out.append(idx * 2)
+                if len(word) > 1:
+                    out.append(idx * 2 + 1)
+            return out
+
+        mock_tokenizer.encode = Mock(side_effect=_two_tokens_per_long_word)
+        jsonl = tmp_path / "calibrated.dag.jsonl"
+        jsonl.write_text(
+            '{"session_id": "root", "turns": ['
+            '{"prompt_spans": [{"kind": "text", "span_id": "s0", "tokens": 6, "role": "user"}], "max_tokens": 16},'
+            '{"in_text_tokens": 5, "max_tokens": 16}'
+            "]}\n"
+        )
+        cli_config = CLIConfig(
+            model_names=["test-model"],
+            input_file=str(jsonl),
+        )
+        composer = CustomDatasetComposer(
+            run=make_run(cli_config), tokenizer=mock_tokenizer
+        )
+        convs = composer.create_dataset()
+        assert len(convs) == 1
+        turn0_text = convs[0].turns[0].raw_messages[0]["content"][0]["text"]
+        turn1_text = convs[0].turns[1].raw_messages[0]["content"][0]["text"]
+        assert len(mock_tokenizer.encode(turn0_text)) == 6
+        assert len(mock_tokenizer.encode(turn1_text)) == 5
+
+    def test_multi_turn_with_extra_media_segments_still_autodetects_multi_turn(
+        self, tmp_path: Path, mock_tokenizer: Mock
+    ) -> None:
+        jsonl = tmp_path / "mt_with_extra.jsonl"
+        jsonl.write_text(
+            '{"session_id": "s", "turns": [{"text": "hi", "media_segments": []}]}\n'
+        )
+        cli_config = CLIConfig(
+            model_names=["test-model"],
+            input_file=str(jsonl),
+        )
+        composer = CustomDatasetComposer(
+            run=make_run(cli_config), tokenizer=mock_tokenizer
+        )
+        with pytest.raises(
+            ValueError, match="unknown dataset row field.*media_segments"
+        ):
+            composer.create_dataset()
+        assert isinstance(composer.loader, MultiTurnDatasetLoader)
+
+    def test_multi_turn_uuid_only_images_with_in_text_tokens_autodetects_multi_turn(
+        self, tmp_path: Path, mock_tokenizer: Mock
+    ) -> None:
+        jsonl = tmp_path / "mt_image_uuids.jsonl"
+        jsonl.write_text(
+            '{"session_id": "s", "turns": [{"image_uuids": ["cached-image"], "in_text_tokens": 32}]}\n'
+        )
+        cli_config = CLIConfig(
+            model_names=["test-model"],
+            input_file=str(jsonl),
+        )
+        composer = CustomDatasetComposer(
+            run=make_run(cli_config), tokenizer=mock_tokenizer
+        )
+        with pytest.raises(
+            ValueError, match="unknown dataset row field.*in_text_tokens"
+        ):
+            composer.create_dataset()
+        assert isinstance(composer.loader, MultiTurnDatasetLoader)
 
     def test_random_pool_routes_to_random_pool_loader(self, tmp_path, mock_tokenizer):
         """`--custom-dataset-type random-pool` must produce a RandomPoolDatasetLoader."""
         from aiperf.config.flags.cli_config import CLIConfig
 
         jsonl = tmp_path / "rp.jsonl"
-        jsonl.write_text(
-            '{"text": "hello world", "max_tokens": 16}\n'
-            '{"text": "another prompt", "max_tokens": 16}\n'
-        )
+        jsonl.write_text('{"text": "hello world"}\n{"text": "another prompt"}\n')
 
         cli_config = CLIConfig(
             model_names=["test-model"],
@@ -508,9 +641,7 @@ class TestExplicitCustomDatasetType:
         many times — silent fallback to single_turn would give exactly 2."""
 
         jsonl = tmp_path / "rp.jsonl"
-        jsonl.write_text(
-            '{"text": "alpha", "max_tokens": 8}\n{"text": "bravo", "max_tokens": 8}\n'
-        )
+        jsonl.write_text('{"text": "alpha"}\n{"text": "bravo"}\n')
 
         cli_config = CLIConfig(
             model_names=["test-model"],

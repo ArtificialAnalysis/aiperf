@@ -117,6 +117,14 @@ public_dataset_loader:
     Supports HTTP-downloaded and HuggingFace-hosted datasets.
     One-to-one mapping: selected based on --public-dataset configuration.
 
+dataset_source_resolver:
+  protocol: aiperf.dataset.remote.protocols:SourceResolverProtocol
+  enum: DatasetSourceScheme
+  description: |
+    Dataset source resolvers fetch remote --input-file references (hf://, s3://, https://)
+    into a local, version-keyed cache before the run. One entry per URI scheme; the
+    reference's scheme selects the resolver. Formats are still handled by custom_dataset_loader.
+
 
 # =============================================================================
 # Endpoint and Transport Categories
@@ -139,6 +147,15 @@ transport:
     Transports handle the network layer for sending requests to inference servers.
     Manages connection pooling, streaming, error handling, and TCP configuration.
     One-to-one mapping based on transport_type configuration.
+
+request_signer:
+  protocol: aiperf.auth.base_signer:RequestSignerProtocol
+  enum: RequestSignerType
+  description: |
+    Request signers add authentication signatures to outbound requests.
+    Called at the transport layer after headers, URL, and body are finalized.
+    Supports AWS SigV4 and extensible to other signing schemes.
+    One-to-one mapping based on auth_type configuration.
 
 # =============================================================================
 # Processing Categories
