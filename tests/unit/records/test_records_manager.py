@@ -1775,6 +1775,8 @@ class TestRecordsManagerAnalyzerMetrics:
         manager._dataset_source = None
         manager._incomplete_reason = None
         manager.measuring_start_s = None
+        manager.run_stop = None
+        manager.loop_run = None
         manager.publish = AsyncMock()
         manager._skipped_context_overflow_counts_by_phase = {
             CreditPhase.WARMUP: 0,

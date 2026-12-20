@@ -69,6 +69,8 @@ from aiperf.common.models import (
     WorkerProcessingStats,
 )
 from aiperf.common.models.dataset_models import DatasetSource
+from aiperf.common.models.loop_slice_times import LoopRun
+from aiperf.common.models.run_check_models import RunStop
 from aiperf.common.results_markers import CHECKPOINTS_DIR_NAME
 from aiperf.common.scenario.registry import SCENARIOS
 from aiperf.common.types import MetricTagT
@@ -744,6 +746,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         # expected record. Propagated onto ProfileResults.incomplete_reason.
         self._incomplete_reason: str | None = None
         self.measuring_start_s: float | None = None
+        self.run_stop: RunStop | None = None
+        self.loop_run: LoopRun | None = None
 
         self._telemetry_state = ErrorTrackingState()
         self._telemetry_completion_expected = not self.run.cfg.gpu_telemetry_disabled
@@ -1497,6 +1501,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             ] = message.branch_stats
         if message.loop_slice_times is not None:
             self.measuring_start_s = message.loop_slice_times.measuring_start_s
+            self.run_stop = message.loop_slice_times.run_stop
+            self.loop_run = message.loop_slice_times.loop_run
             for target in self._metric_record_accumulators:
                 set_loop_slice_times = getattr(target, "set_loop_slice_times", None)
                 if callable(set_loop_slice_times):
@@ -2524,6 +2530,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 ),
                 run_checks=run_checks,
                 measuring_start_s=self.measuring_start_s,
+                run_stop=self.run_stop,
+                loop_run=self.loop_run,
                 run_diagnostics=run_diagnostics,
                 dataset_source=self._dataset_source,
             ),
