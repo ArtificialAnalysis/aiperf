@@ -67,7 +67,7 @@ uv run aiperf profile \
 ```
 
 - AIPerf reads `<model>/rungs.json` to choose the sessions for your number of users. Any number of users runs.
-- AIPerf loads the latest version of the dataset.
+- AIPerf loads the latest version of the dataset. `--hf-revision <commit>` loads another one.
 - `--benchmark-duration` is only a time limit: the run ends on its own. Leave it out and AIPerf stops after 10
   requests.
 - `--failed-request-threshold 0.01` cancels the run once more than 1% of its requests have failed.
