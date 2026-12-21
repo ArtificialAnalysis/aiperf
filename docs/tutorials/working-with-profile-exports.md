@@ -124,7 +124,8 @@ The JSONL output contains one record per line, for each request sent during the 
 - `context_overflow_skip`: True for a request the server refused because it overflowed the context, under a loop scenario. The row also carries its `error`.
 - `request_start_ns`: Epoch time in nanoseconds when request was initiated by AIPerf.
 - `request_ack_ns`: Epoch time in nanoseconds when server acknowledged the request. This is only applicable to streaming requests.
-- `request_end_ns`: Epoch time in nanoseconds when the last response was received from the endpoint. For a failed request, when it failed.
+- `request_end_ns`: Epoch time in nanoseconds when the last response was received from the endpoint.
+- `request_failed_ns`: For a failed request, epoch time in nanoseconds when it failed. Later than `request_end_ns` when the request received part of a reply and then timed out or lost its connection. Absent for a request that did not fail.
 - `first_token_ns`: For a failed request, epoch time in nanoseconds when its first token arrived, if one did before it failed. Absent otherwise: a successful request's is in its `time_to_first_token` metric.
 - `worker_id`: ID of the AIPerf worker that executed the request against the endpoint.
 - `record_processor_id`: ID of the AIPerf record processor that processed the results from the server.
