@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
     from aiperf.config.resolution.plan import BenchmarkRun
 
 AIPERF_DATASET_CACHE_DIR = Path(".cache/aiperf/datasets")
+_MAX_ERROR_MESSAGE_CHARS = 500
 
 
 class BasePublicDatasetLoader(BaseLoader):
@@ -51,10 +53,25 @@ class BasePublicDatasetLoader(BaseLoader):
 
     def __init__(self, run: BenchmarkRun | None = None, **kwargs):
         super().__init__(run=run, **kwargs)
-        self.http_client = AioHttpClient(
-            timeout=Environment.DATASET.PUBLIC_DATASET_TIMEOUT
-        )
+        self._http_client: AioHttpClient | None = None
         self.cache_filepath = AIPERF_DATASET_CACHE_DIR / self.filename
+
+    @property
+    def http_client(self) -> AioHttpClient:
+        """HTTP client for URL-backed datasets, created on first use.
+
+        Built lazily because ``AioHttpClient`` opens a ``TCPConnector``, which
+        requires a running event loop. Constructing it eagerly meant any
+        synchronous caller -- notably the preflight phase, which runs before
+        the event loop exists -- crashed with ``RuntimeError: no running event
+        loop`` merely by instantiating a loader, even one that never fetches
+        over HTTP.
+        """
+        if self._http_client is None:
+            self._http_client = AioHttpClient(
+                timeout=Environment.DATASET.PUBLIC_DATASET_TIMEOUT
+            )
+        return self._http_client
 
     async def load_dataset(self) -> dict[str, Any]:
         """Load the dataset and convert it to AIPerf Conversation format.
@@ -107,19 +124,43 @@ class BasePublicDatasetLoader(BaseLoader):
         Returns:
             str: The raw dataset content as a string. Subclasses are responsible
                  for parsing this content (e.g., JSON parsing).
-        """
-        if not self.cache_filepath.exists():
-            self.info(f"No local dataset cache found, downloading from {self.url}")
-            record: RequestRecord = await self.http_client.get_request(
-                self.url, headers=headers
-            )
-            await self.http_client.close()
 
+        Raises:
+            DatasetLoaderError: If the download fails or returns no body.
+        """
+        if not await asyncio.to_thread(self.cache_filepath.exists):
+            self.info(f"No local dataset cache found, downloading from {self.url}")
+            try:
+                record: RequestRecord = await self.http_client.get_request(
+                    self.url, headers=headers
+                )
+            finally:
+                await self.http_client.close()
+
+            self._raise_for_failed_download(record)
             dataset = record.responses[0].text
-            self._save_to_local(dataset)
+            await asyncio.to_thread(self._save_to_local, dataset)
             return dataset
 
-        return self._load_from_local()
+        return await asyncio.to_thread(self._load_from_local)
+
+    def _raise_for_failed_download(self, record: RequestRecord) -> None:
+        """Raise a ``DatasetLoaderError`` that keeps the transport's failure cause.
+
+        ``AioHttpClient`` reports non-2xx statuses and connection errors on
+        ``record.error`` and returns no responses, so the cause must be read
+        from the record rather than surfacing later as an unrelated error.
+        """
+        prefix = f"Failed to download {self.tag} dataset from {self.url}"
+        error = record.error
+        if error is not None:
+            status = f"HTTP {error.code} " if error.code is not None else ""
+            message = error.message.strip()
+            if len(message) > _MAX_ERROR_MESSAGE_CHARS:
+                message = message[:_MAX_ERROR_MESSAGE_CHARS] + "..."
+            raise DatasetLoaderError(f"{prefix}: {status}{error.type}: {message}")
+        if not record.responses:
+            raise DatasetLoaderError(f"{prefix}: the server returned no response")
 
     def _save_to_local(self, dataset: str):
         """
@@ -188,6 +229,33 @@ class BasePublicDatasetLoader(BaseLoader):
         return not (
             prompt_too_short or output_too_short or prompt_too_long or combined_too_long
         )
+
+    @classmethod
+    def preflight_access(cls, **loader_kwargs: Any) -> None:
+        """Cheaply verify the dataset is reachable, before any bulk download.
+
+        Runs in the CLI process before services start. Keep it sub-second: its
+        purpose is to turn "authenticate first" into an immediate answer rather
+        than one the user receives after a long fetch. Default is a no-op.
+
+        Raises:
+            ConfigurationError: If the dataset cannot be accessed.
+        """
+        return None
+
+    @classmethod
+    def preflight_materialize(cls, **loader_kwargs: Any) -> None:
+        """Fetch and cache whatever this dataset needs before services start.
+
+        For loaders whose first use triggers a large download, doing it here
+        keeps it out of ``DatasetManager``, where it would block the profiling
+        handshake and trip ``AIPERF_DATASET_CONFIGURATION_TIMEOUT``. Must be
+        idempotent -- a populated cache makes it a no-op. Default is a no-op.
+
+        Raises:
+            ConfigurationError: If the dataset could not be materialized.
+        """
+        return None
 
     @classmethod
     def get_preferred_sampling_strategy(cls) -> DatasetSamplingStrategy:

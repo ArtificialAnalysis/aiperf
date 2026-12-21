@@ -21,6 +21,8 @@ AGENTPERF_V2 = ScenarioSpec(
     # Pooled speed is worked out from the per-request file.
     require_request_records=True,
     system_idle_gap_cap_seconds=0.1,
+    # The benchmark duration already bounds the run, and one reply can take longer than the stall limit.
+    environment_defaults={"RECORD": {"PROGRESS_STALL_TIMEOUT": 0}},
     loop=LoopRules(
         burn_in_seconds=0,
         measure_after_first_replies=True,

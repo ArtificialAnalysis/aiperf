@@ -78,6 +78,7 @@ def make_loop_strategy(
         phase=CreditPhase.PROFILING,
         concurrency=lanes,
         agentic_cache_warmup_duration_sec=None,
+        finite_replay=False,
     )
     issuer = AsyncMock()
     issuer.replay_gate = MagicMock()
@@ -155,7 +156,7 @@ async def test_observe_credit_return_first_request_cancelled_by_stop_is_not_retr
         issued_at_ns=0,
     )
 
-    strategy.observe_credit_return(cancelled, failed=True)
+    strategy.observe_credit_return(cancelled, cancelled=True)
 
     assert not strategy.lanes_retrying_first_request
 
@@ -180,7 +181,7 @@ async def test_observe_credit_return_first_request_refused_for_length_stops_run_
 ):
     strategy, first = first_request_strategy()
 
-    strategy.observe_credit_return(first, failed=True, error=LENGTH_REFUSAL)
+    strategy.observe_credit_return(first, error=LENGTH_REFUSAL)
     await strategy._stop_task
 
     assert strategy.run_stop.reason == "context_overflow"
@@ -192,7 +193,7 @@ async def test_observe_credit_return_first_request_refused_for_length_stops_run_
 def test_observe_credit_return_first_request_that_failed_otherwise_is_retried() -> None:
     strategy, first = first_request_strategy()
 
-    strategy.observe_credit_return(first, failed=True, error="500: out of memory")
+    strategy.observe_credit_return(first, error="500: out of memory")
 
     assert strategy.lanes_retrying_first_request == {0}
     assert strategy.measuring_started_at is None
@@ -218,7 +219,7 @@ async def test_observe_credit_return_measured_request_cancelled_by_stop_finishes
         slice_lane=0,
     )
 
-    strategy.observe_credit_return(cancelled, failed=True)
+    strategy.observe_credit_return(cancelled, cancelled=True)
 
     assert 0 in strategy._lanes_in_slice
 
@@ -234,7 +235,7 @@ async def test_observe_credit_return_length_refusal_stops_run_as_context_overflo
     strategy = make_loop_strategy(rules=STOPS_ON_LENGTH_REFUSAL)
     refused = msgspec.structs.replace(make_return(), lane=1)
 
-    strategy.observe_credit_return(refused, failed=True, error=LENGTH_REFUSAL)
+    strategy.observe_credit_return(refused, error=LENGTH_REFUSAL)
 
     # Sending has stopped before the event loop runs anything else.
     strategy.credit_issuer.stop_issuing.assert_called_once()
@@ -251,7 +252,7 @@ def test_observe_credit_return_length_refusal_stops_nothing_where_the_rules_do_n
 ):
     strategy = make_loop_strategy()
 
-    strategy.observe_credit_return(make_return(), failed=True, error=LENGTH_REFUSAL)
+    strategy.observe_credit_return(make_return(), error=LENGTH_REFUSAL)
 
     assert strategy.run_stop is None
     strategy.credit_issuer.stop_issuing.assert_not_called()
@@ -262,9 +263,7 @@ def test_observe_credit_return_length_refusal_cut_off_by_the_client_stops_nothin
 ):
     strategy = make_loop_strategy(rules=STOPS_ON_LENGTH_REFUSAL)
 
-    strategy.observe_credit_return(
-        make_return(), failed=True, cancelled=True, error=LENGTH_REFUSAL
-    )
+    strategy.observe_credit_return(make_return(), cancelled=True, error=LENGTH_REFUSAL)
 
     assert strategy.run_stop is None
 
@@ -480,7 +479,7 @@ def test_idle_skip_leaves_the_pause_after_a_failure_though_another_request_then_
     strategy = idle_strategy()
     strategy.note_failed_request(make_return(), cancelled=False)
 
-    strategy.observe_credit_return(make_return(), failed=False)
+    strategy.observe_credit_return(make_return())
     strategy.enforce_system_idle_cap(0)
 
     (left,), _ = strategy.scheduler.cap_pending_delay.call_args

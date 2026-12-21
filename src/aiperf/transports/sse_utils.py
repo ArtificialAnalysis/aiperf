@@ -16,6 +16,58 @@ _SSE_COMMENT_FIELD_NAME = "comment"
 _SSE_DATA_FIELD_NAME = "data"
 _SSE_ERROR_EVENT_VALUE = "error"
 _SSE_EVENT_FIELD_NAME = "event"
+# Bytes-level, so non-ASCII separators and \x0b-\x0c survive into the parser.
+_SSE_MESSAGE_PADDING = b" \t\r\n"
+
+
+def _raise_for_data_error(data_content: str) -> None:
+    """Raise when a candidate SSE data payload contains a structured error."""
+    try:
+        payload = orjson.loads(data_content)
+    except orjson.JSONDecodeError:
+        return
+
+    if not isinstance(payload, dict):
+        return
+
+    error = payload.get("error")
+    if not error:
+        return
+
+    error_code = 502
+    if isinstance(error, dict):
+        error_message = error.get("message")
+        code = error.get("code")
+        if isinstance(code, int) and not isinstance(code, bool) and 400 <= code <= 599:
+            error_code = code
+        if not isinstance(error_message, str):
+            error_message = orjson.dumps(error).decode()
+    elif isinstance(error, str):
+        error_message = error
+    else:
+        error_message = orjson.dumps(error).decode()
+
+    raise SSEResponseError(
+        f"Error occurred in SSE response: {error_message}", error_code=error_code
+    )
+
+
+def _classify_message_fields(message: SSEMessage) -> tuple[bool, bool]:
+    """Return named-error and structured-data-candidate flags."""
+    has_error_event = False
+    has_data_error_candidate = False
+    for packet in message.packets:
+        if packet.name == _SSE_DATA_FIELD_NAME:
+            if packet.value is not None and '"error"' in packet.value:
+                has_data_error_candidate = True
+            continue
+        if (
+            packet.name.casefold() == _SSE_EVENT_FIELD_NAME
+            and packet.value is not None
+            and packet.value.casefold() == _SSE_ERROR_EVENT_VALUE
+        ):
+            has_error_event = True
+    return has_error_event, has_data_error_candidate
 
 
 def _raise_for_data_error(data_content: str) -> None:
@@ -224,8 +276,8 @@ class AsyncSSEStreamReader:
 
                 raw_message = (
                     buffer[consumed:delimiter_index]
+                    .strip(_SSE_MESSAGE_PADDING)
                     .decode("utf-8", errors="replace")
-                    .strip()
                 )
                 consumed = delimiter_index + delimiter_length
                 search_offset = consumed
@@ -250,7 +302,7 @@ class AsyncSSEStreamReader:
 
         # Handle any remaining data in buffer after stream ends
         # Some servers don't send final delimiter
-        remaining = buffer[consumed:].strip()
+        remaining = buffer[consumed:].strip(_SSE_MESSAGE_PADDING)
         if remaining:
             final_perf_ns = time.perf_counter_ns()
             raw_message = remaining.decode("utf-8", errors="replace")

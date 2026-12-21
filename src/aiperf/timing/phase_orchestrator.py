@@ -24,14 +24,19 @@ from aiperf.common.control_hooks import (
     stop_server_profiler,
 )
 from aiperf.common.control_plane_http import ControlPlaneHttpError
-from aiperf.common.enums import CacheBustTarget, CreditPhase
+from aiperf.common.enums import (
+    CacheBustTarget,
+    CreditPhase,
+    ProfileCancelReason,
+    TrajectoryStartWeighting,
+)
 from aiperf.common.environment import Environment
 from aiperf.common.hooks import on_init, on_start, on_stop
 from aiperf.common.mixins import AIPerfLifecycleMixin
 from aiperf.common.scenario.registry import get_scenario
 from aiperf.credit.callback_handler import CreditCallbackHandler
 from aiperf.plugin import plugins
-from aiperf.plugin.enums import PluginType, TimingMode
+from aiperf.plugin.enums import DatasetSamplingStrategy, PluginType, TimingMode
 from aiperf.timing.concurrency import ConcurrencyManager
 from aiperf.timing.conversation_source import ConversationSource
 from aiperf.timing.phase.runner import PhaseRunner
@@ -41,6 +46,7 @@ from aiperf.timing.trajectory_source import TrajectorySource
 from aiperf.timing.url_samplers import URLSelectionStrategyProtocol
 
 if TYPE_CHECKING:
+    from aiperf.auth.base_signer import RequestSignerProtocol
     from aiperf.common.models import DatasetMetadata
     from aiperf.config.resolution.plan import BenchmarkRun
     from aiperf.credit.sticky_router import CreditRouterProtocol
@@ -159,6 +165,7 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
         dataset_metadata: DatasetMetadata,
         control_hooks: PreparedEndpointControlHooks | None = None,
         control_headers: dict[str, str] | None = None,
+        control_signer: RequestSignerProtocol | None = None,
         run: BenchmarkRun | None = None,
         **kwargs,
     ) -> None:
@@ -172,6 +179,9 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
             control_hooks: Prepared endpoint control hooks (profiler URLs);
                 owned by TimingManager, never by workers
             control_headers: Auth headers for control-plane POSTs
+            control_signer: Request signer applied to control-plane POSTs when
+                ``endpoint.auth_type`` is set (e.g. SigV4). Owned and
+                lifecycle-managed by TimingManager, matching control_hooks.
             run: Full ``BenchmarkRun`` for strategies that need it (e.g.
                 AgenticReplayStrategy reads ``run.cfg.get_cache_bust_target()``
                 and ``run.benchmark_id``). Optional; strategies that don't need
@@ -184,28 +194,17 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
         self._dataset_metadata = dataset_metadata
         self._control_hooks = control_hooks
         self._control_headers = control_headers or {}
+        self._control_signer = control_signer
         self._run = run
+        self._reject_full_pass_with_random_sampling()
 
         # Create dataset sampler
         SamplerClass = plugins.get_class(
             PluginType.DATASET_SAMPLER,
             self._dataset_metadata.sampling_strategy,
         )
-        # Only root conversations are sampled by the strategy. DAG
-        # children belong to their root's session and are dispatched by
-        # the BranchOrchestrator on credit return — sampling them as
-        # roots would create duplicate root sessions. Filter on
-        # ``is_root`` rather than ``agent_depth == 0`` so SPAWN-mode
-        # children (which keep ``agent_depth == 0`` for fresh-context
-        # semantics but carry ``is_root=False``) are also excluded.
-        root_conv_ids = [
-            c.conversation_id
-            for c in self._dataset_metadata.conversations
-            if getattr(c, "is_root", True)
-        ]
         self._dataset_sampler = SamplerClass(
-            conversation_ids=root_conv_ids
-            or [c.conversation_id for c in self._dataset_metadata.conversations]
+            conversation_ids=self._dataset_metadata.sampleable_conversation_ids
         )
 
         # Long-lived components (shared across phases).
@@ -229,6 +228,7 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
                     "AGENTIC_REPLAY timing mode requires concurrency to be set on "
                     "TimingConfig (sourced from the profiling phase concurrency)."
                 )
+            self._reject_full_pass_with_start_weighting()
             profiling = next(
                 (
                     pc
@@ -264,6 +264,7 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
                 random_seed=config.random_seed if config.random_seed is not None else 0,
                 start_min_ratio=config.trajectory_start_min_ratio,
                 start_max_ratio=config.trajectory_start_max_ratio,
+                start_weighting=config.trajectory_start_weighting,
                 allow_dataset_wrap=config.allow_dataset_wrap,
                 cache_bust_enabled=config.cache_bust_enabled,
                 expected_num_sessions=(
@@ -274,6 +275,9 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
                 ),
                 expected_duration_sec=(
                     profiling.expected_duration_sec if profiling is not None else None
+                ),
+                finite_replay=(
+                    profiling.finite_replay if profiling is not None else False
                 ),
             )
         else:
@@ -305,11 +309,19 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
         self._callback_handler = CreditCallbackHandler(
             self._concurrency_manager,
             session_tree_registry=self._session_tree_registry,
-            on_warmup_abort=self._phase_publisher.request_profile_cancel,
+            on_warmup_abort=lambda: self._phase_publisher.request_profile_cancel(
+                ProfileCancelReason.WARMUP_FAILURE
+            ),
         )
         self._credit_router.set_return_callback(self._callback_handler.on_credit_return)
         self._credit_router.set_first_token_callback(
             self._callback_handler.on_first_token
+        )
+        self._credit_router.set_streaming_content_callback(
+            self._callback_handler.on_streaming_content
+        )
+        self._credit_router.set_transport_dispatched_callback(
+            self._callback_handler.on_transport_dispatched
         )
         self._credit_router.set_fatal_error_callback(self._record_control_fatal_error)
 
@@ -327,6 +339,45 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
         self._seamless_phase_error: BaseException | None = None
         # Set by cancel(); stops _execute_phases from starting any later phase.
         self._cancelled = False
+
+    def _reject_full_pass_with_random_sampling(self) -> None:
+        """Refuse ``sessions: all`` under random sampling, which draws with replacement.
+
+        A full pass stops after one session per conversation; drawing with
+        replacement would repeat some conversations and skip others while the
+        run still reports a full pass.
+        """
+        if self._dataset_metadata.sampling_strategy != DatasetSamplingStrategy.RANDOM:
+            return
+        for pc in self._config.phase_configs:
+            if pc.sessions_from_dataset:
+                raise ValueError(
+                    f"Phase '{pc.phase_name or pc.phase}' sets sessions: all (one "
+                    "full pass over every conversation), but the dataset uses random "
+                    "sampling, which can repeat some conversations and skip others. "
+                    "Use --dataset-sampling-strategy sequential or shuffle, or bound "
+                    "the run with --num-conversations (sessions: N in YAML)."
+                )
+
+    def _reject_full_pass_with_start_weighting(self) -> None:
+        """Refuse ``sessions: all`` in a run with weighted starting lanes, which draw with replacement.
+
+        Every phase of the run shares the starting lanes. A trace drawn for two
+        of them takes two sessions of a full pass and leaves another trace
+        without one, while the run still reports a full pass.
+        """
+        if self._config.trajectory_start_weighting == TrajectoryStartWeighting.NONE:
+            return
+        for pc in self._config.phase_configs:
+            if pc.sessions_from_dataset:
+                raise ValueError(
+                    f"Phase '{pc.phase_name or pc.phase}' sets sessions: all (one "
+                    "full pass over every conversation), but the run uses "
+                    "trajectory_start_weighting, which can start one trace on "
+                    "several lanes and leave another without a session. Set "
+                    "sessions to a number, or keep trajectory_start_weighting at "
+                    "none for a full pass."
+                )
 
     def _record_control_fatal_error(self, error: BaseException) -> None:
         """Record a fatal request-free control-node failure.
@@ -498,13 +549,13 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
 
         # Barrier: a seamless phase's return-wait runs detached and
         # ``runner.run()`` never awaited it, so await any still outstanding here.
-        # This guarantees a late fatal control-node failure has been surfaced
+        # This guarantees a late fatal phase failure has been surfaced
         # before the run is allowed to report success.
         await self._await_outstanding_seamless_waits()
         await self._drain_deferred_profiler_stops()
         if self._seamless_phase_error is not None:
             error = self._seamless_phase_error
-            self.error(f"Fatal control-node failure in a seamless phase: {error!r}")
+            self.error(f"Fatal phase failure in a seamless phase: {error!r}")
             # cancel() runs _stop_server_profiler_warn_only, so any profiler
             # ownership still outstanding here is released before we raise.
             await self.cancel()
@@ -512,7 +563,7 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
 
     async def _await_outstanding_seamless_waits(self) -> None:
         """Await any detached seamless return-wait tasks still running after the
-        phase loop and capture a fatal control-node failure from each.
+        phase loop and capture a fatal phase error from each.
 
         Reads each runner's recorded fatal error directly rather than relying on
         the task's done-callback having fired, so the check is deterministic.
@@ -525,7 +576,7 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
                 except Exception as exc:  # noqa: BLE001 - propagated below
                     if self._seamless_phase_error is None:
                         self._seamless_phase_error = exc
-            fatal = runner.control_fatal_error
+            fatal = runner.fatal_phase_error
             if fatal is not None and self._seamless_phase_error is None:
                 self._seamless_phase_error = fatal
 
@@ -557,7 +608,7 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
     ) -> None:
         """Start the profiler when the first profiling runner takes ownership."""
         if not self._server_profiler_owners:
-            await start_server_profiler(hooks, headers)
+            await start_server_profiler(hooks, headers, signer=self._control_signer)
         self._server_profiler_owners.add(runner)
 
     async def _stop_server_profiler_for_runner(
@@ -572,7 +623,7 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
         self._server_profiler_owners.remove(runner)
         if self._server_profiler_owners:
             return
-        await stop_server_profiler(hooks, headers)
+        await stop_server_profiler(hooks, headers, signer=self._control_signer)
 
     async def _stop_server_profiler_for_runner_warn_only(
         self, runner: PhaseRunner
@@ -582,7 +633,9 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
             return
         try:
             await self._stop_server_profiler_for_runner(
-                runner, self._control_hooks, self._control_headers
+                runner,
+                self._control_hooks,
+                self._control_headers,
             )
         except ControlPlaneHttpError as error:
             self.warning(f"server_profiler stop failed: {error}")
@@ -627,7 +680,11 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
             return
         self._server_profiler_owners.clear()
         try:
-            await stop_server_profiler(self._control_hooks, self._control_headers)
+            await stop_server_profiler(
+                self._control_hooks,
+                self._control_headers,
+                signer=self._control_signer,
+            )
         except ControlPlaneHttpError as error:
             self.warning(f"server_profiler stop failed: {error}")
 

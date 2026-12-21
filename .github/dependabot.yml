@@ -1,5 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
 version: 2
 updates:
   # package.json is bookkeeping only -- see its description field. These
@@ -10,6 +8,21 @@ updates:
   # re-pin the actual vendored file before merging.
   - package-ecosystem: "npm"
     directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+  # The native project's copy of the same bookkeeping manifest
+  # (rust/package.json). Apply a bump to the matching MANIFEST entry in
+  # rust/tools/vendor_ui_deps.py and run
+  # `rust/tools/vendor_ui_deps.py --update <name>` before merging.
+  - package-ecosystem: "npm"
+    directory: "/rust"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+  # Native Rust workspace (rust/Cargo.toml, rust/Cargo.lock).
+  - package-ecosystem: "cargo"
+    directory: "/rust"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10

@@ -16,7 +16,7 @@
 
 
 .PHONY: ruff lint ruff-fix lint-fix format fmt check-format check-fmt \
-		test coverage clean install install-app precompile docker docker-run first-time-setup \
+		test coverage clean install install-app install-app-locked precompile docker docker-run first-time-setup \
 		ci-install check-mock-server-install \
 		test-verbose setup-venv install-mock-server install-mock-amdsmi test-ci test-all \
 		integration-tests integration-tests-ci integration-tests-verbose integration-tests-ci-macos \
@@ -27,7 +27,7 @@
 		kubernetes-chaos-aiperf-tests-ci test-kubernetes-chaos-aiperf-ci \
 		test-component-integration test-component-integration-ci test-component-integration-verbose \
 		ui-e2e-tests test-ui-e2e \
-		add-copyright check-spdx-headers generate-cli-docs generate-env-vars-docs generate-config-schema \
+		add-copyright generate-cli-docs generate-env-vars-docs generate-config-schema \
 		check-config-schema generate-plugin-enums generate-plugin-overloads \
 		check-plugin-overloads generate-plugin-schemas generate-all-plugin-files \
 		generate-all-docs test-stress stress-tests test-fern-docs fern-preview fern-release-dryrun internal-help help \
@@ -48,6 +48,9 @@ PROJECT_NAME ?= AIPerf
 
 # Set COV=0 to skip coverage instrumentation (used in CI for non-coverage legs).
 COV ?= 1
+
+# Real-time component assertions need an uncontended scheduler on small runners.
+COMPONENT_TEST_WORKERS ?= auto
 
 # The path to the virtual environment
 VENV_PATH ?= .venv
@@ -164,6 +167,9 @@ install: install-app install-mock-server install-mock-amdsmi precompile #? insta
 install-app: #? install the project in editable mode.
 	$(activate_venv) && uv pip install -e ".[dev]"
 
+install-app-locked: #? install the project and its dev extra at the exact versions in uv.lock (CI).
+	$(activate_venv) && uv sync --locked --active --extra dev --no-dev
+
 precompile: #? precompile source bytecode so parallel test subprocesses never race to write __pycache__ on first import.
 	$(activate_venv) && python -m compileall -q -x '/(\.venv|\.ruff_cache|.*\.egg-info)/' src/aiperf tests/aiperf_mock_server tests/aiperf_mock_amdsmi
 
@@ -248,8 +254,10 @@ first-time-setup: #? convenience command to setup the environment for the first 
 ci-install: #? CI-only environment setup: venv + project + plugin artifacts. No pre-commit hooks, no redundant mock-server install.
 	$(MAKE) setup-venv --no-print-directory
 
-	@printf "$(bold)$(green)Installing project (+ mock server)...$(reset)\n"
-	@PATH="$(UV_PATH):$(PATH)" $(MAKE) --no-print-directory install
+	@# From uv.lock, not a fresh resolve: an unpinned install takes whatever was
+	@# released minutes ago, so an upstream release could fail every PR at once.
+	@printf "$(bold)$(green)Installing project from uv.lock (+ mock server)...$(reset)\n"
+	@PATH="$(UV_PATH):$(PATH)" $(MAKE) --no-print-directory install-app-locked install-mock-server install-mock-amdsmi precompile
 
 	@printf "$(bold)$(green)Verifying mock server install...$(reset)\n"
 	@PATH="$(UV_PATH):$(PATH)" $(MAKE) --no-print-directory check-mock-server-install
@@ -271,17 +279,18 @@ test-ci: #? run the tests using pytest-xdist for CI.
 	@printf "$(bold)$(blue)Running unit and component integration tests (CI mode)...$(reset)\n"
 	@# Run unit tests first, optionally with coverage
 	@printf "$(bold)$(blue)Running unit tests...$(reset)\n"
-	@$(activate_venv) && pytest tests/unit tests/ui -n auto --dist=worksteal \
+	@# Run real-socket zmq transport tests regardless of unit result.
+	@# Run component integration tests regardless of earlier tier results.
+	@exit_code=0; \
+	$(activate_venv) && pytest tests/unit tests/ui -n auto --dist=worksteal \
 	  $$([ "$(COV)" = "1" ] && echo "--cov=src/aiperf --cov-branch --cov-report=" || true) \
 	  -m 'not performance and not stress and not slow' --tb=short $(args) || exit_code=$$?; \
-	# Run real-socket zmq transport tests (real time + real sockets, no looptime) regardless of unit result \
 	printf "$(bold)$(blue)Running zmq real-transport tests...$(reset)\n"; \
 	$(activate_venv) && pytest tests/zmq \
 	  $$([ "$(COV)" = "1" ] && echo "--cov=src/aiperf --cov-branch --cov-append --cov-report=" || true) \
 	  -m 'not performance and not stress and not slow' --no-looptime --tb=short $(args) || exit_code=$$((exit_code + $$?)); \
-	# Run component integration tests with coverage append regardless of unit test result \
 	printf "$(bold)$(blue)Running component integration tests...$(reset)\n"; \
-	$(activate_venv) && MALLOC_ARENA_MAX=2 pytest tests/component_integration -n auto --dist=worksteal \
+	$(activate_venv) && MALLOC_ARENA_MAX=2 pytest tests/component_integration -n $(COMPONENT_TEST_WORKERS) --dist=worksteal \
 	  $$([ "$(COV)" = "1" ] && echo "--cov=src/aiperf --cov-branch --cov-append --cov-report=html --cov-report=xml --cov-report=term" || true) \
 	  -m 'not performance and not stress and not slow' -v --tb=short $(args) || exit_code=$$((exit_code + $$?)); \
 	if [[ $$exit_code -eq 0 ]]; then \
@@ -459,9 +468,5 @@ generate-all-docs: #? generate all documentation files.
 	$(activate_venv) && ./tools/generate_cli_docs.py
 	$(activate_venv) && ./tools/generate_env_vars_docs.py
 
-add-copyright: export AIPERF_COPYRIGHT_ARGS := $(value args)
 add-copyright: #? add the copyright header to the files.
-	$(activate_venv) && ./tools/add_copyright.py --args-env AIPERF_COPYRIGHT_ARGS
-
-check-spdx-headers: #? validate SPDX headers on tracked first-party source files.
-	$(activate_venv) && python tools/check_spdx_headers.py
+	$(activate_venv) && ./tools/add_copyright.py

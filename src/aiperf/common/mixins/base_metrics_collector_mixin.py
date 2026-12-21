@@ -240,6 +240,7 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
         self,
         *,
         endpoint_url: str,
+        headers: dict[str, str] | None = None,
         collection_interval: float,
         reachability_timeout: float,
         record_callback: TRecordCallback | None = None,
@@ -250,6 +251,7 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
 
         Args:
             endpoint_url: URL of the metrics endpoint
+            headers: Optional HTTP headers sent with reachability and scrape requests
             collection_interval: Interval in seconds between collections
             reachability_timeout: Timeout in seconds for reachability checks
             record_callback: Optional callback to receive collected records
@@ -257,6 +259,7 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
             **kwargs: Additional arguments passed to super().__init__()
         """
         self._endpoint_url = endpoint_url
+        self._headers = dict(headers or {})
         # Credential-free form of the endpoint URL for logging, record keys,
         # and exports. The raw _endpoint_url is used only for the actual HTTP
         # fetch so userinfo never leaks into logs or exported artifacts.
@@ -439,9 +442,8 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
     async def is_url_reachable(self) -> bool:
         """Check if metrics endpoint is accessible before starting collection.
 
-        Tests endpoint reachability using a two-phase approach:
-        1. HEAD request (lightweight, doesn't fetch content)
-        2. GET request fallback if HEAD not supported (some servers disable HEAD)
+        Probes with GET; see `_check_reachability_with_session` for why a HEAD
+        pre-flight is unsafe here.
 
         Uses existing session if available (during lifecycle), otherwise creates
         a temporary session for pre-initialization testing. This allows reachability
@@ -476,6 +478,15 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
     ) -> bool:
         """Check reachability using a specific session.
 
+        Uses GET rather than a cheaper HEAD pre-flight. Servers are free to
+        reject HEAD, and some answer it with a body, which RFC 9110 forbids --
+        Triton's /metrics frontend routes every non-GET method through an error
+        path that writes `{"error":"Method Not Allowed"}` to the response
+        buffer. aiohttp >= 3.14 reports those stray bytes as a bad status line,
+        either on the HEAD itself or on whatever request next reuses the
+        keep-alive connection, so a HEAD pre-flight could report a perfectly
+        healthy endpoint as unreachable.
+
         Args:
             session: aiohttp session to use for the check
 
@@ -483,16 +494,20 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
             True if endpoint is reachable with HTTP 200
         """
         try:
-            # Try HEAD first for efficiency
-            async with session.head(
-                self._endpoint_url, allow_redirects=False
+            async with session.get(
+                self._endpoint_url,
+                headers=self._headers,
+                allow_redirects=not self._headers,
             ) as response:
-                if response.status == 200:
-                    return True
-            # Fall back to GET if HEAD is not supported
-            async with session.get(self._endpoint_url) as response:
                 return response.status == 200
-        except (TimeoutError, aiohttp.ClientError):
+        except (TimeoutError, aiohttp.ClientError) as exc:
+            # Both halves are redacted: the endpoint may embed userinfo, and
+            # some aiohttp errors (InvalidUrlClientError) render the requested
+            # URL verbatim in their repr, credentials included.
+            self.debug(
+                f"Reachability probe failed for {self._display_url}: "
+                f"{redact_url(repr(exc))}"
+            )
             return False
 
     @background_task(immediate=True, interval=lambda self: self.collection_interval)
@@ -619,8 +634,19 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
                 raise asyncio.CancelledError
 
             async with session.get(
-                self._endpoint_url, trace_request_ctx=trace_ctx
+                self._endpoint_url,
+                headers=self._headers,
+                allow_redirects=not self._headers,
+                trace_request_ctx=trace_ctx,
             ) as response:
+                if 300 <= response.status < 400:
+                    raise aiohttp.ClientResponseError(
+                        response.request_info,
+                        response.history,
+                        status=response.status,
+                        message="Unexpected redirect response",
+                        headers=response.headers,
+                    )
                 response.raise_for_status()
                 content_type = response.headers.get("content-type", "").lower()
                 # Prometheus exposition is text/plain; servers like TRT-LLM

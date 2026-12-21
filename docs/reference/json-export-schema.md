@@ -31,7 +31,7 @@ A run with 20 requests against a streaming chat endpoint produces entries shaped
 
 ```json
 {
-  "schema_version": "1.4",
+  "schema_version": "1.7",
   "request_latency": {
     "unit": "ms",
     "avg": 2620.71,
@@ -71,10 +71,14 @@ In addition to the per-metric stats blocks, `profile_export_aiperf.json` include
 | `run_info` | object | Per-run reproducibility — see below. Schema 1.2+. |
 | `telemetry_data` | object | GPU telemetry summaries when telemetry collection was active. |
 | `error_summary` | array | Per-error counts collected during the run. |
+| `server_metrics_error_summary` | array | Optional server-metrics collection or producer-failure counts. Independent of inference request errors; inspect it even when all inference requests completed. |
+| `conversations_ended_on_truncation` | int | Multi-turn conversation sessions ended early because a non-final turn was truncated by the output-token cap (`--end-conversation-on-truncation`). A conversation replayed to fill `--request-count` counts once per replay. Present only when that option is enabled; `0` means it was on and nothing ended early. Schema 1.7+. |
+| `turns_skipped_on_truncation` | int | Turns never sent because their conversation ended early on a truncated turn. Turns the run's stop condition would not have sent anyway are not counted: nothing is counted once `--request-count` is reached, and before that the skipped turns are capped at the remaining request budget. Present only when `--end-conversation-on-truncation` is enabled. Schema 1.7+. |
+| `runtime_submission_invalid_reasons` | array | Runtime-only reason tags that invalidate this run's scenario submission. `insufficient_profile_metric_coverage` means measured TTFT and inter-token-latency coverage did not reach the scenario threshold; `profile_metric_coverage_validation_failed` means AIPerf could not validate that coverage because required accumulator data or phase timestamps were unavailable. An empty array is not an overall submission-validity verdict because static or merged invalidity may still apply; consumers must read `metadata.submission_valid` and `metadata.submission_invalid_reasons` for the overall verdict. Schema 1.5+. |
 
 ### `telemetry_data`
 
-Schema 1.4 adds a `platform` field to each GPU summary and vendor-scopes GPU
+Schema 1.5 adds a `platform` field to each GPU summary and vendor-scopes GPU
 telemetry metric names. NVIDIA metrics collected through DCGM or pynvml use
 `nvidia_*` names, and AMD metrics collected through amdsmi use `amd_*` names.
 Metric semantics are platform-specific; cross-platform comparisons require
@@ -144,7 +148,9 @@ The current schema version is exported as the top-level `schema_version` field o
 | `1.2` | Added top-level `run_info` block (`random_seed`, `trial`, `run_label`, `variation_label`, `variation_index`, `variation_values`). Backward-compatible: readers that don't need reproducibility can ignore the field. |
 | `1.3` | Added `benchmark_id`, `sweep_id`, and `cli_command` to `run_info`. `benchmark_id` duplicates the top-level field so `run_info` is self-contained; `sweep_id` (UUID4 of the outer sweep) lets readers join all per-run exports from one plan without consulting the parent multi-run artifact directory; `cli_command` records the redacted command line when available. Backward-compatible: nullable fields default to `null` when unavailable. |
 | `1.4` | Added optional top-level `warmup_metrics`, keyed by metric tag, containing metrics computed only from warmup-phase requests. Existing top-level metric fields remain profiling-only. |
-| `1.5` | Added per-GPU telemetry `platform` and renamed built-in NVIDIA GPU telemetry metrics to `nvidia_*`. AMD telemetry remains under `amd_*`. This is a telemetry metric-name breaking change for consumers of `telemetry_data`. |
+| `1.5` | Added per-GPU telemetry `platform` and renamed built-in NVIDIA GPU telemetry metrics to `nvidia_*`. AMD telemetry remains under `amd_*`. This is a telemetry metric-name breaking change for consumers of `telemetry_data`. Also added the full-response metric blocks `full_decode_duration`, `full_response_inter_token_latency`, and `full_response_output_token_throughput_per_user` (emitted only when the corresponding metrics were computed), and the top-level `runtime_submission_invalid_reasons` array. Additive and backward-compatible apart from the telemetry rename. |
+| `1.6` | Added `server_metrics_error_summary` for optional collection and producer failures, independently of inference request errors. Additive and backward-compatible. |
+| `1.7` | Added top-level `conversations_ended_on_truncation` and `turns_skipped_on_truncation`, present only when `--end-conversation-on-truncation` is enabled. Additive and backward-compatible. |
 
 ### Other JSON exports use independent schema versions
 
@@ -154,6 +160,39 @@ The current schema version is exported as the top-level `schema_version` field o
 - `profile_export_aiperf_collated.json` — pools per-request values from all runs into a single population, then emits combined percentiles (`mean`, `std`, `p50`, `p90`, `p95`, `p99`, `count`) under a `combined` key plus a `per_run` list of run-level summaries. Uses its own `schema_version` (`"1.0.0"`).
 
 The `schema_version` documented on this page applies only to `profile_export_aiperf.json`. The other files evolve on their own cadence.
+
+### `outputs.json` schema
+
+`outputs.json` holds the generated response text for each request. It is written when `--export-outputs-json` is set, which `--export-level raw` implies (pass `--no-export-outputs-json` to opt out). With `--profile-export-prefix foo` the file is named `foo_outputs.json`.
+
+It carries its own `schema_version` (`OutputsJsonExporter.SCHEMA_VERSION`, currently `"1.1"`), independent of the one documented on this page.
+
+```json
+{
+  "schema_version": "1.1",
+  "data": [
+    {
+      "session_num": 0,
+      "conversation_id": "964a5c5e-9415-4a69-8c81-6ab51671ff39",
+      "turn_index": 0,
+      "x_request_id": "ebeeb5d1-2afa-4d58-bacf-2866e69d28e2",
+      "benchmark_phase": "profiling",
+      "request_start_ns": 1788226305237111762,
+      "request_end_ns": 1788226305315824596,
+      "metrics": {"input_sequence_length": 20, "output_token_count": 10},
+      "response_text": "tys field Thy youths proud livery so gazed"
+    }
+  ],
+  "warmup": []
+}
+```
+
+- **`data` is profiling-only.** Warmup responses live in the separate top-level `warmup` array, so consumers that aggregate over `data` never count warmup traffic. Both arrays are sorted by `(session_num, turn_index)`.
+- **`benchmark_phase`** is `profiling` or `warmup` and matches the array the entry sits in. Only a known-warmup phase is routed to `warmup`; an unrecognized phase stays in `data`.
+- **`response_text`** is the concatenated generated text. For models that emit a separate reasoning channel, reasoning and answer are concatenated. It is `null` when the response carried no content.
+- **`metrics`** holds an allowlisted subset in display units (`input_sequence_length`, `output_token_count`, `output_sequence_length`, `request_latency`, `time_to_first_token`, `inter_token_latency`). Streaming-only metrics are absent from non-streaming records.
+- Schema `1.1` added `warmup` and `benchmark_phase`; both are additive over `1.0`.
+- The exporter sorts fragments through temporary files beside the final artifact and replaces `outputs.json` only after the complete document is written. Working memory depends on the sorting chunk size, read/write buffers, and merge fan-in. Each merge input can retain a full record, so oversized responses can increase merge memory in proportion to the number of inputs. Failure or cancellation before final replacement preserves the source fragments and any previous `outputs.json`.
 
 ### Named phase artifacts
 
