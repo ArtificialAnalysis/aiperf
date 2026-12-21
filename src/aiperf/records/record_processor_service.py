@@ -465,21 +465,20 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
         start_time_ns = record.controller_timestamp_ns
         start_perf_ns = record.start_perf_ns
 
-        # A failed request ends when it failed, not at the last message it had received.
-        if record.has_error:
-            end_perf_ns = (
-                record.end_perf_ns or last_response_perf_ns or record.start_perf_ns
-            )
-        else:
-            end_perf_ns = (
-                last_response_perf_ns or record.end_perf_ns or record.start_perf_ns
-            )
+        end_perf_ns = (
+            last_response_perf_ns or record.end_perf_ns or record.start_perf_ns
+        )
 
         # Convert all timestamps from perf_ns to time_ns for the user
         request_end_ns = compute_time_ns(
             start_time_ns,
             start_perf_ns,
             end_perf_ns,
+        )
+        request_failed_ns = (
+            compute_time_ns(start_time_ns, start_perf_ns, record.end_perf_ns)
+            if record.has_error
+            else None
         )
         request_ack_ns = compute_time_ns(
             start_time_ns, start_perf_ns, record.recv_start_perf_ns
@@ -493,6 +492,7 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             request_start_ns=start_time_ns,
             request_ack_ns=request_ack_ns,
             request_end_ns=request_end_ns,
+            request_failed_ns=request_failed_ns,
             first_token_ns=compute_time_ns(
                 start_time_ns, start_perf_ns, first_token_perf_ns
             ),
@@ -737,6 +737,13 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
                 session_num=session_num,
                 request_start_ns=record.controller_timestamp_ns,
                 request_end_ns=record.controller_timestamp_ns,
+                request_failed_ns=compute_time_ns(
+                    record.controller_timestamp_ns,
+                    record.start_perf_ns,
+                    record.end_perf_ns,
+                )
+                if record.has_error
+                else None,
                 worker_id=message.service_id,
                 record_processor_id=self.service_id,
                 benchmark_phase=benchmark_phase,

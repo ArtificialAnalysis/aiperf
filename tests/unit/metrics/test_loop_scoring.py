@@ -86,7 +86,6 @@ def test_from_export_reads_what_the_checks_grade() -> None:
     exported = export_row(
         reply_end={"max_tokens": 64, "finish_reason": "length"},
         recorded_tokens={"input": 60, "output": 20},
-        context_overflow_skip=False,
     )
     exported["metrics"] |= {
         "request_latency": {"value": 1500.0, "unit": "ms"},
@@ -99,7 +98,7 @@ def test_from_export_reads_what_the_checks_grade() -> None:
     assert (read.recorded_input, read.recorded_output) == (60, 20)
     assert read.content_end_ns == round(11.5 * S)
     assert read.prompt_tokens == 61
-    assert read.replied and not read.context_overflow
+    assert read.replied
 
 
 def test_from_export_row_from_before_these_fields_were_recorded_has_none() -> None:
@@ -122,6 +121,23 @@ def test_from_export_failed_request_that_had_a_first_token_keeps_its_time() -> N
     )
 
     assert (failed.first_token_ns, failed.output_tokens) == (10 * S + 1, 0.0)
+
+
+def test_from_export_failed_request_waits_until_it_failed() -> None:
+    failed = RequestRow.from_export(
+        export_row(
+            error={"message": "timed out"},
+            metrics={},
+            request_end_ns=11 * S,
+            request_failed_ns=40 * S,
+        )
+    )
+
+    speed = pooled_speed([RequestRow.from_export(export_row()), failed])
+
+    assert failed.end_ns == 40 * S
+    # 2 s for the reply and 30 s for the request that timed out.
+    assert speed.slice_requests.waiting_s == approx(32.0)
 
 
 def test_from_export_metric_written_with_no_value_reads_as_missing() -> None:

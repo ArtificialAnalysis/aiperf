@@ -3,7 +3,7 @@
 name: "PR Install Instructions"
 
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - synchronize  # Triggers when new commits are pushed to the PR

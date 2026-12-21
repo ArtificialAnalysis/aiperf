@@ -55,7 +55,6 @@ class RequestRow:
     """Prompt tokens of the recorded request this one replays."""
     recorded_output: int | None = None
     """Output tokens of the recorded reply."""
-    context_overflow: bool = False
     request_id: str | None = None
     """The request's own id, which no two rows share."""
     conversation_id: str | None = None
@@ -69,6 +68,10 @@ class RequestRow:
             return None
         failed = row.get("error") is not None
         start_ns = metadata["request_start_ns"]
+        end_ns = metadata["request_end_ns"]
+        if failed:
+            # request_end_ns is a failed request's last response; files written before request_failed_ns lack it.
+            end_ns = metadata.get("request_failed_ns") or end_ns
         reply_end = metadata.get("reply_end") or {}
         recorded = metadata.get("recorded_tokens") or {}
 
@@ -90,7 +93,7 @@ class RequestRow:
             else metadata["lane"],
             measured=not metadata.get("outside_slice", False),
             start_ns=start_ns,
-            end_ns=max(metadata["request_end_ns"], start_ns),
+            end_ns=max(end_ns, start_ns),
             # A failed request's row holds no metrics: its first token, if it had one, is in its metadata.
             first_token_ns=metadata.get("first_token_ns")
             if failed
@@ -104,7 +107,6 @@ class RequestRow:
             finish_reason=reply_end.get("finish_reason"),
             recorded_input=recorded.get("input"),
             recorded_output=recorded.get("output"),
-            context_overflow=bool(metadata.get("context_overflow_skip")),
             request_id=metadata.get("x_request_id"),
             conversation_id=metadata.get("conversation_id"),
         )

@@ -12,7 +12,6 @@ from aiperf.common.models import (
     DatasetMetadata,
     TurnMetadata,
 )
-from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
 from aiperf.common.scenario.base import LoopRules
 from aiperf.credit.structs import Credit, TurnToSend
 from aiperf.dataset.dataset_samplers import SequentialSampler
@@ -25,10 +24,6 @@ HELD_START = LoopRules(
     burn_in_seconds=0,
     measure_after_first_replies=True,
     measure_wait_cap_seconds=1800,
-    # These tests feed their failures all at once: the time a stop needs is tested with the watch.
-    dead_server_stop=AGENTPERF_V2.loop.dead_server_stop.model_copy(
-        update={"min_failing_seconds": 0}
-    ),
     set_hours=(1,),
     longest_pass_seconds=4500,
 )
@@ -286,87 +281,6 @@ def make_return(turn_index: int = 1) -> Credit:
     )
 
 
-@pytest.mark.asyncio
-async def test_observe_credit_return_every_request_failing_stops_run_as_dead_server() -> (
-    None
-):
-    strategy = make_loop_strategy()
-
-    # One more than either rule needs at two lanes; returns after the stop are not counted.
-    for _ in range(21):
-        strategy.observe_credit_return(make_return(), failed=True)
-    await strategy._stop_task
-
-    strategy.credit_issuer.cancel_in_flight.assert_awaited_once()
-    assert strategy.loop_slice_times().run_stop.reason == "dead_server"
-
-
-@pytest.mark.asyncio
-async def test_observe_credit_return_stop_says_what_the_server_last_answered() -> None:
-    strategy = make_loop_strategy()
-
-    for _ in range(100):
-        strategy.observe_credit_return(
-            make_return(), failed=True, error="400: top_k must be 0 or more"
-        )
-
-    assert "The last error: 400: top_k must be 0 or more" in strategy.run_stop.detail
-    assert "taken to be dead" not in strategy.run_stop.detail
-
-
-@pytest.mark.asyncio
-async def test_observe_credit_return_failures_after_measuring_ended_stop_nothing() -> (
-    None
-):
-    # The hour was measured in full; what was in flight then fails as the server goes away.
-    strategy = make_loop_strategy()
-    strategy.measuring_started_wall_ns = 1_000
-    strategy._end_measuring("time")
-
-    for _ in range(100):
-        strategy.observe_credit_return(make_return(), failed=True)
-
-    assert strategy.run_stop is None
-    strategy.credit_issuer.stop_issuing.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_observe_credit_return_requests_cut_off_by_client_are_not_counted() -> (
-    None
-):
-    strategy = make_loop_strategy()
-
-    for _ in range(100):
-        strategy.observe_credit_return(make_return(), failed=True, cancelled=True)
-
-    strategy.credit_issuer.stop_issuing.assert_not_called()
-    assert strategy.run_stop is None
-
-
-@pytest.mark.asyncio
-async def test_observe_credit_return_credit_that_sent_no_request_is_not_counted() -> (
-    None
-):
-    strategy = make_loop_strategy()
-    never_sent = Credit(
-        id=0,
-        phase=CreditPhase.PROFILING,
-        conversation_id="session-0",
-        x_correlation_id="some-request",
-        turn_index=1,
-        num_turns=4,
-        issued_at_ns=0,
-        no_request=True,
-    )
-
-    for _ in range(10):
-        strategy.observe_credit_return(make_return(), failed=True)
-    strategy.observe_credit_return(never_sent, failed=False)
-
-    assert strategy._dead_server_watch.in_a_row == 10
-    assert len(strategy._dead_server_watch.span) == 10
-
-
 async def test_mark_outside_slice_stamps_sending_lane_on_measured_and_overrun_turns() -> (
     None
 ):
@@ -431,7 +345,7 @@ def test_loop_slice_times_every_slice_finished_ends_the_window_by_slices() -> No
 async def test_loop_slice_times_stopped_run_ends_the_window_by_stop() -> None:
     strategy = make_loop_strategy(lanes=2)
     strategy.measuring_started_wall_ns = 1_000
-    strategy.stop_run("dead_server", "The server stopped answering.")
+    strategy.stop_run("context_overflow", "The server refused a prompt as too long.")
     await strategy._stop_task
     # Lanes that retire afterwards do not move the end.
     strategy.lanes_scheduled_past.update({0, 1})
@@ -449,11 +363,11 @@ async def test_loop_slice_times_run_limit_ends_the_window_when_sending_stopped()
     strategy.measuring_started_wall_ns = 1_000
     strategy.lifecycle.is_sending_complete = True
     strategy.lifecycle.sending_complete_at_ns = 5_000
-    # While requests in flight finish, the last lanes retire and the server dies: neither moves the end.
+    # While requests in flight finish, the last lanes retire and the run is stopped: neither moves the end.
     strategy.lanes_scheduled_past.update({0, 1})
     strategy.finish_lane_if_done(0)
     strategy.finish_lane_if_done(1)
-    strategy.stop_run("dead_server", "The server stopped answering.")
+    strategy.stop_run("context_overflow", "The server refused a prompt as too long.")
     await strategy._stop_task
 
     times = strategy.loop_slice_times()
@@ -462,7 +376,7 @@ async def test_loop_slice_times_run_limit_ends_the_window_when_sending_stopped()
         "run_limit",
     )
     # The stop that came first in the code keeps its reason.
-    assert times.run_stop.reason == "dead_server"
+    assert times.run_stop.reason == "context_overflow"
 
 
 @pytest.mark.asyncio

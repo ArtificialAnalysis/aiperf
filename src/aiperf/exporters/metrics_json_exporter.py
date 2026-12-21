@@ -1,14 +1,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-import asyncio
 from collections.abc import Iterable
 from datetime import datetime
-from pathlib import Path
 
 import orjson
 
-import aiperf
 from aiperf.common.constants import NANOS_PER_SECOND
 from aiperf.common.exceptions import DataExporterDisabled
 from aiperf.common.finite import is_finite_value, scrub_non_finite
@@ -35,39 +32,10 @@ class MetricsJsonExporter(MetricsBaseExporter):
             )
         super().__init__(exporter_config, **kwargs)
         self._file_path = exporter_config.cfg.artifacts.profile_export_json_file
-        self._aiperf_git_commit: str | None = None
         self.trace_or_debug(
             lambda: f"Initializing MetricsJsonExporter with config: {exporter_config}",
             lambda: f"Initializing MetricsJsonExporter with file path: {self._file_path}",
         )
-
-    async def export(self) -> None:
-        """Side effects: runs git to read aiperf's source commit, then writes the file."""
-        # Only a git checkout that tracks aiperf itself has a commit for it, with
-        # -dirty when it has local edits; an installed wheel has none.
-        package_dir = Path(aiperf.__file__).parent
-        commands = [
-            ["git", "ls-files", "--error-unmatch", "__init__.py"],
-            ["git", "describe", "--always", "--dirty", "--abbrev=40", "--exclude=*"],
-        ]
-        stdout = b""
-        try:
-            for command in commands:
-                process = await asyncio.create_subprocess_exec(
-                    *command,
-                    cwd=package_dir,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL,
-                )
-                stdout, _ = await asyncio.wait_for(process.communicate(), timeout=10)
-                if process.returncode != 0:
-                    break
-            else:
-                self._aiperf_git_commit = stdout.decode().strip()
-        # NotImplementedError: the event loop aiperf uses on Windows cannot start a subprocess.
-        except (OSError, TimeoutError, NotImplementedError):
-            self._aiperf_git_commit = None
-        await super().export()
 
     def get_export_info(self) -> FileExportInfo:
         return FileExportInfo(
@@ -127,8 +95,6 @@ class MetricsJsonExporter(MetricsBaseExporter):
         )
         if dataset is not None:
             run_metadata["dataset"] = dataset
-        if self._aiperf_git_commit is not None:
-            run_metadata["aiperf_git_commit"] = self._aiperf_git_commit
 
         # ProfileResults.context_overflow_count is the AGENTIC_REPLAY skip-path
         # side channel only (not in error_request_count / ContextOverflowCountMetric).
