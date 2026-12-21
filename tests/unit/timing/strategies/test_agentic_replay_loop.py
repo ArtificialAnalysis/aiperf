@@ -15,6 +15,7 @@ from aiperf.common.models import (
 from aiperf.common.scenario.base import LoopRules
 from aiperf.credit.structs import Credit, TurnToSend
 from aiperf.dataset.dataset_samplers import SequentialSampler
+from aiperf.metrics.loop_scoring import window_throughput
 from aiperf.plugin.enums import DatasetSamplingStrategy
 from aiperf.timing.strategies.agentic_replay import AgenticReplayStrategy
 from aiperf.timing.trajectory_source import TrajectorySource
@@ -426,6 +427,28 @@ def test_loop_slice_times_read_before_sending_is_over_ends_nothing() -> None:
     at_the_end = strategy.loop_slice_times()
     assert at_the_end.loop_run.window.ended_by == "slices"
     assert at_the_end.run_stop is None
+
+
+def test_idle_skip_made_as_measuring_ends_is_outside_the_window_on_a_clock_that_has_not_ticked() -> (
+    None
+):
+    strategy = make_loop_strategy(lanes=1)
+    strategy.lifecycle.now_ns.side_effect = None
+    strategy.lifecycle.now_ns.return_value = 1_200_000_000_000
+    strategy._system_idle_gap_cap_seconds = 0.0
+    strategy.scheduler.running_count = 0
+    strategy.scheduler.cap_pending_delay.return_value = 60.0
+    strategy.measuring_started_wall_ns = 1_000
+    # The last measured reply returns: its lane retires, which ends measuring, and with nothing in flight the
+    # next pause is skipped, in the same instant.
+    strategy.lanes_scheduled_past.add(0)
+    strategy.finish_lane_if_done(0)
+    strategy.enforce_system_idle_cap(0)
+
+    loop_run = strategy.loop_slice_times().loop_run
+
+    assert loop_run.idle_skips[0][0] > loop_run.window.end_ns
+    assert window_throughput([], loop_run).idle_skipped_s == 0
 
 
 def idle_strategy(pause_after_failure_seconds: float = 1.0) -> AgenticReplayStrategy:
