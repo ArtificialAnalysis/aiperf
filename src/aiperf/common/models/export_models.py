@@ -13,6 +13,7 @@ from aiperf.common.models.base_models import AIPerfBaseModel
 from aiperf.common.models.branch_stats import BranchStats
 from aiperf.common.models.error_models import ErrorDetailsCount
 from aiperf.common.models.loop_slice_times import LoopRun
+from aiperf.common.models.pooled_speed_models import PooledSpeed, WindowThroughput
 from aiperf.common.models.run_check_models import (
     RunCheck,
     RunDiagnostics,
@@ -399,6 +400,16 @@ class JsonExportData(AIPerfBaseModel):
         default=None,
         description="For a loop scenario, the run's lanes, measuring window and idle skips: what its figures need "
         "besides the per-request records.",
+    )
+    pooled_speed: PooledSpeed | None = Field(
+        default=None,
+        description="For a loop scenario, pooled speed: total output tokens divided by the total time users spent "
+        "waiting on the model, time to first token included. Given with each lane's share.",
+    )
+    window_throughput: WindowThroughput | None = Field(
+        default=None,
+        description="For a loop scenario, the server's rate over the measuring window on all traffic: input and "
+        "output tokens per second. None when measuring never started.",
     )
     run_diagnostics: RunDiagnostics | None = Field(
         default=None,

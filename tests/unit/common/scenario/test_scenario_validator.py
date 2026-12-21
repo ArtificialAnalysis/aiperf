@@ -652,3 +652,16 @@ def test_random_seed_auto_filled_through_resolver_chain() -> None:
     assert run.random_seed is None
     build_default_resolver_chain().resolve_all(run)
     assert run.random_seed is not None
+
+
+def test_apply_scenario_export_level_that_writes_no_per_request_file_is_refused() -> (
+    None
+):
+    run = _build_run(
+        scenario="agentperf-v2",
+        dataset={"name": "main", "type": "file", "path": "own.dag.jsonl", "format": "dag_jsonl"},
+    )  # fmt: skip
+    run.cfg.artifacts.records = False
+
+    with pytest.raises(ScenarioLockError, match="--export-level"):
+        apply_scenario(run)
