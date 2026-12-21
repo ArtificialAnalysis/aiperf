@@ -127,7 +127,7 @@ class MetricRecordProcessor(BaseMetricsProcessor):
             except Exception as e:
                 self.warning(f"Error parsing record for metric '{tag}': {e!r}")
 
-        # Keep what a reply that reached max_tokens was writing, for the run checks.
+        # Keep what a reply that reached max_tokens was writing, for the capped replies export.
         capped_reply = None
         try:
             capped_reply = self._capped_reply(record, record_metrics, metadata)

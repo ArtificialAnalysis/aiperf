@@ -16,7 +16,6 @@ from aiperf.common.models.loop_slice_times import LoopRun
 from aiperf.common.models.pooled_speed_models import PooledSpeed, WindowThroughput
 from aiperf.common.models.run_check_models import (
     RunCheck,
-    RunDiagnostics,
     RunStop,
 )
 from aiperf.config.config import BenchmarkConfig
@@ -410,10 +409,4 @@ class JsonExportData(AIPerfBaseModel):
         default=None,
         description="For a loop scenario, the server's rate over the measuring window on all traffic: input and "
         "output tokens per second. None when measuring never started.",
-    )
-    run_diagnostics: RunDiagnostics | None = Field(
-        default=None,
-        description="Figures behind the run checks: reply lengths against the "
-        "recording and how capped replies were cut off. Present only for scenarios "
-        "that run checks.",
     )

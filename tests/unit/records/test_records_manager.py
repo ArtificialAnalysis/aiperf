@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import orjson
 import pytest
-from pytest import param
 
 from aiperf.common.accumulator_protocols import ExportContext
 from aiperf.common.control_structs import Command
@@ -45,64 +44,16 @@ from aiperf.credit.messages import (
 from aiperf.metrics.accumulator import MetricsAccumulator
 from aiperf.metrics.accumulator_models import AccumulatorMetricsSummary
 from aiperf.metrics.cache_reporting_hint import CACHE_REPORTING_HINT
-from aiperf.plugin.enums import (
-    AccumulatorType,
-    StreamExporterType,
-    TimingMode,
-    UIType,
-)
+from aiperf.plugin.enums import AccumulatorType, TimingMode, UIType
 from aiperf.records import records_manager as records_manager_module
 from aiperf.records import records_manager_processing
 from aiperf.records.error_tracker import ErrorTracker
-from aiperf.records.records_manager import (
-    ErrorTrackingState,
-    RecordsManager,
-    overflow_record_writer,
-    processed_line,
-)
+from aiperf.records.records_manager import ErrorTrackingState, RecordsManager
 from aiperf.records.records_manager_processing import LoadedAnalyzer
 from aiperf.records.records_tracker import RecordsTracker
 from aiperf.timing.config import CreditPhaseConfig
 
 # Helper functions
-
-
-@pytest.mark.parametrize(
-    "scenario, expects_writer",
-    [
-        param("agentperf-v2", True, id="loop-scenario"),
-        param("inferencex-agentx-mvp", False, id="scenario-without-a-loop"),
-        param(None, False, id="no-scenario"),
-    ],
-)  # fmt: skip
-def test_overflow_record_writer_is_request_file_writer_only_for_loop_scenarios(
-    scenario: str | None, expects_writer: bool
-) -> None:
-    writer = MagicMock()
-
-    selected = overflow_record_writer(
-        scenario, {StreamExporterType.RECORD_EXPORT: writer}
-    )
-
-    assert (selected is writer) is expects_writer
-
-
-def test_processed_line_names_requests_refused_for_length_apart_from_valid_ones() -> (
-    None
-):
-    line = processed_line(100, 25, 3, 103)
-
-    assert line == (
-        "Processed 75 valid requests, 25 refused as too long for the context, and 3 errors (103 total)."
-    )
-
-
-def test_processed_line_run_with_no_refusal_reads_as_before() -> None:
-    assert processed_line(100, 0, 3, 103) == "Processed 100 valid requests and 3 errors (103 total)."  # fmt: skip
-
-
-def test_overflow_record_writer_loop_scenario_without_request_file_is_none() -> None:
-    assert overflow_record_writer("agentperf-v2", {}) is None
 
 
 def test_orphan_phase_tracker_does_not_block_aggregate_completion() -> None:
@@ -379,7 +330,6 @@ class TestRecordsManagerMetricRecordDispatchErrors:
             CreditPhase.WARMUP: 0,
             CreditPhase.PROFILING: 0,
         }
-        manager._overflow_record_writer = None
         return manager
 
     def _records_message(self) -> RecordsMessage:
@@ -552,89 +502,6 @@ class TestRecordsManagerMetricRecordDispatchErrors:
 
         assert results is not None
         assert all(r.tag != "context_overflow_count" for r in results)
-
-    @pytest.mark.asyncio
-    async def test_context_overflow_skip_loop_scenario_writes_record_to_request_file(
-        self,
-    ) -> None:
-        manager = self._make_manager()
-        manager._dispatch_record = AsyncMock(return_value=[])
-        manager._overflow_record_writer = MagicMock(process_record=AsyncMock())
-        record = create_metric_record_data(1_000, 2_000)
-        record.metadata.context_overflow_skip = True
-        message = RecordsMessage(
-            service_id="rp",
-            metadata=record.metadata,
-            records=[record],
-            error=ErrorDetails(code=400, type="ContextOverflow", message="overflow"),
-        )
-
-        await manager._on_records(message)
-
-        manager._overflow_record_writer.process_record.assert_awaited_once_with(record)
-        manager._dispatch_record.assert_not_called()
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "failure",
-        [
-            param(RuntimeError("disk full"), id="write-error"),
-            param(asyncio.CancelledError(), id="writer-cancelled"),
-        ],
-    )  # fmt: skip
-    async def test_context_overflow_skip_failed_write_still_counts_the_request(
-        self, failure: BaseException
-    ) -> None:
-        manager = self._make_manager()
-        manager._overflow_record_writer = MagicMock(
-            process_record=AsyncMock(side_effect=failure)
-        )
-        record = create_metric_record_data(1_000, 2_000)
-        record.metadata.context_overflow_skip = True
-        message = RecordsMessage(
-            service_id="rp", metadata=record.metadata, records=[record]
-        )
-
-        await manager._on_records(message)
-
-        manager._records_tracker.update_from_request.assert_called_once_with(
-            message.metadata, None
-        )
-
-    @pytest.mark.asyncio
-    async def test_context_overflow_skip_still_being_written_is_in_neither_count(
-        self,
-    ) -> None:
-        # The closing line takes the refused from the successes, so one must never run ahead of the other.
-        manager = self._make_manager()
-        writing, written = asyncio.Event(), asyncio.Event()
-
-        async def slow_write(_record: object) -> None:
-            writing.set()
-            await written.wait()
-
-        manager._overflow_record_writer = MagicMock(process_record=slow_write)
-        record = create_metric_record_data(1_000, 2_000)
-        record.metadata.context_overflow_skip = True
-        message = RecordsMessage(
-            service_id="rp", metadata=record.metadata, records=[record]
-        )
-
-        handling = asyncio.create_task(manager._on_records(message))
-        await writing.wait()
-        refused_while_writing = manager._skipped_context_overflow_counts_by_phase[
-            CreditPhase.PROFILING
-        ]
-        counted_while_writing = manager._records_tracker.update_from_request.call_count
-        written.set()
-        await handling
-
-        assert (refused_while_writing, counted_while_writing) == (0, 0)
-        assert (
-            manager._skipped_context_overflow_counts_by_phase[CreditPhase.PROFILING]
-            == 1
-        )
-        assert manager._records_tracker.update_from_request.call_count == 1
 
     @pytest.mark.asyncio
     async def test_warmup_summary_surfaces_overflow_when_all_requests_skipped(

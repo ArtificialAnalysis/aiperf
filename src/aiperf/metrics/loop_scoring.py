@@ -55,7 +55,6 @@ class RequestRow:
     """Prompt tokens of the recorded request this one replays."""
     recorded_output: int | None = None
     """Output tokens of the recorded reply."""
-    context_overflow: bool = False
     request_id: str | None = None
     """The request's own id, which no two rows share."""
     conversation_id: str | None = None
@@ -108,7 +107,6 @@ class RequestRow:
             finish_reason=reply_end.get("finish_reason"),
             recorded_input=recorded.get("input"),
             recorded_output=recorded.get("output"),
-            context_overflow=bool(metadata.get("context_overflow_skip")),
             request_id=metadata.get("x_request_id"),
             conversation_id=metadata.get("conversation_id"),
         )

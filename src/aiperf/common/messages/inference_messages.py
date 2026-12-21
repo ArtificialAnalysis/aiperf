@@ -59,7 +59,7 @@ class MetricRecordsData(RecordData):
     capped_reply: CappedReply | None = Field(
         default=None,
         description="Set when the reply reached max_tokens in a scenario that runs "
-        "checks, so the records manager can export and count capped replies.",
+        "checks, so the records manager can export capped replies.",
     )
 
     @field_validator("trace_data", mode="before")
