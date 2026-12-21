@@ -45,8 +45,11 @@ def test_changed_settings_gives_the_scenarios_start_limit_as_the_one_that_was_re
     from aiperf.common.scenario.registry import SCENARIOS
 
     monkeypatch.setenv("AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS", "5400")
+    scenario = SCENARIOS["agentperf-v2"]
+    environment = _Environment()
 
-    changed = changed_settings(_Environment(), SCENARIOS["agentperf-v2"])
+    with environment.defaults(scenario.environment_defaults):
+        changed = changed_settings(environment, scenario)
 
     assert changed == {
         "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS": {"value": 5400.0, "default": 1800}
@@ -59,8 +62,38 @@ def test_changed_settings_leaves_out_a_start_limit_set_to_the_scenarios_own(
     from aiperf.common.scenario.registry import SCENARIOS
 
     monkeypatch.setenv("AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS", "1800")
+    scenario = SCENARIOS["agentperf-v2"]
+    environment = _Environment()
 
-    assert changed_settings(_Environment(), SCENARIOS["agentperf-v2"]) == {}
+    with environment.defaults(scenario.environment_defaults):
+        assert changed_settings(environment, scenario) == {}
+
+
+def test_changed_settings_leaves_out_a_setting_the_scenario_sets(
+    no_aiperf_settings: None,
+) -> None:
+    from aiperf.common.scenario.registry import SCENARIOS
+
+    scenario = SCENARIOS["agentperf-v2"]
+    environment = _Environment()
+
+    with environment.defaults(scenario.environment_defaults):
+        assert changed_settings(environment, scenario) == {}
+
+
+def test_changed_settings_gives_the_scenarios_value_as_the_default_of_a_setting_it_sets(
+    no_aiperf_settings: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aiperf.common.scenario.registry import SCENARIOS
+
+    scenario = SCENARIOS["agentperf-v2"]
+    monkeypatch.setenv("AIPERF_RECORD_PROGRESS_STALL_TIMEOUT", "600")
+    environment = _Environment()
+
+    with environment.defaults(scenario.environment_defaults):
+        assert changed_settings(environment, scenario) == {
+            "AIPERF_RECORD_PROGRESS_STALL_TIMEOUT": {"value": 600.0, "default": 0}
+        }
 
 
 def test_changed_settings_leaves_out_a_setting_set_to_its_default(

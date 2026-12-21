@@ -28,7 +28,8 @@ def changed_settings(
     """Every setting whose value is not its default, by the name of its environment variable.
 
     The limit on the start has no default of its own: it replaces the scenario's, so the scenario's is given as
-    its default. Without that a run that tripled the limit would read as one that brought a limit in.
+    its default. Without that a run that tripled the limit would read as one that brought a limit in. A setting the
+    scenario sets has the scenario's value as its default, so a run that leaves it alone changed nothing.
 
     A run reads these from the environment and its command does not show them, so its results name them. The
     default is the value the setting has with nothing set, after its validators: one of them may set it by the
@@ -48,6 +49,7 @@ def changed_settings(
                     "value": _shown(name, value),
                     "default": _shown(name, default),
                 }
+    _against_scenario_defaults(changed, environment, scenario)
     loop = getattr(scenario, "loop", None)
     for name, rule in _REPLACES_THE_SCENARIOS.items():
         if name not in changed or loop is None:
@@ -57,6 +59,26 @@ def changed_settings(
         else:
             changed[name]["default"] = getattr(loop, rule)
     return dict(sorted(changed.items()))
+
+
+def _against_scenario_defaults(
+    changed: dict[str, dict[str, Any]], environment: BaseSettings, scenario: Any
+) -> None:
+    """Give each setting the scenario sets the scenario's value as its default, in ``changed``."""
+    for group, values in (
+        getattr(scenario, "environment_defaults", None) or {}
+    ).items():
+        settings = getattr(environment, group)
+        prefix = settings.model_config.get("env_prefix") or ""
+        for name, scenario_default in values.items():
+            value = getattr(settings, name)
+            if value == scenario_default:
+                changed.pop(prefix + name, None)
+            else:
+                changed[prefix + name] = {
+                    "value": _shown(name, value),
+                    "default": _shown(name, scenario_default),
+                }
 
 
 def _with_nothing_set(settings: type[BaseSettings]) -> BaseSettings:
