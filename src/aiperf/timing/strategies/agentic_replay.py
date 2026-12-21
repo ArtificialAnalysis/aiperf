@@ -78,7 +78,6 @@ from aiperf.common.scenario.base import TrajectoryWarmupFailedError
 from aiperf.common.scenario.context_overflow import is_context_overflow_response
 from aiperf.credit.structs import TurnToSend
 from aiperf.timing.conversation_source import SampledSession
-from aiperf.timing.dead_server_watch import DeadServerWatch
 from aiperf.timing.replay_dependencies import ReplayResumeBoundary
 from aiperf.timing.trajectory_source import (
     ConversationState,
@@ -237,16 +236,10 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.measured_in_flight: dict[int, int] = {}
         self.lanes_scheduled_past: set[int] = set()
         self.late_measured_turns = 0
-        self._dead_server_watch: DeadServerWatch | None = None
         self._stop_on_length_refusal = False
         self._is_loop = getattr(conversation_source, "is_loop", False) is True
         if self._is_loop and config.phase == CreditPhase.PROFILING:
             self._lanes_in_slice = set(range(len(conversation_source.trajectories)))
-            if conversation_source.loop_rules.dead_server_stop is not None:
-                self._dead_server_watch = DeadServerWatch(
-                    conversation_source.loop_rules.dead_server_stop,
-                    users=len(conversation_source.trajectories),
-                )
             self._stop_on_length_refusal = (
                 conversation_source.loop_rules.stop_on_length_refusal
             )
@@ -1096,22 +1089,6 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         if credit.lane is not None:
             self._lane_failed_at[credit.lane] = self._last_failure_at
 
-    def _note_server_outcome(self, failed: bool, error: str | None) -> None:
-        """Stop the run once failed requests show the server is dead."""
-        # Once measuring has ended, what is still in flight only finishes: a stop then would add nothing but a
-        # misleading reason.
-        if (
-            self._dead_server_watch is None
-            or self.run_stop is not None
-            or self.measuring_ended is not None
-        ):
-            return
-        seen = self._dead_server_watch.observe(failed, time.monotonic())
-        if seen is not None:
-            # The count cannot tell a dead server from one that refuses every request: the error can.
-            last = f" The last error: {error}" if error else ""
-            self.stop_run("dead_server", f"Loop: {seen}; ending the run.{last}")
-
     def observe_credit_return(
         self,
         credit: Credit,
@@ -1122,8 +1099,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
     ) -> None:
         """Track the next live turn for the warmup-to-profile handoff, and each lane's first reply of the phase.
         A failed first request lets the lane's requests through the hold until its next root request is sent.
-        Stops the run at a request the server refuses as too long, where the loop's rules ask for that, and once
-        failed requests show the server is dead."""
+        Stops the run at a request the server refuses as too long, where the loop's rules ask for that."""
         self.credit_issuer.replay_gate.complete(credit)
         # A server that cannot take the dataset's prompts is not allowed, so the first refusal ends the run.
         if (
@@ -1137,9 +1113,6 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                 f"Loop: the server refused a request of lane {credit.lane} as too long for its context; ending the "
                 f"run. The server said: {error[:200]}",
             )
-        # A request the client cut off, or never sent, says nothing about the server.
-        if not cancelled and not credit.no_request:
-            self._note_server_outcome(failed, error)
         first_request = (credit.x_correlation_id, credit.turn_index)
         # After a stop, no first request is retried.
         if first_request in self.first_requests_out and self.run_stop is None:
