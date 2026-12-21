@@ -15,11 +15,15 @@ from aiperf.common.models import (
     DatasetMetadata,
     TurnMetadata,
 )
+from aiperf.credit.callback_handler import CreditCallbackHandler
+from aiperf.credit.messages import CreditReturn
+from aiperf.credit.structs import Credit
 from aiperf.plugin.enums import DatasetSamplingStrategy
 from aiperf.timing.branch_orchestrator import BranchOrchestrator
 from aiperf.timing.concurrency import ConcurrencyManager
 from aiperf.timing.conversation_source import SampledSession
 from aiperf.timing.session_tree import SessionTreeRegistry
+from aiperf.timing.trajectory_source import ConversationState
 
 PROFILING = CreditPhase.PROFILING
 
@@ -131,6 +135,102 @@ async def test_background_subagent_outliving_root_holds_slot_until_drain():
     assert registry.open_count(PROFILING) == 0
     assert drained == [("root-corr", PROFILING)]
     assert orch.has_pending_branch_work() is False
+
+
+@pytest.mark.asyncio
+async def test_subagent_launched_by_a_subagents_last_turn_holds_slot_until_it_ends():
+    """The root has already finished, so the first subagent is all that keeps the tree open when its last turn
+    launches the second one."""
+    first = ConversationMetadata(
+        conversation_id="first",
+        turns=[TurnMetadata(branch_ids=["launch"])],
+        branches=[
+            ConversationBranchInfo(
+                branch_id="launch",
+                child_conversation_ids=["second"],
+                mode=ConversationBranchMode.SPAWN,
+            )
+        ],
+        is_root=False,
+        agent_depth=1,
+    )
+    second = ConversationMetadata(
+        conversation_id="second", turns=[TurnMetadata()], is_root=False, agent_depth=2
+    )
+    source = MagicMock()
+    source.dataset_metadata = DatasetMetadata(
+        conversations=[first, second],
+        sampling_strategy=DatasetSamplingStrategy.SEQUENTIAL,
+    )
+    source.get_metadata.side_effect = {"first": first, "second": second}.__getitem__
+    source.start_branch_child.side_effect = lambda **kwargs: SampledSession(
+        conversation_id="second",
+        metadata=second,
+        x_correlation_id="second-corr",
+        agent_depth=2,
+        parent_correlation_id="first-corr",
+        root_correlation_id="root-corr",
+        branch_mode=ConversationBranchMode.SPAWN,
+    )
+    issuer = MagicMock(dispatch_first_turn=AsyncMock(return_value=True))
+    cm = ConcurrencyManager()
+    cm.configure_for_phase(PROFILING, concurrency=1, prefill_concurrency=None)
+    registry = SessionTreeRegistry(cm)
+    drained: list[str] = []
+    registry.set_drain_callback(lambda root, phase: drained.append(root))
+    orch = BranchOrchestrator(
+        conversation_source=source,
+        credit_issuer=issuer,
+        session_tree_registry=registry,
+    )
+    orch.seed_snapshot(
+        (
+            ConversationState(
+                conversation_id="first",
+                x_correlation_id="first-corr",
+                next_turn_index=0,
+                agent_depth=1,
+                parent_correlation_id="root-corr",
+                root_correlation_id="root-corr",
+                branch_mode=ConversationBranchMode.SPAWN,
+            ),
+        )
+    )
+    assert await cm.acquire_session_slot(PROFILING, lambda: True) is True
+    registry.open_tree("root-corr", PROFILING, root_pending=False)
+    handler = CreditCallbackHandler(
+        cm, branch_orchestrator=orch, session_tree_registry=registry
+    )
+    handler.register_phase(
+        phase=PROFILING,
+        progress=MagicMock(increment_returned=MagicMock(return_value=False)),
+        lifecycle=MagicMock(is_complete=False),
+        stop_checker=MagicMock(),
+        strategy=MagicMock(handle_credit_return=AsyncMock()),
+    )
+
+    def last_turn(conversation_id: str, depth: int) -> CreditReturn:
+        credit = Credit(
+            id=depth,
+            phase=PROFILING,
+            conversation_id=conversation_id,
+            x_correlation_id=f"{conversation_id}-corr",
+            turn_index=0,
+            num_turns=1,
+            issued_at_ns=1,
+            agent_depth=depth,
+            root_correlation_id="root-corr",
+        )
+        return CreditReturn(credit=credit, first_token_sent=True)
+
+    await handler.on_credit_return("worker", last_turn("first", 1))
+    issuer.dispatch_first_turn.assert_awaited_once()
+    assert drained == []
+    assert _held(cm) == 1
+
+    await handler.on_credit_return("worker", last_turn("second", 2))
+    assert drained == ["root-corr"]
+    assert _held(cm) == 0
 
 
 @pytest.mark.asyncio

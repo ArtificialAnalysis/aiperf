@@ -526,6 +526,20 @@ class CreditCallbackHandler:
         # worker's transport/server error path. We treat any non-None value or
         # observe_exc as an error signal; cancellation is tracked separately via
         # credit_return.cancelled and is NOT treated as a child error.
+        # A child's final turn can spawn children of its own, which intercept adds to the tree only after this child
+        # leaves it. Hold the tree open until then, or the lane starts its next session beside them.
+        holds_tree = (
+            credit.is_final_turn
+            and credit.agent_depth > 0
+            and orchestrator is not None
+            and observe_exc is None
+            and self._tree_registry_engaged(credit)
+            and bool(orchestrator.get_branch_ids(credit))
+        )
+        if holds_tree:
+            self._session_tree_registry.register_descendants(
+                credit.effective_root_correlation_id
+            )
         if credit.is_final_turn and credit.agent_depth > 0 and orchestrator is not None:
             try:
                 if credit_return.error is not None or observe_exc is not None:
@@ -579,6 +593,10 @@ class CreditCallbackHandler:
         # error on a gated root would otherwise skip ``record_warmup_failure``.
         if orchestrator is not None and not overflow_terminal:
             intercepted = await orchestrator.intercept(credit)
+            if holds_tree:
+                self._session_tree_registry.on_descendant_done(
+                    credit.effective_root_correlation_id
+                )
             if intercepted:
                 await self._handle_warmup_failure(credit, credit_return, handler, phase)
                 self._finish_return_processing(key, handler, phase)
