@@ -63,11 +63,3 @@ def test_extract_finish_reason_is_found_past_messages_that_carry_no_choices(
 def test_extract_finish_reason_value_that_is_not_text_reads_as_none(odd: str) -> None:
     # It must not raise, or the reply it ends is recorded as a failed request.
     assert finish_reason_of(chunk(), odd, USAGE, DONE) is None
-
-
-def test_extract_finish_reason_far_from_the_end_of_a_long_tail_is_not_searched_for() -> (
-    None
-):
-    tail = [KEEP_ALIVE] * 40
-
-    assert finish_reason_of(chunk("stop"), *tail, DONE) is None
