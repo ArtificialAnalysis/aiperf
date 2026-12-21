@@ -42,8 +42,20 @@ class LoopRules(AIPerfBaseModel):
         default=None,
         gt=0,
         description="When set, the longest wall time from the phase's first request to wait for the first replies. Past "
-        "it, the run ends as failed, not settled. AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS overrides it; none waits as "
-        "long as it takes.",
+        "it, the run is stopped and written as an invalid submission. AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS overrides "
+        "it; none waits as long as it takes.",
+    )
+    pause_after_failure_seconds: float = Field(
+        default=0,
+        ge=0,
+        description="After a failed request, that user's next request waits at least this long, and a skip of idle "
+        "time leaves at least this much of the pause. With no pause, a server that fails every request at once is "
+        "sent the rest of the loop at once.",
+    )
+    stop_on_length_refusal: bool = Field(
+        default=False,
+        description="When true, the first request the server refuses as too long for its context stops the run, as "
+        "an invalid submission.",
     )
     set_hours: tuple[PositiveFloat, ...] = Field(
         description="Loop lengths, in hours, of the nested sets low concurrencies use."

@@ -81,3 +81,10 @@ class CappedReplyRow(CappedReply):
     finish_reason: str | None = Field(
         default=None, description="Why the server stopped the reply."
     )
+
+
+class RunStop(AIPerfBaseModel):
+    """Why a run was stopped before its end. A stopped run is an invalid submission."""
+
+    reason: str = Field(description="Reason code, e.g. 'first_reply_cap'.")
+    detail: str = Field(description="What happened, with the counts behind it.")

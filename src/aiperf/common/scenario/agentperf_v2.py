@@ -18,13 +18,16 @@ AGENTPERF_V2 = ScenarioSpec(
     default_trajectory_start_max_ratio=1.0,
     require_cache_bust=CacheBustTarget.FIRST_TURN_PREFIX,
     run_checks=True,
-    system_idle_gap_cap_seconds=0.0,
+    system_idle_gap_cap_seconds=0.1,
     loop=LoopRules(
         burn_in_seconds=0,
         measure_after_first_replies=True,
         measure_for_seconds=3600,
         measure_for_from_users=16,
         measure_wait_cap_seconds=1800,
+        pause_after_failure_seconds=1,
+        # A server that cannot take the dataset's prompts is not allowed.
+        stop_on_length_refusal=True,
         set_hours=(16, 32, 64),
         longest_pass_seconds=4500,
     ),

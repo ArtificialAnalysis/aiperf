@@ -128,7 +128,7 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
 - Rates, such as output tokens per second, divide by the average wall time over which a user was measured, because slices
   overlap without lining up exactly. For a user that finished its slice, that is the time from its first measured request
   to its last reply, plus the parts of the pauses at either end that lie inside the slice (pauses replay in real time),
-  plus any idle time skipped in between. The scenario skips any time when no request is in flight or ready. For a user
+  plus any idle time skipped in between. When no request is in flight or ready, the scenario skips the time after the first 0.1 seconds. For a user
   still in its slice when measuring stopped, it is the time from the start of measuring to the stop, or to its last reply
   if that came later.
 - `measuring_start_s` in `profile_export_aiperf.json` is the time from the run's first request to the start of
