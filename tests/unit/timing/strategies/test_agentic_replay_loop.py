@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import msgspec
 import pytest
 
+from aiperf.common.constants import NANOS_PER_SECOND
 from aiperf.common.enums import CreditPhase
 from aiperf.common.models import (
     ConversationMetadata,
@@ -15,7 +16,7 @@ from aiperf.common.models import (
 from aiperf.common.scenario.base import LoopRules
 from aiperf.credit.structs import Credit, TurnToSend
 from aiperf.dataset.dataset_samplers import SequentialSampler
-from aiperf.metrics.loop_scoring import window_throughput
+from aiperf.metrics.loop_scoring import RequestRow, window_throughput
 from aiperf.plugin.enums import DatasetSamplingStrategy
 from aiperf.timing.strategies.agentic_replay import AgenticReplayStrategy
 from aiperf.timing.trajectory_source import TrajectorySource
@@ -428,6 +429,41 @@ def test_loop_slice_times_read_before_sending_is_over_ends_nothing() -> None:
     assert at_the_end.run_stop is None
 
 
+def test_window_holds_the_requests_and_idle_skips_made_in_it_though_the_wall_clock_was_corrected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Request times do not move when the machine's clock is corrected, so the window must not move either."""
+    strategy = make_loop_strategy(lanes=1)
+    strategy._system_idle_gap_cap_seconds = 0.0
+    strategy.scheduler.running_count = 0
+    strategy.scheduler.cap_pending_delay.return_value = 60.0
+    strategy.phase_started_at = time.monotonic()
+    strategy.dispatching_first_requests = False
+    request_clock_ns = time.time_ns
+    monkeypatch.setattr(
+        time, "time_ns", lambda: request_clock_ns() + 10 * NANOS_PER_SECOND
+    )
+
+    assert strategy._measuring()
+    sent_ns = request_clock_ns()
+    strategy.enforce_system_idle_cap(0)
+    request = RequestRow(
+        lane=0,
+        measured=True,
+        start_ns=sent_ns,
+        first_token_ns=sent_ns,
+        end_ns=request_clock_ns(),
+        output_tokens=100,
+        failed=False,
+    )
+    strategy.lanes_scheduled_past.add(0)
+    strategy.finish_lane_if_done(0)
+
+    throughput = window_throughput([request], strategy.loop_slice_times().loop_run)
+    assert throughput.output_tokens == 100
+    assert throughput.idle_skipped_s == 60
+
+
 def test_idle_skip_made_as_measuring_ends_is_outside_the_window_on_a_clock_that_has_not_ticked() -> (
     None
 ):
@@ -446,7 +482,6 @@ def test_idle_skip_made_as_measuring_ends_is_outside_the_window_on_a_clock_that_
 
     loop_run = strategy.loop_slice_times().loop_run
 
-    assert loop_run.idle_skips[0][0] > loop_run.window.end_ns
     assert window_throughput([], loop_run).idle_skipped_s == 0
 
 

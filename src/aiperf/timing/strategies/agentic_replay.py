@@ -690,7 +690,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             return
         self._system_idle_jump_count += 1
         self._system_idle_seconds_skipped += shifted
-        wall_ns = time.time_ns()
+        wall_ns = self.lifecycle.now_ns()
         self._idle_skips.append((wall_ns, shifted))
         self.info(f"Idle skip: {shifted:.3f} s at wall {wall_ns} ns")
 
@@ -1160,7 +1160,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         if self.measuring_ended is not None or self.lifecycle.is_sending_complete:
             return False
         self.measuring_started_at = time.monotonic()
-        self.measuring_started_wall_ns = time.time_ns()
+        self.measuring_started_wall_ns = self.lifecycle.now_ns()
         rules = self.conversation_source.loop_rules
         users = len(self.conversation_source.trajectories)
         if rules.measure_for_seconds is None:
@@ -1186,7 +1186,10 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         and count."""
         if self.lifecycle.is_sending_complete:
             return
-        self.measured_window_ns = (self.measuring_started_wall_ns, time.time_ns())
+        self.measured_window_ns = (
+            self.measuring_started_wall_ns,
+            self.lifecycle.now_ns(),
+        )
         self._end_measuring("time", at_ns=self.measured_window_ns[1])
         self.lanes_measured_to_stop = sorted(self._lanes_in_slice)
         self.info(
@@ -1238,7 +1241,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             return
         if self.lifecycle.is_sending_complete:
             ended_by, at_ns = "run_limit", self.lifecycle.sending_complete_at_ns
-        self.measuring_ended = (at_ns or time.time_ns(), ended_by)
+        self.measuring_ended = (at_ns or self.lifecycle.now_ns(), ended_by)
 
     def loop_slice_times(self) -> LoopSliceTimes | None:
         """Each lane's slice edges and the idle skips, for the throughput time base, and the run's measuring window."""
