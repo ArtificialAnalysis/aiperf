@@ -822,8 +822,8 @@ class MetricFlags(Flag):
     early), so metrics that assume ``max_tokens`` is a target — notably the
     OSL-mismatch family — are meaningless there and only produce noise."""
 
-    RUN_CHECKS_ONLY = 1 << 20
-    """Metrics only the end-of-run checks read, computed only when the scenario runs them."""
+    CAPPED_REPLIES_ONLY = 1 << 20
+    """Metrics only the capped replies export reads, computed only when the scenario records capped replies."""
 
     def has_flags(self, flags: "MetricFlags") -> bool:
         """Return True if the metric has ALL of the given flag(s) (regardless of other flags)."""

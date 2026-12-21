@@ -22,13 +22,13 @@ class CappedRepliesJSONLWriter(
 ):
     """Writes each reply that reached max_tokens, with the end of its text, to JSONL.
 
-    Registered as a ``stream_exporter``. Self-disables unless the scenario runs checks.
+    Registered as a ``stream_exporter``. Self-disables unless the scenario records capped replies.
     """
 
     def __init__(self, run: BenchmarkRun, **kwargs: Any) -> None:
         scenario = run.cfg.scenario
-        if scenario is None or not get_scenario(scenario).run_checks:
-            raise PostProcessorDisabled("The scenario runs no checks.")
+        if scenario is None or not get_scenario(scenario).record_capped_replies:
+            raise PostProcessorDisabled("The scenario records no capped replies.")
         output_file = run.cfg.artifacts.capped_replies_jsonl_file
         output_file.parent.mkdir(parents=True, exist_ok=True)
         output_file.unlink(missing_ok=True)

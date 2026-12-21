@@ -41,7 +41,7 @@ def write_loop_dataset(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_first_reply_cap_writes_invalid_result_with_reason(
+async def test_first_reply_cap_writes_result_with_reason(
     cli: AIPerfCLI,
     mock_server_factory,
     tmp_path: Path,
@@ -79,13 +79,11 @@ async def test_first_reply_cap_writes_invalid_result_with_reason(
     assert result.json.metadata["changed_settings"][
         "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS"
     ] == {"value": 2.0, "default": 1800}
-    printed = " ".join(result.stdout.split())
-    assert "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS=2.0 (default 1800.0)" in printed
 
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_dead_server_stops_run_and_writes_invalid_result_with_reason(
+async def test_dead_server_stops_run_and_writes_result_with_reason(
     cli: AIPerfCLI, mock_server_factory, tmp_path: Path
 ) -> None:
     dataset = tmp_path / "loop.dag.jsonl"

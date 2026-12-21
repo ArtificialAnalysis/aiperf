@@ -118,7 +118,7 @@ class TestBaseMetricsProcessor:
             | MetricFlags.PRODUCES_VIDEO_ONLY
             | MetricFlags.STREAMING_ONLY
             | MetricFlags.FIXED_SCHEDULE_ONLY
-            | MetricFlags.RUN_CHECKS_ONLY
+            | MetricFlags.CAPPED_REPLIES_ONLY
             | MetricFlags.GOODPUT
             | MetricFlags.EXPERIMENTAL
         )
@@ -148,7 +148,7 @@ class TestBaseMetricsProcessor:
                 | MetricFlags.PRODUCES_VIDEO_ONLY
                 | MetricFlags.STREAMING_ONLY
                 | MetricFlags.FIXED_SCHEDULE_ONLY
-                | MetricFlags.RUN_CHECKS_ONLY
+                | MetricFlags.CAPPED_REPLIES_ONLY
                 | MetricFlags.GOODPUT,
             ),
             # Test exclude_error_metrics=True
@@ -162,7 +162,7 @@ class TestBaseMetricsProcessor:
                 | MetricFlags.PRODUCES_VIDEO_ONLY
                 | MetricFlags.STREAMING_ONLY
                 | MetricFlags.FIXED_SCHEDULE_ONLY
-                | MetricFlags.RUN_CHECKS_ONLY
+                | MetricFlags.CAPPED_REPLIES_ONLY
                 | MetricFlags.ERROR_ONLY
                 | MetricFlags.GOODPUT,
             ),
@@ -177,7 +177,7 @@ class TestBaseMetricsProcessor:
                 | MetricFlags.PRODUCES_VIDEO_ONLY
                 | MetricFlags.STREAMING_ONLY
                 | MetricFlags.FIXED_SCHEDULE_ONLY
-                | MetricFlags.RUN_CHECKS_ONLY
+                | MetricFlags.CAPPED_REPLIES_ONLY
                 | MetricFlags.GOODPUT,
             ),
         ],
@@ -254,7 +254,7 @@ class TestBaseMetricsProcessor:
             | MetricFlags.PRODUCES_VIDEO_ONLY
             | MetricFlags.STREAMING_ONLY
             | MetricFlags.FIXED_SCHEDULE_ONLY
-            | MetricFlags.RUN_CHECKS_ONLY
+            | MetricFlags.CAPPED_REPLIES_ONLY
             | MetricFlags.GOODPUT
             | MetricFlags.EXPERIMENTAL,
             MetricType.RECORD,

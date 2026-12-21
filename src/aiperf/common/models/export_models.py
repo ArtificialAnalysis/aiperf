@@ -14,11 +14,7 @@ from aiperf.common.models.branch_stats import BranchStats
 from aiperf.common.models.error_models import ErrorDetailsCount
 from aiperf.common.models.loop_slice_times import LoopRun
 from aiperf.common.models.pooled_speed_models import PooledSpeed, WindowThroughput
-from aiperf.common.models.run_check_models import (
-    RunCheck,
-    RunDiagnostics,
-    RunStop,
-)
+from aiperf.common.models.run_check_models import RunStop
 from aiperf.config.config import BenchmarkConfig
 from aiperf.gpu_telemetry.constants import UNKNOWN_GPU_TELEMETRY_PLATFORM
 
@@ -384,10 +380,6 @@ class JsonExportData(AIPerfBaseModel):
             "decode was active; absent otherwise."
         ),
     )
-    run_checks: list[RunCheck] | None = Field(
-        default=None,
-        description="End-of-run checks; present only for scenarios that run them.",
-    )
     measuring_start_s: FiniteFloat | None = Field(
         default=None,
         description="For a loop scenario, seconds from the run's first request to the start of measuring.",
@@ -410,10 +402,4 @@ class JsonExportData(AIPerfBaseModel):
         default=None,
         description="For a loop scenario, the server's rate over the measuring window on all traffic: input and "
         "output tokens per second. None when measuring never started.",
-    )
-    run_diagnostics: RunDiagnostics | None = Field(
-        default=None,
-        description="Figures behind the run checks: reply lengths against the "
-        "recording and how capped replies were cut off. Present only for scenarios "
-        "that run checks.",
     )

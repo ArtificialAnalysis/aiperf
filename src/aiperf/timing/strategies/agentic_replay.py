@@ -962,7 +962,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
 
     def stop_run(self, reason: str, detail: str) -> None:
         """Stop the run before its end: no new requests go out and those in flight are cancelled. The results are
-        still written, as an invalid submission that carries the reason. A second stop keeps the first reason."""
+        still written, with the reason. A second stop keeps the first reason."""
         if self.run_stop is not None:
             return
         self.error(detail)

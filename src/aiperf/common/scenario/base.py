@@ -84,12 +84,12 @@ class LoopRules(AIPerfBaseModel):
         default=None,
         gt=0,
         description="When set, the longest wall time from the phase's first request to wait for the first replies. Past "
-        "it, the run is stopped and written as an invalid submission. AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS overrides "
+        "it, the run is stopped. AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS overrides "
         "it; none waits as long as it takes.",
     )
     dead_server_stop: DeadServerStop | None = Field(
         default=None,
-        description="When set, the run stops, as an invalid submission, once failed requests show the server is dead.",
+        description="When set, the run stops once failed requests show the server is dead.",
     )
     pause_after_failure_seconds: float = Field(
         default=0,
@@ -100,8 +100,7 @@ class LoopRules(AIPerfBaseModel):
     )
     stop_on_length_refusal: bool = Field(
         default=False,
-        description="When true, the first request the server refuses as too long for its context stops the run, as "
-        "an invalid submission.",
+        description="When true, the first request the server refuses as too long for its context stops the run.",
     )
     set_hours: tuple[PositiveFloat, ...] = Field(
         description="Loop lengths, in hours, of the nested sets low concurrencies use."
@@ -299,10 +298,10 @@ class ScenarioSpec(AIPerfBaseModel):
             "(which stamps submission_valid=false)."
         ),
     )
-    run_checks: bool = Field(
+    record_capped_replies: bool = Field(
         default=False,
-        description="Run the end-of-run checks; a failed check stamps "
-        "submission_valid=false.",
+        description="Write each reply that reached max_tokens, with where it was cut off, its compression and the "
+        "end of its text, to profile_export_capped_replies.jsonl.",
     )
 
 

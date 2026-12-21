@@ -132,37 +132,18 @@ published sessions closely; `gaps` in `rungs.json` gives the differences.
   still in its slice when measuring stopped, it is the time from the start of measuring to the stop, or to its last reply
   if that came later.
 - `measuring_start_s` in `profile_export_aiperf.json` is the time from the run's first request to the start of
-  measuring. aiperf also prints it, in minutes, under the Run Checks table.
+  measuring.
 - `profile_export.jsonl` keeps every request. Requests with `outside_slice: true` were sent for load, or before measuring
   started, and are not in the results. Measured requests carry `slice_lane`.
+- The AgentPerf checks live in aa-agentperf, which grades a run from `profile_export.jsonl` and
+  `profile_export_aiperf.json`. `metadata.submission_valid` is AIPerf's own scenario stamp: it covers only
+  `--unsafe-override`, context overflows and a cancelled run, so it is true for a run that stopped early.
 
 The log shows how a run ended. `Loop: measured for 3600 s` means measuring stopped at 60 minutes; the warning
 `Loop: stopped with ... slices unfinished` that follows it is expected. `Loop: lane ... passed its slice, 0 left` means
 every user finished its slice first. Below 16 users, only the second should appear. If neither appears, the run reached
 `--benchmark-duration` first: its results do not cover the whole measuring time, so do not compare them with a
 finished run.
-
-## Run checks
-
-At the end of a run, aiperf grades it with the checks below and prints them in a `Run Checks` table. Each check is ok,
-warn, fail, or unavailable when the run lacks the data it needs. A failed check makes the run an invalid submission:
-`profile_export_aiperf.json` still holds every result, with `metadata.submission_valid` set to false and one
-`run_check_failed:<check>` entry in `metadata.submission_invalid_reasons` per failed check. The checks themselves are under
-`run_checks` in the same file. A failed check does not change aiperf's exit code.
-
-| Check | What it measures | Warn | Fail |
-| --- | --- | --- | --- |
-| `output_vs_recorded` | Output tokens against the recorded reply lengths, summed over the measured replies. Single replies vary widely, so only the run total is judged. | beyond ±15% | beyond ±30% |
-| `replies_at_cap` | Share of measured replies that reached `max_tokens`. | > 0.5% | > 2% |
-| `output_in_capped_replies` | Share of output tokens in replies that reached `max_tokens`. | > 5% | > 10% |
-| `looping_replies` | Share of measured replies that reached `max_tokens` and whose text zlib shrinks by more than 80%, which marks a loop. | any | > 0.5% |
-| `throughput_collapse` | 5-minute bins of output throughput, counting every request in flight, under half the median bin. | 1 bin | 3 or more bins |
-| `time_after_last_content` | Share of measured request time after the last chunk with content. | > 2% | > 10% |
-| `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the measured requests. | beyond ±3% | beyond ±10% |
-| `failed_requests` | Share of requests that failed or overflowed the context, measured or not. Requests cut off by the run's own stop do not count. | > 0.5% | > 1% |
-| `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | missing | – |
-
-`output_vs_recorded` and `prompt_vs_recorded` need the recorded token counts on each turn (see below).
 
 ## Dataset format
 
@@ -171,7 +152,8 @@ The dataset is `dag_jsonl` with these additions on each turn:
 - `timestamp`, in milliseconds, on the loop's timeline. This is how far along the loop the turn sits, assuming a fixed
   server speed, so that users can be spaced evenly by time.
 - `output_tokens` and `input_tokens`, optional: the completion and prompt tokens of the recorded request, as the recording
-  server counted them. They are not sent; the run checks compare the server's counts with them.
+  server counted them. They are not sent; each request's line in `profile_export.jsonl` carries them as
+  `recorded_tokens`.
 
 To run your own file, use `--input-file <file> --custom-dataset-type dag_jsonl` in place of `--public-dataset` and
 `--hf-subset`, and set `--benchmark-duration` yourself, or the run stops after one pass of the sessions. Every turn needs a

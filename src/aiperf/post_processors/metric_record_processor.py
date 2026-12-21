@@ -42,7 +42,7 @@ class MetricRecordProcessor(BaseMetricsProcessor):
         super().__init__(run=run, **kwargs)
         scenario = run.cfg.scenario
         self.keep_capped_replies = (
-            scenario is not None and get_scenario(scenario).run_checks
+            scenario is not None and get_scenario(scenario).record_capped_replies
         )
 
         # Store a reference to the parse_record function for valid metrics.
