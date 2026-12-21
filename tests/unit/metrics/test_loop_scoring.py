@@ -124,6 +124,23 @@ def test_from_export_failed_request_that_had_a_first_token_keeps_its_time() -> N
     assert (failed.first_token_ns, failed.output_tokens) == (10 * S + 1, 0.0)
 
 
+def test_from_export_failed_request_waits_until_it_failed() -> None:
+    failed = RequestRow.from_export(
+        export_row(
+            error={"message": "timed out"},
+            metrics={},
+            request_end_ns=11 * S,
+            request_failed_ns=40 * S,
+        )
+    )
+
+    speed = pooled_speed([RequestRow.from_export(export_row()), failed])
+
+    assert failed.end_ns == 40 * S
+    # 2 s for the reply and 30 s for the request that timed out.
+    assert speed.slice_requests.waiting_s == approx(32.0)
+
+
 def test_from_export_metric_written_with_no_value_reads_as_missing() -> None:
     exported = export_row()
     exported["metrics"]["time_to_first_token"] = {"value": None, "unit": "ms"}
