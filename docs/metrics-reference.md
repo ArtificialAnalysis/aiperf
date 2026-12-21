@@ -1393,7 +1393,7 @@ usage_discrepancy_count = sum(1 for r in records if r.any_diff > threshold)
 ## OSL Mismatch Metrics
 
 > [!NOTE]
-> These metrics measure the difference between requested output sequence length (`--osl`/`max_tokens`) and actual output tokens generated. They help identify when the server is not honoring the requested output length, typically because EOS tokens stop generation early. These metrics are **not displayed in console output** but are available in exports and used by the end-of-benchmark warning.
+> These metrics measure the difference between requested output sequence length (`--osl`/`max_tokens`) and actual output tokens generated. They help identify when the server is not honoring the requested output length, typically because EOS tokens stop generation early. These metrics are **not displayed in console output** but are available in exports and used by the end-of-benchmark warning. They are not computed on accuracy runs or under `--scenario agentperf-v2`, where `max_tokens` is a ceiling, not a target.
 
 ### OSL Mismatch Diff %
 

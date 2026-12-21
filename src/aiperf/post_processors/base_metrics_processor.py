@@ -68,6 +68,9 @@ class BaseMetricsProcessor(AIPerfLifecycleMixin, ABC):
         scenario = self.run.cfg.scenario
         if scenario is None or not get_scenario(scenario).record_capped_replies:
             disallowed_flags |= MetricFlags.CAPPED_REPLIES_ONLY
+        else:
+            # Such a scenario's replies end on their own: as on accuracy runs, max_tokens is a ceiling, not a target.
+            disallowed_flags |= MetricFlags.DISABLE_ON_ACCURACY
 
         # NOTE: We don't filter out INTERNAL metrics here, because they are often required for other metrics
 

@@ -4,11 +4,16 @@
 from unittest.mock import Mock
 
 import pytest
+from pytest import param
 
 from aiperf.common.constants import GOOD_REQUEST_COUNT_TAG
 from aiperf.common.enums import MetricFlags, MetricType
 from aiperf.metrics.metric_registry import MetricRegistry
 from aiperf.metrics.types.error_request_count import ErrorRequestCountMetric
+from aiperf.metrics.types.osl_mismatch_metrics import (
+    OSLMismatchCountMetric,
+    OSLMismatchDiffMetric,
+)
 from aiperf.metrics.types.replay_sched_lag_metrics import (
     ReplaySchedDegradedMetric,
     ReplaySchedLagP50Metric,
@@ -414,3 +419,22 @@ class TestFixedScheduleOnlyGating:
         applicable = set(MetricRegistry.tags_applicable_to(*processor.get_filters()))
 
         assert applicable >= self.REPLAY_SCHED_TAGS
+
+
+@pytest.mark.parametrize(
+    ("scenario", "computed"),
+    [
+        param(None, True, id="no-scenario"),
+        param("inferencex-agentx-mvp", True, id="replies-forced-to-their-cap"),
+        param("agentperf-v2", False, id="replies-end-on-their-own"),
+    ],
+)  # fmt: skip
+def test_osl_mismatch_is_computed_only_where_the_cap_is_a_target(
+    mock_run, scenario: str | None, computed: bool
+) -> None:
+    mock_run.cfg.scenario = scenario
+
+    filters = BaseMetricsProcessor(mock_run).get_filters()
+
+    applicable = set(MetricRegistry.tags_applicable_to(*filters))
+    assert {tag in applicable for tag in (OSLMismatchDiffMetric.tag, OSLMismatchCountMetric.tag)} == {computed}  # fmt: skip
