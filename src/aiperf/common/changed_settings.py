@@ -85,18 +85,3 @@ def _without_logins(value: Any) -> Any:
     if isinstance(value, list):
         return [_without_logins(item) for item in value]
     return value
-
-
-def changed_settings_line(changed: dict[str, dict[str, Any]]) -> str | None:
-    """One line naming the changed settings for the end of a run; None when there are none."""
-    if not changed:
-        return None
-    named = "; ".join(
-        f"{name}={setting['value']} (default {_default_words(setting['default'])})"
-        for name, setting in changed.items()
-    )
-    return f"Settings changed from their defaults by the environment: {named}."
-
-
-def _default_words(default: Any) -> str:
-    return "not set" if default is None else str(default)

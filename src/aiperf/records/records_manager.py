@@ -90,7 +90,6 @@ from aiperf.metrics.cache_reporting_hint import (
     usage_without_cache_in_record,
 )
 from aiperf.metrics.loop_grading import score_export
-from aiperf.metrics.run_checks import RunChecksAccumulator
 from aiperf.network_latency.accumulator import NetworkLatencyAccumulator
 from aiperf.plugin import plugins
 from aiperf.plugin.enums import (
@@ -2457,16 +2456,6 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         # all accumulators have summarized, reading peers via the SummaryContext.
         records_results.extend(await self._run_analyzers(summary_ctx))
 
-        run_checks_accumulator = summary_ctx.accumulators.get(
-            AccumulatorType.RUN_CHECKS
-        )
-        run_checks = (
-            run_checks_accumulator.run_checks(
-                self._skipped_context_overflow_counts_by_phase.get(phase, 0)
-            )
-            if isinstance(run_checks_accumulator, RunChecksAccumulator)
-            else None
-        )
         # After the stream exporters are flushed: the figures come from the file they wrote.
         score = await RecordsManager._score_run(self) if self.loop_run else None
 
@@ -2500,7 +2489,6 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 pooled_spec_decode_acceptance_histogram=_pooled_spec_decode_histogram(
                     summary_ctx
                 ),
-                run_checks=run_checks,
                 measuring_start_s=self.measuring_start_s,
                 run_stop=self.run_stop,
                 loop_run=self.loop_run,

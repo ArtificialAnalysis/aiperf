@@ -42,10 +42,7 @@ from aiperf.common.models.export_models import JsonMetricResult, TelemetryExport
 from aiperf.common.models.loop_slice_times import LoopRun
 from aiperf.common.models.model_endpoint_info import ModelEndpointInfo
 from aiperf.common.models.pooled_speed_models import PooledSpeed, WindowThroughput
-from aiperf.common.models.run_check_models import (
-    RunCheck,
-    RunStop,
-)
+from aiperf.common.models.run_check_models import RunStop
 from aiperf.common.models.server_metrics_models import ServerMetricsResults
 from aiperf.common.models.spec_decode_models import SpecDecodeAcceptanceRecord
 from aiperf.common.models.trace_models import BaseTraceData, TraceDataExport
@@ -588,10 +585,6 @@ class ProfileResults(AIPerfBaseModel):
         "across every request. Its counts sum to ``total_spec_decode_steps``. "
         "None when spec decode is off; forwarded to the aggregate JSON export and "
         "the dedicated console histogram line.",
-    )
-    run_checks: list[RunCheck] | None = Field(
-        default=None,
-        description="End-of-run checks; None when the scenario runs none.",
     )
     measuring_start_s: FiniteFloat | None = Field(
         default=None,

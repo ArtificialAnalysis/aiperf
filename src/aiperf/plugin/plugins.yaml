@@ -1153,13 +1153,6 @@ accumulator:
     metadata:
       record_types: [metric_records]
 
-  run_checks:
-    class: aiperf.metrics.run_checks:RunChecksAccumulator
-    description: |
-      Sums the per-request figures the end-of-run checks grade.
-    metadata:
-      record_types: [metric_records]
-
   server_metrics:
     class: aiperf.server_metrics.accumulator:ServerMetricsAccumulator
     description: |
@@ -1234,7 +1227,7 @@ stream_exporter:
     description: |
       Writes each reply that reached max_tokens, with where it was cut off, its
       compression and the end of its text, to profile_export_capped_replies.jsonl.
-      Enabled when the scenario runs end-of-run checks.
+      Enabled when the scenario records capped replies.
     metadata:
       record_types: [metric_records]
 
@@ -1458,11 +1451,6 @@ console_exporter:
     description: |
       Console exporter for accuracy benchmarking results. Displays accuracy scores,
       per-task breakdown, and grading details. Self-disables when accuracy mode is off.
-
-  run_checks:
-    class: aiperf.exporters.console_run_checks_exporter:ConsoleRunChecksExporter
-    description: |
-      Console table of the end-of-run checks.
 
 # =============================================================================
 # UI Implementations

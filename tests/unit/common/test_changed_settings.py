@@ -6,11 +6,7 @@ import pytest
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from aiperf.common.changed_settings import (
-    MASKED,
-    changed_settings,
-    changed_settings_line,
-)
+from aiperf.common.changed_settings import MASKED, changed_settings
 from aiperf.common.environment import _Environment
 
 
@@ -55,10 +51,6 @@ def test_changed_settings_gives_the_scenarios_start_limit_as_the_one_that_was_re
     assert changed == {
         "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS": {"value": 5400.0, "default": 1800}
     }
-    assert changed_settings_line(changed) == (
-        "Settings changed from their defaults by the environment: "
-        "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS=5400.0 (default 1800.0)."
-    )
 
 
 def test_changed_settings_leaves_out_a_start_limit_set_to_the_scenarios_own(
@@ -149,21 +141,3 @@ def test_changed_settings_masks_a_login_in_a_url(
         f"http://{MASKED}@gpu-1:9400/metrics",
         "http://gpu-2:9400/metrics",
     ]
-
-
-def test_changed_settings_line_names_each_setting_and_its_default() -> None:
-    line = changed_settings_line(
-        {
-            "AIPERF_HTTP_TCP_USER_TIMEOUT": {"value": 900000, "default": 30000},
-            "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS": {"value": 7200.0, "default": None},
-        }
-    )
-
-    assert line == (
-        "Settings changed from their defaults by the environment: AIPERF_HTTP_TCP_USER_TIMEOUT=900000 "
-        "(default 30000); AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS=7200.0 (default not set)."
-    )
-
-
-def test_changed_settings_line_with_nothing_changed_is_none() -> None:
-    assert changed_settings_line({}) is None

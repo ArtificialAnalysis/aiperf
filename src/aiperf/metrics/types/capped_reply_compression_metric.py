@@ -23,7 +23,7 @@ class CappedReplyCompressionMetric(BaseRecordMetric[float]):
     flags = (
         MetricFlags.PRODUCES_TOKENS_ONLY
         | MetricFlags.INTERNAL
-        | MetricFlags.RUN_CHECKS_ONLY
+        | MetricFlags.CAPPED_REPLIES_ONLY
     )
     console_group = MetricConsoleGroup.NONE
     required_metrics = {OutputSequenceLengthMetric.tag}

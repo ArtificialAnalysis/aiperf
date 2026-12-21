@@ -7,7 +7,6 @@ from datetime import datetime
 import orjson
 
 from aiperf.common.constants import NANOS_PER_SECOND
-from aiperf.common.enums import RunCheckStatus
 from aiperf.common.exceptions import DataExporterDisabled
 from aiperf.common.finite import is_finite_value, scrub_non_finite
 from aiperf.common.models import MetricResult
@@ -181,11 +180,6 @@ class MetricsJsonExporter(MetricsBaseExporter):
                 total_responses=total_responses,
                 context_overflow_count=context_overflow_count,
                 was_cancelled=bool(self._results.was_cancelled),
-                failed_run_checks=[
-                    check.name
-                    for check in self._results.run_checks or []
-                    if check.status == RunCheckStatus.FAIL
-                ],
             )
             run_metadata.update(
                 _build_run_metadata_dict(
@@ -237,7 +231,6 @@ class MetricsJsonExporter(MetricsBaseExporter):
         if spec_decode_histogram is not None:
             export_data.pooled_spec_decode_acceptance_histogram = spec_decode_histogram
 
-        export_data.run_checks = getattr(self._results, "run_checks", None)
         export_data.measuring_start_s = getattr(
             self._results, "measuring_start_s", None
         )
