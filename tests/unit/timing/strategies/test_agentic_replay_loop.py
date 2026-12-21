@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Artificial Analysis. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+import asyncio
 import time
 from unittest.mock import AsyncMock, MagicMock
 
@@ -401,6 +402,108 @@ async def test_loop_slice_times_measuring_time_passing_ends_the_window_by_time()
     window = strategy.loop_slice_times().loop_run.window
     assert window.ended_by == "time"
     assert (window.start_ns, window.end_ns) == strategy.measured_window_ns
+
+
+TIMED = HELD_START.model_copy(
+    update={
+        "measure_for_seconds": 2700.0,
+        "measure_for_from_users": 2,
+        "settle_seconds": 0.02,
+    }
+)
+
+
+def strategy_with_first_replies_back(
+    lanes: int = 2, rules: LoopRules = TIMED
+) -> AgenticReplayStrategy:
+    strategy = make_loop_strategy(lanes=lanes, rules=rules)
+    strategy.credit_issuer.replay_gate.release.return_value = []
+    strategy.phase_started_at = time.monotonic()
+    strategy.dispatching_first_requests = False
+    for lane in range(lanes):
+        strategy._correlation_to_lane[f"lane-{lane}"] = lane
+    strategy._release_if_first_requests_back()
+    return strategy
+
+
+def turn_of(lane: int, session: int, turn_index: int) -> TurnToSend:
+    return TurnToSend(
+        conversation_id=f"session-{session}",
+        x_correlation_id=f"lane-{lane}",
+        turn_index=turn_index,
+        num_turns=4,
+    )
+
+
+@pytest.mark.asyncio
+async def test_timed_run_measures_every_request_once_the_server_has_settled() -> None:
+    strategy = strategy_with_first_replies_back()
+
+    settling = strategy._mark_outside_slice(turn_of(lane=0, session=0, turn_index=1))
+    # No turn goes out as the wait ends: measuring starts all the same.
+    await asyncio.get_running_loop().run_in_executor(None, time.sleep, 0.05)
+    started = strategy.measuring_started_at is not None
+    in_its_slice = strategy._mark_outside_slice(
+        turn_of(lane=0, session=0, turn_index=2)
+    )
+    in_the_other_lanes = strategy._mark_outside_slice(
+        turn_of(lane=0, session=3, turn_index=0)
+    )
+
+    assert settling.outside_slice and settling.slice_lane is None
+    assert started
+    assert [
+        (t.outside_slice, t.slice_lane) for t in (in_its_slice, in_the_other_lanes)
+    ] == [(False, 0)] * 2
+
+
+@pytest.mark.asyncio
+async def test_timed_run_goes_on_when_every_lane_has_passed_its_slice() -> None:
+    strategy = strategy_with_first_replies_back(
+        rules=TIMED.model_copy(update={"settle_seconds": 0})
+    )
+
+    source = strategy.conversation_source
+    # Lane 1 goes round the end of the loop, back to its first session.
+    source.next_loop_root(1)
+    source.next_loop_root(1)
+    for lane, session in ((0, 2), (1, 0)):
+        turn = turn_of(lane=lane, session=session, turn_index=0)
+        assert source.past_slice(
+            lane, source.turn_timestamp_ms(turn.conversation_id, 0)
+        )
+        strategy.note_scheduled_turn(turn)
+    assert strategy.measuring_ended is None
+
+    strategy._stop_measuring()
+
+    times = strategy.loop_slice_times()
+    assert times.loop_run.window.ended_by == "time"
+    assert times.window_lanes == [0, 1]
+
+
+@pytest.mark.asyncio
+async def test_run_too_small_for_a_measuring_time_measures_slices_at_once() -> None:
+    strategy = strategy_with_first_replies_back(
+        rules=TIMED.model_copy(update={"measure_for_from_users": 3})
+    )
+
+    inside = strategy._mark_outside_slice(turn_of(lane=0, session=0, turn_index=1))
+    past_it = strategy._mark_outside_slice(turn_of(lane=0, session=3, turn_index=0))
+
+    assert inside.slice_lane == 0
+    assert past_it.outside_slice
+
+
+@pytest.mark.asyncio
+async def test_run_stopped_while_the_server_settles_never_measures() -> None:
+    strategy = strategy_with_first_replies_back()
+    strategy.stop_run("context_overflow", "The server refused a prompt as too long.")
+    await strategy._stop_task
+
+    await asyncio.get_running_loop().run_in_executor(None, time.sleep, 0.05)
+
+    assert strategy.loop_slice_times().loop_run.window is None
 
 
 def test_measuring_first_replies_back_after_sending_stopped_starts_no_measuring() -> (

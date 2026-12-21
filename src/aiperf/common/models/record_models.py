@@ -210,7 +210,7 @@ class LoopPlace(AIPerfBaseModel):
     slice_lane: int | None = Field(
         default=None,
         ge=0,
-        description="The loop lane whose slice holds this request; None outside a slice.",
+        description="The loop lane this request is measured for; None when it is not measured.",
     )
     lane: int | None = Field(
         default=None,
