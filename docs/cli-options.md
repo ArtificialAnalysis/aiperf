@@ -720,6 +720,10 @@ HuggingFace split for mooncake_hf (e.g. train or test). Defaults to test. Only s
 
 Map a Mooncake trace field to a dotted HuggingFace column path: MOONCAKE_FIELD=HF_COLUMN. Repeat for messages, session_id, tools, output_length, extra, or extra.PARAMETER. Only supported by mooncake_hf. Unmapped fields use canonical column names.
 
+#### `--hf-revision` `<str>`
+
+Version of the HuggingFace dataset repo to load: a commit hash, tag or branch. Only applies when using `--public-dataset` with a HuggingFace-backed loader. Defaults to the version the loader names, or else the latest.
+
 #### `--hf-weka-dataset` `<str>`
 
 HuggingFace dataset repo for the generic Weka loader (e.g. `semianalysisai/cc-traces-weka-061526`). Passing this auto-selects `--public-dataset weka_hf`, so the repo flag works on its own; setting it alongside any other `--public-dataset` or `--custom-dataset-type` is an error. Pinned Weka public dataset aliases keep their registry-defined repo names.
@@ -2427,6 +2431,10 @@ HuggingFace split for mooncake_hf (e.g. train or test). Defaults to test. Only s
 
 Map a Mooncake trace field to a dotted HuggingFace column path: MOONCAKE_FIELD=HF_COLUMN. Repeat for messages, session_id, tools, output_length, extra, or extra.PARAMETER. Only supported by mooncake_hf. Unmapped fields use canonical column names.
 
+#### `--hf-revision` `<str>`
+
+Version of the HuggingFace dataset repo to load: a commit hash, tag or branch. Only applies when using `--public-dataset` with a HuggingFace-backed loader. Defaults to the version the loader names, or else the latest.
+
 #### `--hf-weka-dataset` `<str>`
 
 HuggingFace dataset repo for the generic Weka loader (e.g. `semianalysisai/cc-traces-weka-061526`). Passing this auto-selects `--public-dataset weka_hf`, so the repo flag works on its own; setting it alongside any other `--public-dataset` or `--custom-dataset-type` is an error. Pinned Weka public dataset aliases keep their registry-defined repo names.
@@ -4128,6 +4136,10 @@ HuggingFace split for mooncake_hf (e.g. train or test). Defaults to test. Only s
 #### `--mooncake-trace-to-hf-mapping` `<list>`
 
 Map a Mooncake trace field to a dotted HuggingFace column path: MOONCAKE_FIELD=HF_COLUMN. Repeat for messages, session_id, tools, output_length, extra, or extra.PARAMETER. Only supported by mooncake_hf. Unmapped fields use canonical column names.
+
+#### `--hf-revision` `<str>`
+
+Version of the HuggingFace dataset repo to load: a commit hash, tag or branch. Only applies when using `--public-dataset` with a HuggingFace-backed loader. Defaults to the version the loader names, or else the latest.
 
 #### `--hf-weka-dataset` `<str>`
 
@@ -6337,6 +6349,10 @@ HuggingFace split for mooncake_hf (e.g. train or test). Defaults to test. Only s
 #### `--mooncake-trace-to-hf-mapping` `<list>`
 
 Map a Mooncake trace field to a dotted HuggingFace column path: MOONCAKE_FIELD=HF_COLUMN. Repeat for messages, session_id, tools, output_length, extra, or extra.PARAMETER. Only supported by mooncake_hf. Unmapped fields use canonical column names.
+
+#### `--hf-revision` `<str>`
+
+Version of the HuggingFace dataset repo to load: a commit hash, tag or branch. Only applies when using `--public-dataset` with a HuggingFace-backed loader. Defaults to the version the loader names, or else the latest.
 
 #### `--hf-weka-dataset` `<str>`
 

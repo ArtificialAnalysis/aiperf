@@ -5,16 +5,43 @@ SPDX-License-Identifier: Apache-2.0
 
 # AgentPerf v2
 
-AgentPerf v2 measures an inference server under coding-agent load, by replaying recorded coding-agent sessions from many
-users at once. Every request is sent with its recorded history, its recorded tools and its recorded pause, and each reply
-is the server's own.
+AgentPerf v2 measures an inference server under coding-agent load. It replays recorded coding-agent sessions from many
+users at once. Each request is sent with its recorded history, tools and pause, and each reply is your server's own.
 
-## Quick start
+AIPerf runs the benchmark and measures it. Whether a run counts is decided in
+[aa-agentperf](https://github.com/ArtificialAnalysis/aa-agentperf), which is also how you submit a result: see
+[Submit a result](#submit-a-result).
 
-You need an OpenAI-compatible server and access to the dataset on Hugging Face, which is granted on request at
-https://huggingface.co/datasets/ArtificialAnalysis/agentperf-v2. Set `HF_TOKEN` to a token of the account that has access.
+## Before you start
 
-This runs one point, 16 users against a server of Kimi K3.1 Pro:
+You need access to the dataset at https://huggingface.co/datasets/ArtificialAnalysis/agentperf-v2, which is granted on
+request. Set `HF_TOKEN` to a token of an account that has it. The dataset has one folder per model: `<model>` below is
+the folder of the model your server serves.
+
+Set up the server so that it:
+
+- **Takes every prompt in the dataset.** The context length must be the model's full length (`--max-model-len` on
+  vLLM, `--context-length` on SGLang), and the KV cache must have room for one whole prompt and its output cap. Behind
+  a router, each engine needs that room on its own. Check both in the server's log before you run.
+- **Reasons as the recording did.** Each request carries the recording's reasoning settings and `max_tokens`. If your
+  server needs another switch to think, pass it with `--extra-inputs`, for example
+  `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. A field the recording sets keeps its value.
+- **Reports cached tokens** in its usage figures, for example with `--enable-cache-report` on SGLang.
+- **Keeps idle connections open** longer than the pauses between turns. AIPerf reuses a connection idle for up to 300
+  seconds; SGLang and vLLM close one after 5 seconds, which fails the next request sent on it. Set
+  `SGLANG_TIMEOUT_KEEP_ALIVE=900` or `VLLM_HTTP_TIMEOUT_KEEP_ALIVE=900`.
+- **Admits more requests than you have users** (`--max-running-requests` on SGLang, `--max-num-seqs` on vLLM). A
+  user's subagents run beside its main session, so one user can have several requests in flight.
+
+Behind a router, give AIPerf the router's address as `--url` and every engine's metrics address with
+`--server-metrics <address> <address> ...`. Raise the router's time limit for a request above
+`--request-timeout-seconds`, and turn off its retries, which hide failed requests.
+
+Start each point you will submit on a freshly started server.
+
+## Run a point
+
+A point is one number of users, `<users>`.
 
 ```bash
 git clone https://github.com/ArtificialAnalysis/aiperf.git
@@ -22,157 +49,84 @@ cd aiperf
 git checkout agentperf-v2
 uv sync
 
-model=kimi-k3.1-pro
-users=16
-
-uv run hf download ArtificialAnalysis/agentperf-v2 $model/rungs.json --repo-type dataset --local-dir data
-hours=$(uv run python -c "import json, sys; print(next(r['hours'] for r in json.load(open(sys.argv[1]))['rungs'] if int(sys.argv[2]) in r['points']))" data/$model/rungs.json $users)
-longest=$(uv run python -c "import math, sys; print(math.ceil(float(sys.argv[1]) * 3600 / int(sys.argv[2])) + 1)" $hours $users)
-
-AIPERF_LOOP_SET_HOURS=$hours AIPERF_LOOP_LONGEST_PASS_SECONDS=$longest \
 AIPERF_HTTP_TCP_USER_TIMEOUT=900000 \
 uv run aiperf profile \
     --scenario agentperf-v2 \
     --public-dataset agentperf_v2 \
-    --hf-subset $model/sets \
+    --hf-subset <model>/sets \
     --url localhost:8000 \
     --model <served model name> \
     --endpoint-type chat \
     --tokenizer builtin \
     --use-server-token-count \
-    --request-timeout-seconds 3600 \
-    --concurrency $users \
-    --benchmark-duration 7200 \
-    --artifact-dir results/$model-c$users
+    --request-timeout-seconds 7200 \
+    --concurrency <users> \
+    --benchmark-duration 43200 \
+    --failed-request-threshold 0.01 \
+    --artifact-dir results/<model>-c<users>
 ```
 
-## The dataset
-
-The dataset has one folder per model: `deepseek-v4.1-flash-1017`, `kimi-k3.1-pro` and `ergo`, with `minimax-m4` to
-follow. Use the recordings of the model your server is serving. Each folder holds three files:
-
-| File | What it holds |
-| --- | --- |
-| `sets.dag.jsonl` | The file runs replay: the model's sessions, ordered as nested rungs. |
-| `rungs.json` | The rungs. Each has `points`, the user counts that replay it, and `hours`, its length on the loop. |
-| `public.dag.jsonl` | Every published session for the model, which the rungs are drawn from. Runs do not need it. |
-
-`--public-dataset agentperf_v2 --hf-subset <model>/sets` downloads `<model>/sets.dag.jsonl` into the Hugging Face cache.
-`uv run hf download ArtificialAnalysis/agentperf-v2 <file> --repo-type dataset --local-dir data` fetches any file.
-
-## Running a point
-
-A point is one number of users, `N`. It must be one of the `points` in `rungs.json`: 1, 4, 8, 16, 32, 64, 128, 256, 512
-or 1024. For each point:
-
-1. Find the rung whose `points` contains `N`, and take its `hours`.
-2. Set `AIPERF_LOOP_SET_HOURS` to those hours. This makes the rung the loop.
-3. Set `AIPERF_LOOP_LONGEST_PASS_SECONDS` to `ceil(hours × 3600 ÷ N) + 1`, one user's share of the rung in seconds, plus
-   one. No longer stretch of the file fits it, so the run replays the rung and no more.
-4. Run `aiperf profile` as in the quick start, with `--concurrency N`. Below 16 users, pass `--benchmark-duration 43200`
-   in place of 7200.
-
-For Kimi K3.1 Pro at 16 users, the rung is 21.339 hours, so `AIPERF_LOOP_LONGEST_PASS_SECONDS` is 4803. Without these
-two settings, a run uses the scenario's own loop rules, which these datasets were not tested with.
-
-The other settings:
-
-- `--benchmark-duration 7200` stops the run after 2 hours at most. It is a time limit, not the length of the run. Below
-  16 users, pass `--benchmark-duration 43200`, 12 hours, in its place: a run that replays the whole rung can take more
-  than 2 hours. Do not leave the flag out: without it, aiperf stops the run after 10 requests.
-- On Linux, aiperf drops a connection when the server has not acknowledged data it sent within 30 seconds.
-  `AIPERF_HTTP_TCP_USER_TIMEOUT=900000` raises that to 15 minutes, as prompts reach about a million tokens.
-- At high concurrency, cap aiperf's session cache so finished sessions cannot use up the client's memory: set
-  `AIPERF_WORKER_SESSION_CACHE_MAX_ENTRIES` to about 8 × users ÷ workers. The default was fine at 16 users.
-
-Each request carries the recording's reasoning settings and the `max_tokens` written on its turn in the dataset. Your
-server must reason as the recording did, or replies come out much shorter: if it needs another switch to think, pass it
-with `--extra-inputs`, for example `--extra-inputs '{"chat_template_kwargs": {"thinking": true}}'`. A field the
-recording also sets keeps the recording's value. Your server must also report cached tokens in its usage figures for the
-cache results to appear: for example, `--enable-cache-report` on SGLang.
+- AIPerf reads `<model>/rungs.json` to choose the sessions for your number of users. Any number of users runs.
+- AIPerf loads the latest version of the dataset. `--hf-revision <commit>` loads another one.
+- `--benchmark-duration` is only a time limit: the run ends on its own. Leave it out and AIPerf stops after 10
+  requests.
+- `--failed-request-threshold 0.01` cancels the run once more than 1% of its requests have failed.
+- `AIPERF_HTTP_TCP_USER_TIMEOUT=900000` gives the server 15 minutes, not 30 seconds, to acknowledge a long prompt
+  before AIPerf drops the connection. It applies on Linux.
+- From 128 users, also set `AIPERF_WORKER_SESSION_CACHE_MAX_ENTRIES` to a quarter of the users, so finished sessions
+  do not fill the client's memory.
 
 ## What a run does
 
-The sessions of the rung for `N` users sit end to end on one timeline, which is the loop. The users are spaced evenly
-along it, and each replays the stretch up to the next user, which is its slice.
+The sessions sit end to end on one timeline. The users are spaced evenly along it, and each is measured over its own
+stretch, from its place on the timeline to the next user's.
 
-| Stage | What happens | Measured |
-| --- | --- | --- |
-| Start | Every user sends the first request of its slice at once. It carries the user's whole history, so the server has to read it all. Nothing else goes out until every user has had a successful first reply. | No |
-| Slice | Each user replays its slice. | Yes, while measuring |
-| Overrun | A user that finishes its slice keeps replaying, so load stays at `N` until the run stops. | No |
+1. Every user sends its first request at once. It carries the user's whole history so far, so the server has to read
+   all of it. Nothing else is sent until every user has had a successful first reply. A user whose first request
+   fails sends its next request in its place.
+2. Measuring starts, and the held requests go out. A user that finishes its stretch keeps replaying, so the load does
+   not drop, but nothing it sends after that is measured.
+3. From 16 users, measuring stops after 60 minutes, or sooner if every user has finished. No new requests go out, and
+   those in flight finish and count. Such a run takes 75 to 100 minutes. Below 16 users, every user replays its whole
+   stretch, which can take hours.
 
-Measuring starts when every user has had a successful first reply, and the requests held until then go out. A user
-whose first request fails sends its next request in its place, and measuring waits for that one. From 16 users,
-measuring stops 60 minutes later, or sooner if every user has finished its slice. No new requests go out after that, and
-the requests in flight finish and count. If a slice is longer than the measuring time, only its first part is measured.
-Below 16 users there is no 60-minute stop: every user replays its whole slice, so the run measures the whole rung. If
-some user has still not had a successful first reply 30 minutes into the run, the run ends as failed;
-`AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` raises that limit.
+The run stops early, still writes its results, and exits with an error if:
 
-Your server's and router's own time limits decide whether a slow start shows as long waits or as failed requests, so
-state them with each submission: for example a router's request timeout, or the timeouts between prefill and decode
-workers on a server that splits them.
+- a user has had no successful first reply 30 minutes into the run (`AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` changes
+  the limit), or
+- the server refuses a prompt as too long for its context.
 
-From 16 users, a run lasts up to about 90 minutes: the first requests, 60 minutes of measuring, then the last replies.
-Below 16 users, a run lasts as long as its slices take, which can be hours.
+With `--failed-request-threshold`, the run is also cancelled once more requests have failed than it allows. It still
+writes its results, which say `was_cancelled: true`.
 
-Fewer users replay a shorter loop. `sets.dag.jsonl` starts with the shortest rung's sessions, and each longer rung adds
-sessions to the one before. The longest rung holds every session, and for some models a second copy of each, whose first
-prompt starts with a line naming the copy so no cache serves one copy from the other. Each rung matches all of the model's
-published sessions closely; `gaps` in `rungs.json` gives the differences.
+## Read the results
 
-## Reading the results
+The AgentPerf figures are in `profile_export_aiperf.json` in `--artifact-dir`. The console does not print them.
 
-- Latency and token figures count measured requests only.
-- Rates, such as output tokens per second, divide by the average wall time over which a user was measured, because slices
-  overlap without lining up exactly. For a user that finished its slice, that is the time from its first measured request
-  to its last reply, plus the parts of the pauses at either end that lie inside the slice (pauses replay in real time),
-  plus any idle time skipped in between. The scenario skips any time when no request is in flight or ready. For a user
-  still in its slice when measuring stopped, it is the time from the start of measuring to the stop, or to its last reply
-  if that came later.
-- `measuring_start_s` in `profile_export_aiperf.json` is the time from the run's first request to the start of
-  measuring. aiperf also prints it, in minutes, under the Run Checks table.
-- `profile_export.jsonl` keeps every request. Requests with `outside_slice: true` were sent for load, or before measuring
-  started, and are not in the results. Measured requests carry `slice_lane`.
+| Field | What it is |
+| --- | --- |
+| `pooled_speed.slice_requests.tokens_per_second` | The speed each user gets: output tokens of the measured requests, divided by the total time spent waiting for them, from sending each request to the end of its reply. `pooled_speed.agents` gives each user's own count. |
+| `window_throughput.tokens_per_second` | The server's throughput: input and output tokens per second over the measuring window, cached input included, from every request, measured or not. |
 
-The log shows how a run ended. `Loop: measured for 3600 s` means measuring stopped at 60 minutes; the warning
-`Loop: stopped with ... slices unfinished` that follows it is expected. `Loop: lane ... passed its slice, 0 left` means
-every user finished its slice first. Below 16 users, only the second should appear. If neither appears, the run reached
-`--benchmark-duration` first: its results do not cover the whole measuring time, so do not compare them with a
-finished run.
+The same file says how the run went:
 
-## Run checks
+- `run_stop` is why the run stopped early. It is absent when the run ended on its own.
+- `loop_run.window.ended_by` is what ended measuring: `time` (the 60 minutes), `slices` (every user finished), `stop`
+  (see `run_stop`) or `run_limit` (`--benchmark-duration`, or the run was cancelled). Do not compare a `run_limit` run
+  with a finished one.
+- `measuring_start_s` is the time from the first request to the start of measuring.
+- `metadata.dataset.hf_revision` is the dataset version the run replayed.
+- `metadata.submission_valid` is not the AgentPerf verdict.
 
-At the end of a run, aiperf grades it with the checks below and prints them in a `Run Checks` table. Each check is ok,
-warn, fail, or unavailable when the run lacks the data it needs. A failed check makes the run an invalid submission:
-`profile_export_aiperf.json` still holds every result, with `metadata.submission_valid` set to false and one
-`run_check_failed:<check>` entry in `metadata.submission_invalid_reasons` per failed check. The checks themselves are under
-`run_checks` in the same file. A failed check does not change aiperf's exit code.
+The latency and token figures AIPerf prints count measured requests only. `profile_export.jsonl` has one line per
+request: measured requests carry `slice_lane`, and the rest carry `outside_slice: true`.
+[Working with profile exports](working-with-profile-exports.md) describes each field.
 
-| Check | What it measures | Warn | Fail |
-| --- | --- | --- | --- |
-| `output_vs_recorded` | Output tokens against the recorded reply lengths, summed over the measured replies. Single replies vary widely, so only the run total is judged. | beyond ±15% | beyond ±30% |
-| `replies_at_cap` | Share of measured replies that reached `max_tokens`. | > 0.5% | > 2% |
-| `output_in_capped_replies` | Share of output tokens in replies that reached `max_tokens`. | > 5% | > 10% |
-| `looping_replies` | Share of measured replies that reached `max_tokens` and whose text zlib shrinks by more than 80%, which marks a loop. | any | > 0.5% |
-| `throughput_collapse` | 5-minute bins of output throughput, counting every request in flight, under half the median bin. | 1 bin | 3 or more bins |
-| `time_after_last_content` | Share of measured request time after the last chunk with content. | > 2% | > 10% |
-| `prompt_vs_recorded` | The server's prompt token count against the recording's, summed over the measured requests. | beyond ±3% | beyond ±10% |
-| `failed_requests` | Share of requests that failed or overflowed the context, measured or not. Requests cut off by the run's own stop do not count. | > 0.5% | > 1% |
-| `acceptance_length` | Speculative-decoding acceptance length, from SGLang, vLLM or TensorRT-LLM metrics, or vLLM's per-request stats. | missing | – |
+## Submit a result
 
-`output_vs_recorded` and `prompt_vs_recorded` need the recorded token counts on each turn (see below).
+Only a run made through [aa-agentperf](https://github.com/ArtificialAnalysis/aa-agentperf) can be published. It holds
+the rules (which dataset version and settings count, the checks and their limits) and gives the verdict. It starts
+AIPerf itself, so you do not run the command above for a submission. Its README says how to submit a point.
 
-## Dataset format
-
-The dataset is `dag_jsonl` with these additions on each turn:
-
-- `timestamp`, in milliseconds, on the loop's timeline. This is how far along the loop the turn sits, assuming a fixed
-  server speed, so that users can be spaced evenly by time.
-- `output_tokens` and `input_tokens`, optional: the completion and prompt tokens of the recorded request, as the recording
-  server counted them. They are not sent; the run checks compare the server's counts with them.
-
-To run your own file, use `--input-file <file> --custom-dataset-type dag_jsonl` in place of `--public-dataset` and
-`--hf-subset`, and set `--benchmark-duration` yourself, or the run stops after one pass of the sessions. Every turn needs a
-`timestamp`.
+`agentperf grade` also reads a run made with AIPerf alone and shows its figures and checks, but that run cannot be
+published.

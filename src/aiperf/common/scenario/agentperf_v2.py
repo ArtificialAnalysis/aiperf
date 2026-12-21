@@ -17,8 +17,10 @@ AGENTPERF_V2 = ScenarioSpec(
     default_trajectory_start_min_ratio=0.0,
     default_trajectory_start_max_ratio=1.0,
     require_cache_bust=CacheBustTarget.FIRST_TURN_PREFIX,
-    run_checks=True,
-    system_idle_gap_cap_seconds=0.0,
+    record_capped_replies=True,
+    # Pooled speed is worked out from the per-request file.
+    require_request_records=True,
+    system_idle_gap_cap_seconds=0.1,
     # The benchmark duration already bounds the run, and one reply can take longer than the stall limit.
     environment_defaults={"RECORD": {"PROGRESS_STALL_TIMEOUT": 0}},
     loop=LoopRules(
@@ -27,6 +29,9 @@ AGENTPERF_V2 = ScenarioSpec(
         measure_for_seconds=3600,
         measure_for_from_users=16,
         measure_wait_cap_seconds=1800,
+        pause_after_failure_seconds=1,
+        # A server that cannot take the dataset's prompts is not allowed.
+        stop_on_length_refusal=True,
         set_hours=(16, 32, 64),
         longest_pass_seconds=4500,
     ),

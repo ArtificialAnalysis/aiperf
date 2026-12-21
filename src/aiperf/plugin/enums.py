@@ -91,11 +91,11 @@ RecordObserverType = plugins.create_enum(PluginType.RECORD_OBSERVER, "RecordObse
 
 AccumulatorTypeStr: TypeAlias = str
 AccumulatorType = plugins.create_enum(PluginType.ACCUMULATOR, "AccumulatorType", module=__name__)
-"""Dynamic enum for accumulator. Example: AccumulatorType.ACCURACY, AccumulatorType.RUN_CHECKS, AccumulatorType.THEORETICAL_PREFIX_CACHE"""
+"""Dynamic enum for accumulator. Example: AccumulatorType.ACCURACY, AccumulatorType.METRIC_RESULTS, AccumulatorType.THEORETICAL_PREFIX_CACHE"""
 
 StreamExporterTypeStr: TypeAlias = str
 StreamExporterType = plugins.create_enum(PluginType.STREAM_EXPORTER, "StreamExporterType", module=__name__)
-"""Dynamic enum for stream exporter. Example: StreamExporterType.ACCURACY_JSONL_WRITER, StreamExporterType.OTEL_METRICS_STREAMER, StreamExporterType.SERVER_METRICS_JSONL_WRITER"""
+"""Dynamic enum for stream exporter. Example: StreamExporterType.ACCURACY_JSONL_WRITER, StreamExporterType.NETWORK_LATENCY_JSONL_WRITER, StreamExporterType.SERVER_METRICS_JSONL_WRITER"""
 
 AnalyzerTypeStr: TypeAlias = str
 AnalyzerType = plugins.create_enum(PluginType.ANALYZER, "AnalyzerType", module=__name__)

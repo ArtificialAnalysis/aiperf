@@ -251,6 +251,56 @@ class TestRecordProcessorCreateMetricRecordMetadata:
             sample_request_record.timestamp_ns, start, start + 200_000
         )
 
+    def test_create_metadata_failed_request_after_chunks_ends_at_last_chunk_and_records_failure(
+        self, mock_record_processor, sample_request_record
+    ):
+        """A stream that got a message and then failed ends at that message, and records when it failed."""
+        start_perf_ns = sample_request_record.start_perf_ns
+        sample_request_record.end_perf_ns = start_perf_ns + 600_000
+        sample_request_record.error = ErrorDetails(
+            type="TimeoutError", message="timed out", code=0
+        )
+
+        metadata = RecordProcessor._create_metric_record_metadata(
+            mock_record_processor,
+            sample_request_record,
+            "worker-1",
+            last_response_perf_ns=start_perf_ns + 2_000,
+            first_token_perf_ns=start_perf_ns + 2_000,
+        )
+
+        assert metadata.request_end_ns - metadata.request_start_ns == 2_000
+        assert metadata.request_failed_ns - metadata.request_start_ns == 600_000
+        assert metadata.first_token_ns - metadata.request_start_ns == 2_000
+
+    def test_create_metadata_failed_request_without_response_ends_and_fails_at_failure(
+        self, mock_record_processor, sample_request_record
+    ):
+        start_perf_ns = sample_request_record.start_perf_ns
+        sample_request_record.end_perf_ns = start_perf_ns + 600_000
+        sample_request_record.responses = []
+        sample_request_record.error = ErrorDetails(
+            type="ConnectionError", message="refused", code=0
+        )
+
+        metadata = RecordProcessor._create_metric_record_metadata(
+            mock_record_processor, sample_request_record, "worker-1"
+        )
+
+        assert metadata.request_end_ns - metadata.request_start_ns == 600_000
+        assert metadata.request_failed_ns == metadata.request_end_ns
+
+    def test_create_metadata_successful_request_has_no_first_token_or_failure_time(
+        self, mock_record_processor, sample_request_record
+    ):
+        """A successful request's first token is in its metrics, so the metadata holds none."""
+        metadata = RecordProcessor._create_metric_record_metadata(
+            mock_record_processor, sample_request_record, "worker-1"
+        )
+
+        assert metadata.first_token_ns is None
+        assert metadata.request_failed_ns is None
+
     def test_create_metadata_with_cancellation(
         self, mock_record_processor, sample_request_record
     ):
@@ -417,6 +467,59 @@ class TestRecordProcessorLockstepGuard:
         assert len(pushed.records) == 1
         assert pushed.records[0].metrics == {}
         assert pushed.error is not None
+
+    @pytest.mark.asyncio
+    async def test_forward_failed_record_fallback_row_names_the_loop_user(
+        self, sample_request_record
+    ):
+        """A loop run's wait limit places a request by its user, so the fallback row carries it too."""
+        sample_request_record.request_info.lane = 4
+        sample_request_record.request_info.outside_slice = True
+        mock_self = MagicMock(spec=RecordProcessor)
+        mock_self.service_id = "rp"
+        mock_self.records_push_client = AsyncMock()
+        mock_self._create_metric_record_metadata = MagicMock(
+            side_effect=ValueError("bad finish reason")
+        )
+
+        await RecordProcessor._forward_failed_record(
+            mock_self,
+            MagicMock(service_id="w1"),
+            sample_request_record,
+            None,
+            RuntimeError("boom"),
+        )
+
+        metadata = mock_self.records_push_client.push.await_args.args[0].metadata
+        assert (metadata.lane, metadata.outside_slice) == (4, True)
+
+    @pytest.mark.asyncio
+    async def test_forward_failed_record_fallback_row_records_when_request_failed(
+        self, sample_request_record
+    ):
+        sample_request_record.end_perf_ns = (
+            sample_request_record.start_perf_ns + 600_000
+        )
+        sample_request_record.error = ErrorDetails(
+            type="TimeoutError", message="timed out", code=0
+        )
+        mock_self = MagicMock(spec=RecordProcessor)
+        mock_self.service_id = "rp"
+        mock_self.records_push_client = AsyncMock()
+        mock_self._create_metric_record_metadata = MagicMock(
+            side_effect=ValueError("bad finish reason")
+        )
+
+        await RecordProcessor._forward_failed_record(
+            mock_self,
+            MagicMock(service_id="w1"),
+            sample_request_record,
+            None,
+            RuntimeError("boom"),
+        )
+
+        metadata = mock_self.records_push_client.push.await_args.args[0].metadata
+        assert metadata.request_failed_ns - metadata.request_start_ns == 600_000
 
     @pytest.mark.asyncio
     async def test_on_inference_results_forward_failed_record_raises_does_not_escape(

@@ -181,6 +181,29 @@ class RecordedTokens(AIPerfBaseModel):
     )
 
 
+class DatasetSource(AIPerfBaseModel):
+    """The exact dataset file a run loaded from Hugging Face."""
+
+    file: str = Field(description="Path of the file within the dataset repo.")
+    hf_revision: str = Field(description="Commit hash of the dataset repo revision.")
+    file_sha256: str | None = Field(
+        default=None,
+        description="SHA-256 of the file, when the Hugging Face cache stores it as an "
+        "LFS blob named by its hash.",
+    )
+    rung_hours: float | None = Field(
+        default=None,
+        gt=0,
+        description="Loop length, in hours, of the rung the run's user count replays, from the dataset's rungs.json. "
+        "None when the dataset names no rung.",
+    )
+    rung_requests: int | None = Field(
+        default=None,
+        ge=1,
+        description="Requests in that rung, as rungs.json counts them.",
+    )
+
+
 class TurnMetadata(AIPerfBaseModel):
     """Metadata of a turn."""
 
@@ -275,9 +298,6 @@ class TurnMetadata(AIPerfBaseModel):
         "no HTTP request. Propagated into the issued Credit so the worker returns it "
         "immediately without contacting the inference server. Stays False for normal "
         "turns.",
-    )
-    recorded_tokens: RecordedTokens | None = Field(
-        default=None, description="Mirrors ``Turn.recorded_tokens``."
     )
     prerequisites: list["TurnPrerequisite"] = Field(
         default_factory=list,
@@ -542,7 +562,6 @@ class Turn(AIPerfBaseModel):
             ),
             input_kind=self.input_kind,
             no_request=self.no_request,
-            recorded_tokens=self.recorded_tokens,
         )
 
 
@@ -694,6 +713,11 @@ class DatasetMetadata(AIPerfBaseModel):
         description="Dataset-level default for how prior turns are accumulated. "
         "Set by the loader based on dataset format semantics. "
         "Individual conversations can override this via their own context_mode field.",
+    )
+    source: DatasetSource | None = Field(
+        default=None,
+        description="The exact file the loader read, for loaders that download one "
+        "from Hugging Face.",
     )
 
     @field_validator("default_context_mode")

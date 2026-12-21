@@ -905,6 +905,16 @@ class PublicDataset(SystemPromptMixin, EndOnTruncationMixin):
         ),
     ]
 
+    hf_revision: Annotated[
+        str | None,
+        Field(
+            default=None,
+            description="Version of the HuggingFace dataset repo to load: a commit hash, tag or branch. "
+            "Only applies for HuggingFace-backed public dataset loaders. "
+            "Defaults to the version the loader names, or else the latest.",
+        ),
+    ]
+
     filters: Annotated[
         dict[str, str],
         Field(

@@ -37,11 +37,13 @@ from aiperf.common.exceptions import InvalidInferenceResultError
 from aiperf.common.finite import FiniteFloat
 from aiperf.common.models.base_models import AIPerfBaseModel
 from aiperf.common.models.branch_stats import BranchStats
-from aiperf.common.models.dataset_models import Turn
+from aiperf.common.models.dataset_models import DatasetSource, RecordedTokens, Turn
 from aiperf.common.models.error_models import ErrorDetails, ErrorDetailsCount
 from aiperf.common.models.export_models import JsonMetricResult, TelemetryExportData
+from aiperf.common.models.loop_slice_times import LoopRun
 from aiperf.common.models.model_endpoint_info import ModelEndpointInfo
-from aiperf.common.models.run_check_models import RunCheck
+from aiperf.common.models.pooled_speed_models import PooledSpeed, WindowThroughput
+from aiperf.common.models.run_check_models import RunStop
 from aiperf.common.models.server_metrics_models import ServerMetricsResults
 from aiperf.common.models.spec_decode_models import SpecDecodeAcceptanceRecord
 from aiperf.common.models.trace_models import BaseTraceData, TraceDataExport
@@ -168,7 +170,56 @@ class MetricValue(AIPerfBaseModel):
     unit: str
 
 
-class MetricRecordMetadata(AIPerfBaseModel):
+def reply_capped(
+    output_tokens: float, max_tokens: int | None, finish_reason: str | None
+) -> bool:
+    """Whether a reply ran until a cap: the server says so, or the reply reached the cap sent with its request.
+
+    The finish reason catches a cap the server applied below the one sent. It is the server's own word, so the
+    token count still decides when the server reports another reason.
+    """
+    return finish_reason == "length" or (
+        max_tokens is not None and output_tokens >= max_tokens
+    )
+
+
+class ReplyEnd(AIPerfBaseModel):
+    """The cap a reply was sent with and why the server stopped it."""
+
+    max_tokens: int | None = Field(
+        default=None, ge=1, description="The output cap sent with the request."
+    )
+    finish_reason: str | None = Field(
+        default=None,
+        description="Why the server stopped the reply, e.g. 'stop', 'length' or "
+        "'tool_calls'. None when the server reported none.",
+    )
+
+
+class LoopPlace(AIPerfBaseModel):
+    """Where a loop scenario's request sits: the lane that sent it, and whether it is measured.
+
+    Declared once for a request's context and for its exported metadata, which both carry it.
+    """
+
+    outside_slice: bool = Field(
+        default=False,
+        description="True when a loop scenario sent this request for load, not for "
+        "measurement. It stays in the record export and is left out of the metrics.",
+    )
+    slice_lane: int | None = Field(
+        default=None,
+        ge=0,
+        description="The loop lane whose slice holds this request; None outside a slice.",
+    )
+    lane: int | None = Field(
+        default=None,
+        ge=0,
+        description="The loop lane that sent this request, measured or not; None off the loop.",
+    )
+
+
+class MetricRecordMetadata(LoopPlace):
     """The metadata of a metric record for export."""
 
     session_num: int = Field(
@@ -191,6 +242,15 @@ class MetricRecordMetadata(AIPerfBaseModel):
     turn_index: int | None = Field(
         default=None,
         description="The index of the turn in the conversation (if applicable). This can be used to lookup the original request data from the inputs.json file.",
+    )
+    reply_end: ReplyEnd = Field(
+        default_factory=ReplyEnd,
+        description="The cap the reply was sent with and why the server stopped it.",
+    )
+    recorded_tokens: RecordedTokens | None = Field(
+        default=None,
+        description="Token counts of the recorded request and reply this turn replays, "
+        "when the dataset records them.",
     )
     source_trace_id: str | None = Field(
         default=None,
@@ -249,6 +309,19 @@ class MetricRecordMetadata(AIPerfBaseModel):
         ge=0,
         description="Client-observed HTTP response-body EOF in the controller's corrected wall-clock frame, including fully read error responses. None when EOF was not observed; distinct from request_end_ns, which retains its existing last-response semantics.",
     )
+    request_failed_ns: int | None = Field(
+        default=None,
+        ge=0,
+        description="For a failed request, the wall clock timestamp of when it failed, in the same frame as "
+        "request_end_ns. Later than request_end_ns when the request received part of a reply and then timed out or "
+        "lost its connection. None for a request that did not fail.",
+    )
+    first_token_ns: int | None = Field(
+        default=None,
+        ge=0,
+        description="For a failed request, the wall clock timestamp of its first token, measured as time.time_ns(), "
+        "if one arrived before it failed. A successful request's is in its time_to_first_token metric.",
+    )
     worker_id: str = Field(
         ..., description="The ID of the AIPerf worker that processed the request."
     )
@@ -282,16 +355,6 @@ class MetricRecordMetadata(AIPerfBaseModel):
         default=None,
         description="The wall clock timestamp of the request cancellation time measured as time.time_ns(), if applicable. "
         "This is only applicable to requests that were cancelled.",
-    )
-    outside_slice: bool = Field(
-        default=False,
-        description="True when a loop scenario sent this request for load, not for "
-        "measurement. It stays in the record export and is left out of the metrics.",
-    )
-    slice_lane: int | None = Field(
-        default=None,
-        ge=0,
-        description="The loop lane whose slice holds this request; None outside a slice.",
     )
     context_overflow_skip: bool = Field(
         default=False,
@@ -596,14 +659,32 @@ class ProfileResults(AIPerfBaseModel):
         "None when spec decode is off; forwarded to the aggregate JSON export and "
         "the dedicated console histogram line.",
     )
-    run_checks: list[RunCheck] | None = Field(
-        default=None,
-        description="End-of-run checks; None when the scenario runs none.",
-    )
     measuring_start_s: FiniteFloat | None = Field(
         default=None,
         description="For a loop scenario, seconds from the phase's first request to the start of measuring; None "
         "otherwise, or when measuring never started.",
+    )
+    run_stop: RunStop | None = Field(
+        default=None,
+        description="Why the run was stopped before its end; None when it ran to its end.",
+    )
+    loop_run: LoopRun | None = Field(
+        default=None,
+        description="For a loop scenario, the run's lanes, measuring window and idle skips.",
+    )
+    pooled_speed: PooledSpeed | None = Field(
+        default=None,
+        description="For a loop scenario, total output tokens divided by the time users spent waiting on the model.",
+    )
+    window_throughput: WindowThroughput | None = Field(
+        default=None,
+        description="For a loop scenario, the server's rate over the measuring window on all traffic: input and "
+        "output tokens per second. None when measuring never started.",
+    )
+    dataset_source: DatasetSource | None = Field(
+        default=None,
+        description="The exact dataset file the run loaded, for loaders that download "
+        "one from Hugging Face.",
     )
 
     def get(self, tag: MetricTagT) -> MetricResult | None:
@@ -966,7 +1047,7 @@ class AwsEventStreamMessage:
             return None
 
 
-class RecordContext(AIPerfBaseModel):
+class RecordContext(LoopPlace):
     """Slim per-record context attached to ``RequestRecord``.
 
     Carries *only* the fields the record-processor pipeline reads
@@ -1008,16 +1089,6 @@ class RecordContext(AIPerfBaseModel):
     credit_phase: CreditPhase = Field(
         ...,
         description="The type of credit phase (either warmup or profiling)",
-    )
-    outside_slice: bool = Field(
-        default=False,
-        description="True when a loop scenario sent this request for load, not for "
-        "measurement.",
-    )
-    slice_lane: int | None = Field(
-        default=None,
-        ge=0,
-        description="The loop lane whose slice holds this request; None outside a slice.",
     )
     max_tokens_override: int | None = Field(
         default=None,
@@ -1129,6 +1200,11 @@ class RecordContext(AIPerfBaseModel):
         description="``max_tokens`` from the originating turn. Populated at record-enrichment "
         "time so the record processor reads it directly off the record without the full ``turns`` "
         "list on the wire.",
+    )
+    recorded_tokens: RecordedTokens | None = Field(
+        default=None,
+        description="``recorded_tokens`` from the originating turn. Populated at "
+        "record-enrichment time, like ``max_tokens``.",
     )
     audio_duration_seconds: float | None = Field(
         default=None,
@@ -1850,6 +1926,9 @@ class ParsedResponseRecord:
     ran no verify step (``num_spec_steps == 0``). Its record is dropped, so
     ``spec_decode_acceptance`` is None; this flag lets the run count such
     requests separately from runs where spec decode is off."""
+
+    finish_reason: str | None = None
+    """Why the server stopped the reply, read from the raw responses before they are freed."""
 
     @cached_property
     def final_usage(self) -> Usage | None:

@@ -7,7 +7,6 @@ from datetime import datetime
 import orjson
 
 from aiperf.common.constants import NANOS_PER_SECOND
-from aiperf.common.enums import RunCheckStatus
 from aiperf.common.exceptions import DataExporterDisabled
 from aiperf.common.finite import is_finite_value, scrub_non_finite
 from aiperf.common.models import MetricResult
@@ -102,9 +101,9 @@ class MetricsJsonExporter(MetricsBaseExporter):
         )
 
         run_metadata: dict[str, object] = {}
-        dataset = public_dataset_provenance(self._cfg) or remote_dataset_provenance(
-            self._cfg
-        )
+        dataset = public_dataset_provenance(
+            self._cfg, getattr(self._results, "dataset_source", None)
+        ) or remote_dataset_provenance(self._cfg)
         if dataset is not None:
             run_metadata["dataset"] = dataset
         metric_duration_coverage = getattr(
@@ -203,11 +202,6 @@ class MetricsJsonExporter(MetricsBaseExporter):
                 runtime_invalid_reasons=list(
                     getattr(self._results, "runtime_submission_invalid_reasons", [])
                 ),
-                failed_run_checks=[
-                    check.name
-                    for check in self._results.run_checks or []
-                    if check.status == RunCheckStatus.FAIL
-                ],
             )
             run_metadata.update(
                 _build_run_metadata_dict(
@@ -215,6 +209,13 @@ class MetricsJsonExporter(MetricsBaseExporter):
                     submission_valid=submission_valid,
                     submission_invalid_reasons=submission_invalid_reasons,
                 )
+            )
+            from aiperf.common.changed_settings import changed_settings
+            from aiperf.common.scenario.registry import SCENARIOS
+
+            # Always written for a scenario run: an empty one says nothing was changed.
+            run_metadata["changed_settings"] = changed_settings(
+                scenario=SCENARIOS.get(scenario_name)
             )
 
         if run_metadata:
@@ -261,9 +262,14 @@ class MetricsJsonExporter(MetricsBaseExporter):
         if spec_decode_histogram is not None:
             export_data.pooled_spec_decode_acceptance_histogram = spec_decode_histogram
 
-        export_data.run_checks = getattr(self._results, "run_checks", None)
         export_data.measuring_start_s = getattr(
             self._results, "measuring_start_s", None
+        )
+        export_data.run_stop = getattr(self._results, "run_stop", None)
+        export_data.loop_run = getattr(self._results, "loop_run", None)
+        export_data.pooled_speed = getattr(self._results, "pooled_speed", None)
+        export_data.window_throughput = getattr(
+            self._results, "window_throughput", None
         )
 
     def _prepare_metrics_for_json(

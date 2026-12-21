@@ -297,8 +297,8 @@ class InferenceClient(AIPerfLifecycleMixin):
         request_info: RequestInfo,
     ) -> RequestRecord:
         """Enrich a RequestRecord with the original request info, hoisting
-        per-turn values (``max_tokens``, ``audio_duration_seconds``,
-        ``scheduled_send_ms``) from the dispatched (last) turn.
+        per-turn values (``max_tokens``, the recorded token counts,
+        ``audio_duration_seconds``, ``scheduled_send_ms``) from the dispatched (last) turn.
         """
         last_turn = request_info.turns[-1] if request_info.turns else None
         turn_model = last_turn.model if last_turn else None
@@ -307,6 +307,9 @@ class InferenceClient(AIPerfLifecycleMixin):
 
         if record.request_info is not None:
             record.request_info.max_tokens = last_turn.max_tokens if last_turn else None
+            record.request_info.recorded_tokens = (
+                last_turn.recorded_tokens if last_turn else None
+            )
             record.request_info.audio_duration_seconds = (
                 last_turn.audio_duration_seconds if last_turn else None
             )

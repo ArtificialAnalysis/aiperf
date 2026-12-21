@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiperf.common.aiperf_logger import AIPerfLogger
 from aiperf.common.constants import DEFAULT_BENCHMARK_GRACE_PERIOD_SECONDS
+from aiperf.common.enums import ExportLevel
 from aiperf.common.environment import Environment
 from aiperf.common.scenario.base import (
     ScenarioLockError,
@@ -101,6 +102,7 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
     _apply_trace_idle_gap_cap(run, spec, violations, applied)
     _apply_system_idle_gap_cap(run, spec, violations, applied)
     _apply_random_seed(run, spec, applied)
+    _apply_require_request_records(run, spec, violations, applied)
 
     # Some violations are never a meaningful override: a synthetic default
     # dataset under require_loader silently builds 1-turn Shakespeare sessions
@@ -856,6 +858,30 @@ def _apply_system_idle_gap_cap(
             )
     if valid:
         applied.append("system_idle_gap_cap")
+
+
+def _apply_require_request_records(
+    run: BenchmarkRun,
+    spec: ScenarioSpec,
+    violations: list[ScenarioViolation],
+    applied: list[str],
+) -> None:
+    """Refuse an export level that writes no per-request file."""
+    if not spec.require_request_records:
+        return
+    export_level = run.cfg.artifacts.export_level
+    if export_level == ExportLevel.SUMMARY:
+        violations.append(
+            ScenarioViolation(
+                flag="--export-level",
+                current_value=str(export_level),
+                required_value="records",
+                message=f"scenario {spec.name!r} works out its figures from the per-request file, which this "
+                "level does not write",
+            )
+        )
+    else:
+        applied.append("require_request_records")
 
 
 def _apply_random_seed(

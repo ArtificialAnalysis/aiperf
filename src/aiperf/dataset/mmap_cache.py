@@ -755,6 +755,7 @@ def _public_dataset_source_from_run(run: BenchmarkRun) -> dict[str, object] | No
             ),
             default=None,
         )
+    source["hf_revision"] = getattr(dataset, "hf_revision", None)
     return source
 
 

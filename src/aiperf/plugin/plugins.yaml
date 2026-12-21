@@ -1021,13 +1021,6 @@ accumulator:
     metadata:
       record_types: [metric_records]
 
-  run_checks:
-    class: aiperf.metrics.run_checks:RunChecksAccumulator
-    description: |
-      Sums the per-request figures the end-of-run checks grade.
-    metadata:
-      record_types: [metric_records]
-
   server_metrics:
     class: aiperf.server_metrics.accumulator:ServerMetricsAccumulator
     description: |
@@ -1094,6 +1087,15 @@ stream_exporter:
     description: |
       Record export JSONL writer that writes per-record metrics to JSONL files with
       display unit conversion and filtering. Enabled when export_level is RECORDS.
+    metadata:
+      record_types: [metric_records]
+
+  capped_replies_jsonl_writer:
+    class: aiperf.post_processors.capped_replies_jsonl_writer:CappedRepliesJSONLWriter
+    description: |
+      Writes each reply that reached max_tokens, with where it was cut off, its
+      compression and the end of its text, to profile_export_capped_replies.jsonl.
+      Enabled when the scenario records capped replies.
     metadata:
       record_types: [metric_records]
 
@@ -1324,11 +1326,6 @@ console_exporter:
     description: |
       Console exporter for accuracy benchmarking results. Displays accuracy scores,
       per-task breakdown, and grading details. Self-disables when accuracy mode is off.
-
-  run_checks:
-    class: aiperf.exporters.console_run_checks_exporter:ConsoleRunChecksExporter
-    description: |
-      Console table of the end-of-run checks.
 
 # =============================================================================
 # UI Implementations
@@ -2151,7 +2148,7 @@ public_dataset_loader:
       AgentPerf v2 coding agent sessions, hosted on HuggingFace as
       ArtificialAnalysis/agentperf-v2, one file per model and side.
       Usage: --scenario agentperf-v2 --public-dataset agentperf_v2
-      --hf-subset glm-5.3-flash/public
+      --hf-subset kimi-k3.1-pro/sets
     metadata:
       hf_dataset_name: ArtificialAnalysis/agentperf-v2
 

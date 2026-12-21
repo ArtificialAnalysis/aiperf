@@ -73,7 +73,12 @@ from aiperf.common.constants import MILLIS_PER_SECOND
 from aiperf.common.enums import CacheBustTarget, CreditPhase
 from aiperf.common.environment import Environment
 from aiperf.common.mixins import AIPerfLoggerMixin
-from aiperf.common.models.loop_slice_times import LoopSliceTimes
+from aiperf.common.models.loop_slice_times import (
+    LoopRun,
+    LoopSliceTimes,
+    MeasuringWindow,
+)
+from aiperf.common.models.run_check_models import RunStop
 from aiperf.common.scenario.base import TrajectoryWarmupFailedError
 from aiperf.common.scenario.context_overflow import is_context_overflow_response
 from aiperf.credit.dispatch import ChildDispatchResult, TurnAdmission
@@ -260,15 +265,22 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.measuring_started_at: float | None = None
         self.measuring_started_wall_ns: int | None = None
         self.measured_window_ns: tuple[int, int] | None = None
+        # When measuring ended and what ended it; the first ending counts
+        self.measuring_ended: tuple[int, str] | None = None
         self.lanes_measured_to_stop: list[int] = []
-        self._fail_task: asyncio.Task | None = None
+        self.run_stop: RunStop | None = None
+        self._stop_task: asyncio.Task | None = None
         self.early_slice_turns = 0
         self.measured_in_flight: dict[int, int] = {}
         self.lanes_scheduled_past: set[int] = set()
         self.late_measured_turns = 0
+        self._stop_on_length_refusal = False
         self._is_loop = getattr(conversation_source, "is_loop", False) is True
         if self._is_loop and config.phase == CreditPhase.PROFILING:
             self._lanes_in_slice = set(range(len(conversation_source.trajectories)))
+            self._stop_on_length_refusal = (
+                conversation_source.loop_rules.stop_on_length_refusal
+            )
             if conversation_source.loop_rules.measure_after_first_replies:
                 self.dispatching_first_requests = True
                 credit_issuer.replay_gate.hold(self._sent_at_start)
@@ -306,6 +318,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self._system_idle_jump_count = 0
         self._system_idle_seconds_skipped = 0.0
         self._system_idle_started_at: float | None = None
+        self._last_failure_at: float | None = None
+        self._lane_failed_at: dict[int, float] = {}
         self._system_idle_watchdog: asyncio.TimerHandle | None = None
         self._system_idle_summary_logged = False
 
@@ -477,7 +491,9 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                 self._dispatch_finite_root_on_lane_or_fail(lane)
             )
             return
-        self.scheduler.schedule_later(0.0, self._dispatch_recycled_on_lane(lane))
+        self.scheduler.schedule_later(
+            self._pause_left(lane), self._dispatch_recycled_on_lane(lane)
+        )
 
     async def setup_phase(self) -> None:
         """Phase-specific async setup.
@@ -652,7 +668,9 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
 
         idle_elapsed = max(0.0, now - self._system_idle_started_at)
         remaining_idle_budget = max(
-            0.0, self._system_idle_gap_cap_seconds - idle_elapsed
+            0.0,
+            self._system_idle_gap_cap_seconds - idle_elapsed,
+            self._pause_left(None),
         )
         if remaining_idle_budget <= _IDLE_WATCHDOG_EPSILON_SECONDS:
             remaining_idle_budget = 0.0
@@ -720,6 +738,21 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             return
         self._system_idle_watchdog.cancel()
         self._system_idle_watchdog = None
+
+    def _pause_left(self, lane: int | None) -> float:
+        """Seconds left of the loop's pause after a failed request: that lane's last, or with no lane, anyone's.
+
+        A lane waits it out before its next request, and a skip of idle time leaves it. With no pause, a server that
+        fails every request at once is never seen with a request in flight, and the rest of the loop goes out as
+        fast as it can be refused.
+        """
+        failed_at = (
+            self._last_failure_at if lane is None else self._lane_failed_at.get(lane)
+        )
+        if failed_at is None:
+            return 0.0
+        pause = self.conversation_source.loop_rules.pause_after_failure_seconds
+        return max(0.0, failed_at + pause - time.monotonic())
 
     def _capped_warmup_lead_ms(self, lead_ms: float) -> float:
         """Clamp a WARMUP lead to the global system-idle guard.
@@ -1077,7 +1110,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.scheduler.execute_async(send())
 
     def _mark_outside_slice(self, turn: TurnToSend) -> TurnToSend:
-        """Flag a turn outside its lane's slice, so metrics leave it out."""
+        """Stamp a turn with the lane that sends it, and flag one outside that lane's slice, so metrics leave it
+        out."""
         source = self.conversation_source
         lane = self._lane_of(turn.effective_root_correlation_id, turn.x_correlation_id)
         timestamp_ms = source.turn_timestamp_ms(turn.conversation_id, turn.turn_index)
@@ -1085,7 +1119,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.warning(
                 f"No loop place for {turn.conversation_id!r}; not measuring it."
             )
-            return _struct_replace(turn, outside_slice=True)
+            return _struct_replace(turn, outside_slice=True, lane=lane)
         if self.phase_started_at is None:
             self.phase_started_at = time.monotonic()
             if (
@@ -1105,11 +1139,11 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.measured_in_flight[lane] = self.measured_in_flight.get(lane, 0) + 1
             if lane not in self._lanes_in_slice:
                 self.late_measured_turns += 1
-            return _struct_replace(turn, slice_lane=lane)
+            return _struct_replace(turn, slice_lane=lane, lane=lane)
         if source.past_slice(lane, timestamp_ms):
             self.lanes_scheduled_past.add(lane)
             self.finish_lane_if_done(lane)
-        return _struct_replace(turn, outside_slice=True)
+        return _struct_replace(turn, outside_slice=True, lane=lane)
 
     def _measuring(self) -> bool:
         """Whether measuring has started: once every lane has had a successful first reply, where the loop asks for
@@ -1121,6 +1155,9 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             or self.first_requests_out
             or self.lanes_retrying_first_request
         ):
+            return False
+        # A first reply that comes back after sending stopped starts no measuring: nothing is left to measure.
+        if self.measuring_ended is not None or self.lifecycle.is_sending_complete:
             return False
         self.measuring_started_at = time.monotonic()
         self.measuring_started_wall_ns = time.time_ns()
@@ -1150,6 +1187,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         if self.lifecycle.is_sending_complete:
             return
         self.measured_window_ns = (self.measuring_started_wall_ns, time.time_ns())
+        self._end_measuring("time", at_ns=self.measured_window_ns[1])
         self.lanes_measured_to_stop = sorted(self._lanes_in_slice)
         self.info(
             f"Loop: measured for {self.conversation_source.loop_rules.measure_for_seconds:.0f} s; stopping with "
@@ -1161,7 +1199,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.credit_issuer.signal_sending_complete()
 
     def _end_if_not_settled(self) -> None:
-        """Fail the run when some lane has still not had a successful first reply at the loop's wait cap."""
+        """Stop the run when some lane has still not had a successful first reply at the loop's wait cap."""
         if self.lifecycle.is_sending_complete or not (
             self.first_requests_out or self.lanes_retrying_first_request
         ):
@@ -1172,16 +1210,54 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             f"{self.conversation_source.loop_rules.measure_wait_cap_seconds:.0f} s into the phase; ending the run "
             f"(raise AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS to wait longer)"
         )
-        self.error(message)
-        self._fail_task = asyncio.get_running_loop().create_task(
-            self.credit_issuer.fail_phase(RuntimeError(message))
+        self.stop_run("first_reply_cap", message)
+
+    def stop_run(self, reason: str, detail: str) -> None:
+        """Stop the run before its end: no new requests go out and those in flight are cancelled. The results are
+        still written, with the reason. A second stop keeps the first reason."""
+        if self.run_stop is not None:
+            return
+        self.error(detail)
+        self.run_stop = RunStop(reason=reason, detail=detail)
+        self._end_measuring("stop")
+        self.lifecycle.finish_loop()
+        # Sending stops before this returns; only the cancelling waits for the event loop.
+        self.credit_issuer.stop_issuing()
+        self.credit_issuer.signal_sending_complete()
+        self._stop_task = asyncio.get_running_loop().create_task(
+            self.credit_issuer.cancel_in_flight()
         )
 
+    def _end_measuring(self, ended_by: str, at_ns: int | None = None) -> None:
+        """Note when measuring ended and why, unless it already has.
+
+        Each ending of the loop's own is noted before it stops the sending. So sending that has already stopped was
+        stopped by a limit on the run, at that moment, whatever comes back while requests in flight finish.
+        """
+        if self.measuring_ended is not None:
+            return
+        if self.lifecycle.is_sending_complete:
+            ended_by, at_ns = "run_limit", self.lifecycle.sending_complete_at_ns
+        self.measuring_ended = (at_ns or time.time_ns(), ended_by)
+
     def loop_slice_times(self) -> LoopSliceTimes | None:
-        """Each lane's slice edges and the idle skips, for the throughput time base."""
+        """Each lane's slice edges and the idle skips, for the throughput time base, and the run's measuring window."""
         if not self._is_loop or self.config.phase != CreditPhase.PROFILING:
             return None
         source = self.conversation_source
+        # Only once sending is over. Read any earlier, measuring has not ended, and noting an end here would keep
+        # the run from measuring on.
+        if self.lifecycle.is_sending_complete:
+            self._end_measuring("run_limit")
+        ended = self.measuring_ended
+        window = None
+        if self.measuring_started_wall_ns is not None and ended is not None:
+            end_ns, ended_by = ended
+            window = MeasuringWindow(
+                start_ns=self.measuring_started_wall_ns,
+                end_ns=max(end_ns, self.measuring_started_wall_ns),
+                ended_by=ended_by,
+            )
         return LoopSliceTimes(
             edge_ms=[
                 source.loop_slice_edge_ms(lane, self._first_measured.get(lane))
@@ -1193,6 +1269,12 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             if self.measuring_started_at is None
             else self.measuring_started_at - self.phase_started_at,
             window_lanes=self.lanes_measured_to_stop,
+            run_stop=self.run_stop,
+            loop_run=LoopRun(
+                lanes=len(source.trajectories),
+                window=window,
+                idle_skips=self._idle_skips,
+            ),
         )
 
     def _finish_lane_past_its_slice(self, credit: Credit) -> None:
@@ -1250,8 +1332,21 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                 f"Loop: {self.late_measured_turns} measured turns were sent after their lane passed its slice; "
                 f"{self.early_slice_turns} slice turns were sent before measuring started and not measured"
             )
+            self._end_measuring("slices")
             self.lifecycle.finish_loop()
             self.credit_issuer.signal_sending_complete()
+
+    def note_failed_request(self, credit: Credit, *, cancelled: bool) -> None:
+        """Note when a lane's request failed, for the pause before its next one.
+
+        Called before anything is sent on the back of the return: a subagent's last turn can end its session's
+        tree, and so start the lane's next session, before the return is observed.
+        """
+        if not self._is_loop or cancelled or credit.no_request:
+            return
+        self._last_failure_at = time.monotonic()
+        if credit.lane is not None:
+            self._lane_failed_at[credit.lane] = self._last_failure_at
 
     def observe_credit_return(
         self,
@@ -1267,7 +1362,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         Finite replay validates successful completion, transport EOF, and clock
         spread, raising RuntimeError on a fatal terminal failure. A failed first
         request lets the lane's requests through the hold until its next root
-        request is sent.
+        request is sent. Stops the run at a request the server refuses as too
+        long, where the loop's rules ask for that.
         """
         failed = error is not None or cancelled
         if self.config.finite_replay:
@@ -1279,8 +1375,21 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             )
         else:
             self.credit_issuer.replay_gate.complete(credit)
+        # A server that cannot take the dataset's prompts is not allowed, so the first refusal ends the run.
+        if (
+            self._stop_on_length_refusal
+            and failed
+            and not cancelled
+            and is_context_overflow_response(body=error)
+        ):
+            self.stop_run(
+                "context_overflow",
+                f"Loop: the server refused a request of lane {credit.lane} as too long for its context; ending the "
+                f"run. The server said: {error[:200]}",
+            )
         first_request = (credit.x_correlation_id, credit.turn_index)
-        if first_request in self.first_requests_out:
+        # After a stop, no first request is retried.
+        if first_request in self.first_requests_out and self.run_stop is None:
             self.first_requests_out.discard(first_request)
             if failed:
                 lane = self._lane_of(
@@ -1291,7 +1400,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                     f"Loop: the first request of lane {lane} failed; its next request goes out as its first"
                 )
             self._release_if_first_requests_back()
-        if self._lanes_in_slice:
+        # After a stop, the requests that come back finish no slice.
+        if self._lanes_in_slice and self.run_stop is None:
             self._finish_lane_past_its_slice(credit)
         if not self._accelerated_warmup_started:
             return
@@ -2141,13 +2251,21 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                 await self.credit_issuer.issue_credit(turn)
             return
 
-        if next_meta.delay_ms is None or next_meta.delay_ms <= 0:
+        delay_ms = next_meta.delay_ms or 0
+        if self._lane_failed_at:
+            # A lane whose request failed does not send its next one at once: see LoopRules.
+            lane = self._lane_of(
+                turn.effective_root_correlation_id, turn.x_correlation_id
+            )
+            if lane is not None:
+                delay_ms = max(delay_ms, self._pause_left(lane) * MILLIS_PER_SECOND)
+        if delay_ms <= 0:
             if turn.agent_depth > 0:
                 await self._issue_child_continuation_or_drain(turn)
             else:
                 await self.credit_issuer.issue_credit(turn)
             return
-        delay_s = next_meta.delay_ms / MILLIS_PER_SECOND
+        delay_s = delay_ms / MILLIS_PER_SECOND
         if turn.agent_depth > 0:
             self._schedule_child_turn(
                 delay_s, turn, self._issue_child_continuation_or_drain

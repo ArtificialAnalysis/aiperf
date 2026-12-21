@@ -52,6 +52,7 @@ from aiperf.common.models import (
     SessionPayloads,
     Turn,
 )
+from aiperf.common.models.dataset_models import DatasetSource
 from aiperf.common.tokenizer import Tokenizer
 from aiperf.config.artifacts import OutputDefaults
 from aiperf.config.dataset import FileDataset, PublicDataset
@@ -145,6 +146,7 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
         self._backing_store: DatasetBackingStoreProtocol | None = None
         self._dataset_client: DatasetClientStoreProtocol | None = None
         self._default_context_mode: ConversationContextMode | None = None
+        self._dataset_source: DatasetSource | None = None
         # The CustomDatasetComposer's resolved dataset type (set on adoption),
         # used by the inputs.json skip decision for weka/raw/payload loaders.
         self._detected_dataset_type: CustomDatasetType | None = None
@@ -612,6 +614,7 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
             raise
         if self.stop_requested:
             raise asyncio.CancelledError
+        self._dataset_source = getattr(composer, "source", None)
         return conversations, composer.get_default_context_mode(), None
 
     async def _load_composed_dataset(
@@ -1198,6 +1201,7 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
                 ],
                 sampling_strategy=sampling_strategy,
                 default_context_mode=context_mode,
+                source=self._dataset_source,
             )
             self.info(
                 f"sampling strategy: {dataset_metadata.sampling_strategy}, "

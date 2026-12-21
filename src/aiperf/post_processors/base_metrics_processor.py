@@ -66,8 +66,8 @@ class BaseMetricsProcessor(AIPerfLifecycleMixin, ABC):
             # actually follows the schedule.
             disallowed_flags |= MetricFlags.FIXED_SCHEDULE_ONLY
         scenario = self.run.cfg.scenario
-        if scenario is None or not get_scenario(scenario).run_checks:
-            disallowed_flags |= MetricFlags.RUN_CHECKS_ONLY
+        if scenario is None or not get_scenario(scenario).record_capped_replies:
+            disallowed_flags |= MetricFlags.CAPPED_REPLIES_ONLY
 
         # NOTE: We don't filter out INTERNAL metrics here, because they are often required for other metrics
 

@@ -73,6 +73,7 @@ INPUT_FIELDS: frozenset[str] = frozenset(
         "fixed_schedule_start_offset",
         "goodput",
         "headers",
+        "hf_dataset_revision",
         "hf_dataset_subset",
         "hf_mooncake_dataset",
         "hf_mooncake_split",

@@ -89,7 +89,6 @@ from aiperf.controller.system_controller_models import (
 from aiperf.controller.system_mixins import SignalHandlerMixin
 from aiperf.credit.messages import CreditsCompleteMessage
 from aiperf.exporters.exporter_manager import ExporterFailure, ExporterManager
-from aiperf.metrics.run_checks import check_acceptance_length
 from aiperf.plugin import plugins
 from aiperf.plugin.enums import PluginType, ServiceRunType, ServiceType, UIType
 from aiperf.records.records_manager import ERROR_FATAL_DETAIL_KEY
@@ -1818,6 +1817,19 @@ class SystemController(
                 )
             )
 
+        run_stop = message.results.results and message.results.results.run_stop
+        if run_stop:
+            # Results are still exported; the exit code marks the run as stopped.
+            self._exit_errors.append(
+                ExitErrorInfo(
+                    error_details=ErrorDetails(
+                        type="RunStopped", message=run_stop.detail
+                    ),
+                    operation=f"run_stopped:{run_stop.reason}",
+                    service_id=message.service_id,
+                )
+            )
+
         self.debug(
             lambda: (
                 f"Error summary: {message.results.results.error_summary if message.results.results else 'N/A'}"
@@ -2813,7 +2825,11 @@ class SystemController(
         aggregation stage reported an error) and still hold a complete,
         exportable record set.
         """
-        return bool(self._profile_results and self._profile_results.results.records)
+        results = self._profile_results and self._profile_results.results
+        if not results:
+            return False
+        # A run stopped early has a verdict to write though nothing was measured.
+        return bool(results.records or results.run_stop)
 
     async def _report_post_shutdown_results_and_errors(self) -> None:
         """Print benchmark results and/or exit errors before final shutdown.
@@ -2882,7 +2898,7 @@ class SystemController(
         if not await self._begin_results_export_transaction():
             return
 
-        if not self._profile_results or not self._profile_results.results.records:
+        if not self._has_exportable_results():
             if self._startup_cancel_requested:
                 self.info(
                     "Benchmark cancelled during startup before collecting records"
@@ -2907,7 +2923,12 @@ class SystemController(
             return
 
         results = self._profile_results.results
-        if results.successful_request_count == 0 and results.error_request_count > 0:
+        # A stopped run is written even when every request failed: its stop says why, and is an exit error already.
+        if (
+            results.successful_request_count == 0
+            and results.error_request_count > 0
+            and not results.run_stop
+        ):
             self.error(
                 f"All {results.error_request_count} inference request(s) failed; "
                 "no successful responses were collected."
@@ -2934,15 +2955,6 @@ class SystemController(
             console.width = 100
 
         self._inject_accuracy_results_into_records()
-
-        # Server metrics reach only the controller, so this check is graded here.
-        if results.run_checks is not None:
-            per_request = results.get("spec_decode_token_weighted_acceptance_length")
-            results.run_checks.append(
-                check_acceptance_length(
-                    self._server_metrics_results, per_request and per_request.avg
-                )
-            )
 
         exporter_manager = ExporterManager(
             results=self._profile_results.results,

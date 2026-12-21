@@ -6,6 +6,7 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 
 from aiperf.common.models import Conversation
+from aiperf.common.models.dataset_models import DatasetSource
 from aiperf.common.tokenizer import Tokenizer
 from aiperf.config.dataset import PublicDataset
 from aiperf.dataset.composer.base import BaseDatasetComposer
@@ -30,6 +31,7 @@ class PublicDatasetComposer(BaseDatasetComposer):
         if not isinstance(dataset, PublicDataset):
             raise ValueError("PublicDatasetComposer requires a public dataset.")
         self._public_dataset = dataset
+        self.source: DatasetSource | None = None
 
     def create_dataset(self) -> list[Conversation]:
         raise NotImplementedError("Use create_dataset_async() for public datasets")
@@ -54,6 +56,7 @@ class PublicDatasetComposer(BaseDatasetComposer):
         )
 
         data = await loader.load_dataset()
+        self.source = getattr(loader, "source", None)
         conversations = await loader.convert_to_conversations(data)
 
         await asyncio.to_thread(self._finalize_dataset, conversations)
@@ -152,13 +155,7 @@ class PublicDatasetComposer(BaseDatasetComposer):
         if loader_metadata.is_trace:
             self._inject_trace_kwargs(loader_metadata, kwargs)
 
-        if self._public_dataset.filters:
-            if not self._loader_accepts_kwarg(loader_class, "filters"):
-                raise ValueError(
-                    f"Public dataset {dataset_type!r} does not support --dataset-filter"
-                )
-            kwargs["filters"] = self._public_dataset.filters
-
+        kwargs.update(self._requested_options(dataset_type, loader_class))
         return kwargs
 
     def _set_opt_in_kwarg(
@@ -188,6 +185,26 @@ class PublicDatasetComposer(BaseDatasetComposer):
                 f"{name!r} on its constructor (e.g. {supporting_loaders})."
             )
         kwargs[name] = value
+
+    def _requested_options(
+        self, dataset_type: PublicDatasetType, loader_class: type
+    ) -> dict[str, Any]:
+        """The options the user set that only some loaders take.
+
+        Raises:
+            ValueError: this loader does not take one of them.
+        """
+        options = {
+            "filters": ("--dataset-filter", self._public_dataset.filters),
+            "hf_revision": ("--hf-revision", self._public_dataset.hf_revision),
+        }
+        requested = {name: value for name, (_, value) in options.items() if value}
+        for name in requested:
+            if not self._loader_accepts_kwarg(loader_class, name):
+                raise ValueError(
+                    f"Public dataset {dataset_type!r} does not support {options[name][0]}"
+                )
+        return requested
 
     def _inject_trace_kwargs(
         self, loader_metadata: Any, kwargs: dict[str, Any]

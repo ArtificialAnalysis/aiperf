@@ -36,12 +36,15 @@ class BaseHFDatasetLoader(BasePublicDatasetLoader):
         hf_dataset_name: str,
         hf_split: str = "train",
         hf_subset: str | None = None,
+        hf_revision: str | None = None,
         streaming: bool = False,
         **kwargs,
     ) -> None:
         self.hf_dataset_name = hf_dataset_name
         self.hf_split = hf_split
         self.hf_subset = hf_subset
+        if hf_revision is not None:
+            self.hf_revision = hf_revision
         self.streaming = streaming
         super().__init__(run=run, **kwargs)
 

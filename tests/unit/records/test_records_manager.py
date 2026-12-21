@@ -1126,6 +1126,7 @@ def _create_manager_for_timing_dispatch() -> RecordsManager:
     manager._complete_credit_phases = set()
     manager._phase_branch_stats = {}
     manager._latest_branch_stats = None
+    manager._dataset_source = None
     manager._dispatch_record = AsyncMock(return_value=[])
     manager.info = MagicMock()
     manager.notice = MagicMock()
@@ -1935,8 +1936,11 @@ class TestRecordsManagerAnalyzerMetrics:
         manager.exception = MagicMock()
         manager.service_id = "records-manager-test"
         manager._latest_branch_stats = None
+        manager._dataset_source = None
         manager._incomplete_reason = None
         manager.measuring_start_s = None
+        manager.run_stop = None
+        manager.loop_run = None
         manager.publish = AsyncMock()
         manager._skipped_context_overflow_counts_by_phase = {
             CreditPhase.WARMUP: 0,
@@ -2150,7 +2154,7 @@ class TestRecordsManagerDatasetConfiguredBarrier:
         manager._accumulators = {AccumulatorType.METRIC_RESULTS: acc}
         manager._stream_exporters = {MagicMock(): exp}
         message = MagicMock()
-        message.metadata = {"task": "accuracy"}
+        message.metadata = MagicMock(source=None)
 
         await manager._on_dataset_configured(message)
 

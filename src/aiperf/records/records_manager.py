@@ -74,6 +74,10 @@ from aiperf.common.models import (
     TimesliceResult,
     WorkerProcessingStats,
 )
+from aiperf.common.models.dataset_models import DatasetSource
+from aiperf.common.models.loop_slice_times import LoopRun
+from aiperf.common.models.pooled_speed_models import LoopScore
+from aiperf.common.models.run_check_models import RunStop
 from aiperf.common.results_markers import CHECKPOINTS_DIR_NAME
 from aiperf.common.scenario.registry import get_scenario
 from aiperf.common.types import MetricTagT
@@ -93,7 +97,7 @@ from aiperf.metrics.cache_reporting_hint import (
     CACHE_REPORTING_HINT,
     usage_without_cache_in_record,
 )
-from aiperf.metrics.run_checks import RunChecksAccumulator
+from aiperf.metrics.loop_grading import score_export
 from aiperf.network_latency.accumulator import NetworkLatencyAccumulator
 from aiperf.plugin import plugins
 from aiperf.plugin.enums import (
@@ -880,6 +884,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         # for non-DAG runs. The top-level profile summary spans every concrete
         # profiling phase, so its branch counters do too.
         self._latest_branch_stats: BranchStats | None = None
+        self._dataset_source: DatasetSource | None = None
 
         # Per-concrete-phase BranchStats snapshots. The index is part of the
         # key because named phase lists may contain several profiling phases.
@@ -912,6 +917,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         # expected record. Propagated onto ProfileResults.incomplete_reason.
         self._incomplete_reason: str | None = None
         self.measuring_start_s: float | None = None
+        self.run_stop: RunStop | None = None
+        self.loop_run: LoopRun | None = None
 
         self._telemetry_state = ErrorTrackingState()
         self._telemetry_completion_expected = not self.run.cfg.gpu_telemetry_disabled
@@ -1639,6 +1646,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         for handler in (*self._accumulators.values(), *self._stream_exporters.values()):
             if hasattr(handler, "on_dataset_configured"):
                 handler.on_dataset_configured(message.metadata)
+        self._dataset_source = message.metadata.source
         self._dataset_configured_event.set()
 
     @on_message(MessageType.CREDIT_PHASE_START)
@@ -1705,6 +1713,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             ] = message.branch_stats
         if message.loop_slice_times is not None:
             self.measuring_start_s = message.loop_slice_times.measuring_start_s
+            self.run_stop = message.loop_slice_times.run_stop
+            self.loop_run = message.loop_slice_times.loop_run
             for target in self._metric_record_accumulators:
                 set_loop_slice_times = getattr(target, "set_loop_slice_times", None)
                 if callable(set_loop_slice_times):
@@ -2638,6 +2648,30 @@ class RecordsManager(PullClientMixin, BaseComponentService):
 
         return records_results or None
 
+    async def _score_run(self) -> LoopScore | None:
+        """Work out the run's figures from the per-request file it has just written.
+
+        Reading the file back keeps one way of computing them: whoever holds the file gets the same ones.
+        None when the run wrote no per-request file, or it cannot be read.
+        """
+        # A run that writes no per-request file must not read one an earlier run left in the same directory.
+        writer = self._stream_exporters.get(StreamExporterType.RECORD_EXPORT)
+        if writer is None:
+            return None
+        requests_file = self.run.cfg.artifacts.profile_export_jsonl_file
+        if getattr(writer, "write_failed", False):
+            self.error(f"Not scoring the run from {requests_file}: a write to it failed, so it may lack records")  # fmt: skip
+            return None
+        try:
+            # A writer that wrote no row removes its file: the run is then scored on no requests.
+            wrote_rows = getattr(writer, "lines_written", None) != 0
+            if wrote_rows and not await asyncio.to_thread(requests_file.is_file):
+                return None
+            return await asyncio.to_thread(score_export, requests_file, self.loop_run)
+        except Exception as e:  # noqa: BLE001 - a run that cannot be scored must still write its results
+            self.error(f"Could not score the run from {requests_file}: {e!r}")
+            return None
+
     async def _finalize_stream_exporters(self) -> list[ErrorDetails]:
         """Flush all stream exporters and return every finalization failure.
 
@@ -2830,16 +2864,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         # all accumulators have summarized, reading peers via the SummaryContext.
         records_results.extend(await self._run_analyzers(summary_ctx))
 
-        run_checks_accumulator = summary_ctx.accumulators.get(
-            AccumulatorType.RUN_CHECKS
-        )
-        run_checks = (
-            run_checks_accumulator.run_checks(
-                self._skipped_context_overflow_counts_by_phase.get(phase, 0)
-            )
-            if isinstance(run_checks_accumulator, RunChecksAccumulator)
-            else None
-        )
+        # After the stream exporters are flushed: the figures come from the file they wrote.
+        score = await RecordsManager._score_run(self) if self.loop_run else None
 
         # Set by the stall watchdog when it forced finalization on a run that
         # never received all of its records.
@@ -2876,8 +2902,12 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 pooled_spec_decode_acceptance_histogram=_pooled_spec_decode_histogram(
                     summary_ctx
                 ),
-                run_checks=run_checks,
                 measuring_start_s=self.measuring_start_s,
+                run_stop=self.run_stop,
+                loop_run=self.loop_run,
+                pooled_speed=score.pooled_speed if score else None,
+                window_throughput=score.window_throughput if score else None,
+                dataset_source=self._dataset_source,
             ),
             errors=error_results,
             fatal_errors=fatal_errors,
