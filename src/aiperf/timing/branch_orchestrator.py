@@ -269,6 +269,7 @@ class BranchOrchestrator:
         cache_bust_ledger=None,
         allow_accelerated_warmup: bool = False,
         scheduler: LoopScheduler | None = None,
+        joins_wait_for_children_only: bool = False,
     ) -> None:
         self._cs = conversation_source
         self._issuer = credit_issuer
@@ -292,6 +293,7 @@ class BranchOrchestrator:
         self._session_tree_registry = session_tree_registry
         self._allow_accelerated_warmup = allow_accelerated_warmup
         self._scheduler = scheduler
+        self._joins_wait_for_children_only = joins_wait_for_children_only
         self._accelerated_warmup_started = False
         self._handoff_snapshot_taken = False
         # child x_correlation_id -> its tree's root_correlation_id, so the
@@ -1685,7 +1687,7 @@ class BranchOrchestrator:
         # time and child completion -- but its replay-time condition is
         # immediately ready in zero-idle warmup. Child completion is still
         # mandatory, so this cannot release a parent ahead of its subagents.
-        if self._accelerated_warmup_started:
+        if self._accelerated_warmup_started or self._joins_wait_for_children_only:
             delay_ms = 0.0
 
         # Under fixed schedule the deadline is an instant on the recorded
