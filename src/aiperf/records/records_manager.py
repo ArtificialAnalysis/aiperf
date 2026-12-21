@@ -2480,16 +2480,12 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         run_checks_accumulator = summary_ctx.accumulators.get(
             AccumulatorType.RUN_CHECKS
         )
-        runs_checks = isinstance(run_checks_accumulator, RunChecksAccumulator)
         run_checks = (
             run_checks_accumulator.run_checks(
                 self._skipped_context_overflow_counts_by_phase.get(phase, 0)
             )
-            if runs_checks
+            if isinstance(run_checks_accumulator, RunChecksAccumulator)
             else None
-        )
-        run_diagnostics = (
-            run_checks_accumulator.run_diagnostics() if runs_checks else None
         )
 
         # Set by the stall watchdog when it forced finalization on a run that
@@ -2524,7 +2520,6 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 ),
                 run_checks=run_checks,
                 measuring_start_s=self.measuring_start_s,
-                run_diagnostics=run_diagnostics,
                 dataset_source=self._dataset_source,
             ),
             errors=error_results,

@@ -12,10 +12,7 @@ from aiperf.common.finite import FiniteFloat
 from aiperf.common.models.base_models import AIPerfBaseModel
 from aiperf.common.models.branch_stats import BranchStats
 from aiperf.common.models.error_models import ErrorDetailsCount
-from aiperf.common.models.run_check_models import (
-    RunCheck,
-    RunDiagnostics,
-)
+from aiperf.common.models.run_check_models import RunCheck
 from aiperf.config.config import BenchmarkConfig
 from aiperf.gpu_telemetry.constants import UNKNOWN_GPU_TELEMETRY_PLATFORM
 
@@ -388,10 +385,4 @@ class JsonExportData(AIPerfBaseModel):
     measuring_start_s: FiniteFloat | None = Field(
         default=None,
         description="For a loop scenario, seconds from the run's first request to the start of measuring.",
-    )
-    run_diagnostics: RunDiagnostics | None = Field(
-        default=None,
-        description="Figures behind the run checks: reply lengths against the "
-        "recording and how capped replies were cut off. Present only for scenarios "
-        "that run checks.",
     )

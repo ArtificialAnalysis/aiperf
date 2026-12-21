@@ -234,7 +234,6 @@ class MetricsJsonExporter(MetricsBaseExporter):
         export_data.measuring_start_s = getattr(
             self._results, "measuring_start_s", None
         )
-        export_data.run_diagnostics = getattr(self._results, "run_diagnostics", None)
 
     def _prepare_metrics_for_json(
         self, metric_results: Iterable[MetricResult]
