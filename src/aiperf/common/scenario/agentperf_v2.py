@@ -19,6 +19,8 @@ AGENTPERF_V2 = ScenarioSpec(
     require_cache_bust=CacheBustTarget.FIRST_TURN_PREFIX,
     run_checks=True,
     system_idle_gap_cap_seconds=0.0,
+    # The benchmark duration already bounds the run, and one reply can take longer than the stall limit.
+    environment_defaults={"RECORD": {"PROGRESS_STALL_TIMEOUT": 0}},
     loop=LoopRules(
         burn_in_seconds=0,
         measure_after_first_replies=True,
