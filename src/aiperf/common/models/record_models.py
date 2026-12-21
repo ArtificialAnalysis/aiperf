@@ -43,7 +43,6 @@ from aiperf.common.models.loop_slice_times import LoopRun
 from aiperf.common.models.model_endpoint_info import ModelEndpointInfo
 from aiperf.common.models.run_check_models import (
     RunCheck,
-    RunDiagnostics,
     RunStop,
 )
 from aiperf.common.models.server_metrics_models import ServerMetricsResults
@@ -298,6 +297,13 @@ class MetricRecordMetadata(LoopPlace):
         ...,
         description="The wall clock timestamp of the request end time measured as time.time_ns(). If the request failed, "
         "this will be the time of the error.",
+    )
+    request_failed_ns: int | None = Field(
+        default=None,
+        ge=0,
+        description="For a failed request, the wall clock timestamp of when it failed, in the same frame as "
+        "request_end_ns. Later than request_end_ns when the request received part of a reply and then timed out or "
+        "lost its connection. None for a request that did not fail.",
     )
     first_token_ns: int | None = Field(
         default=None,
@@ -598,10 +604,6 @@ class ProfileResults(AIPerfBaseModel):
     loop_run: LoopRun | None = Field(
         default=None,
         description="For a loop scenario, the run's lanes, measuring window and idle skips.",
-    )
-    run_diagnostics: RunDiagnostics | None = Field(
-        default=None,
-        description="Figures behind the run checks; None when the scenario runs none.",
     )
     dataset_source: DatasetSource | None = Field(
         default=None,

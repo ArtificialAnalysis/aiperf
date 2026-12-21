@@ -2,10 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from typing import Literal
 
-from pydantic import (
-    Field,
-    NonNegativeInt,
-)
+from pydantic import Field
 
 from aiperf.common.enums import RunCheckStatus
 from aiperf.common.finite import FiniteFloat
@@ -29,47 +26,6 @@ class CappedReply(AIPerfBaseModel):
     )
     text_tail: str = Field(
         description="The last characters of the reply's reasoning and answer text."
-    )
-
-
-class LengthSummary(AIPerfBaseModel):
-    """Distribution of reply lengths in output tokens."""
-
-    p50: FiniteFloat = Field(ge=0, description="Median reply length.")
-    p90: FiniteFloat = Field(ge=0, description="90th percentile reply length.")
-    p99: FiniteFloat = Field(ge=0, description="99th percentile reply length.")
-    share_at_least_2048_pct: FiniteFloat = Field(
-        ge=0, le=100, description="Percent of replies of 2,048 tokens or more."
-    )
-    share_at_least_4096_pct: FiniteFloat = Field(
-        ge=0, le=100, description="Percent of replies of 4,096 tokens or more."
-    )
-
-
-class RunDiagnostics(AIPerfBaseModel):
-    """Figures behind the run checks that compare a replay with its recording."""
-
-    replies_compared: int = Field(
-        ge=0, description="Measured replies whose turn has a recorded reply length."
-    )
-    replay_lengths: LengthSummary | None = Field(
-        default=None,
-        description="Lengths of those replies in this run. None when none were compared.",
-    )
-    recorded_lengths: LengthSummary | None = Field(
-        default=None,
-        description="Recorded lengths on the same turns. None when none were compared.",
-    )
-    capped_replies: int = Field(
-        ge=0, description="Measured replies that reached max_tokens."
-    )
-    capped_where_recording_reached_cap: int = Field(
-        ge=0,
-        description="Capped replies whose turn's recorded reply also reached max_tokens.",
-    )
-    capped_cut_off_in: dict[CutOffIn, NonNegativeInt] = Field(
-        default_factory=dict,
-        description="Capped replies by the part of the reply the cap cut off.",
     )
 
 
