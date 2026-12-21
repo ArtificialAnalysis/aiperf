@@ -16,7 +16,6 @@ from aiperf.dataset.composer.public import PublicDatasetComposer
 from aiperf.dataset.loader.hf_instruction_response import (
     HFInstructionResponseDatasetLoader,
 )
-from aiperf.dataset.loader.sharegpt import ShareGPTLoader
 from aiperf.plugin.enums import DatasetSamplingStrategy
 from aiperf.plugin.schema.schemas import PublicDatasetLoaderMetadata
 from tests.harness.optional_deps import HAS_DATASETS, HAS_SOUNDFILE
@@ -456,30 +455,6 @@ class TestPublicDatasetComposerHFSubsetOverride:
             )
 
         assert kwargs["hf_subset"] == "cli-subset"
-
-    async def test_cli_revision_reaches_a_huggingface_loader(self, cli_config):
-        cli_config.hf_dataset_revision = "v1"
-        composer = _make_composer(cli_config)
-
-        with patch(
-            "aiperf.dataset.composer.public.plugins.get_public_dataset_loader_metadata",
-            return_value=_make_hf_metadata(hf_subset=None),
-        ):
-            kwargs = composer._build_loader_kwargs(
-                "aimo", HFInstructionResponseDatasetLoader
-            )
-
-        assert kwargs["hf_revision"] == "v1"
-        assert HFInstructionResponseDatasetLoader(**kwargs).hf_revision == "v1"
-
-    def test_cli_revision_is_refused_by_a_dataset_that_is_not_on_huggingface(
-        self, cli_config
-    ):
-        cli_config.hf_dataset_revision = "v1"
-        composer = _make_composer(cli_config)
-
-        with pytest.raises(ValueError, match="does not support --hf-revision"):
-            composer._build_loader_kwargs("sharegpt", ShareGPTLoader)
 
     def test_plugin_subset_used_when_no_cli_override(self, cli_config):
         cli_config.hf_dataset_subset = None

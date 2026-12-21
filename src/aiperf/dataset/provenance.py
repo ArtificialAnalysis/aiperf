@@ -47,8 +47,6 @@ def public_dataset_provenance(
         )
     if hf_subset is not None:
         provenance["hf_subset"] = hf_subset
-    if dataset.hf_revision is not None:
-        provenance["hf_revision"] = dataset.hf_revision
     if dataset.entries_explicit:
         provenance["num_dataset_entries"] = dataset.entries
     if source is not None:

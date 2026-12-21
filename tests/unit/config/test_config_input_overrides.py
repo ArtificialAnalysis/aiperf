@@ -262,33 +262,6 @@ benchmark:
     assert dataset(resolve_config(cli(), cfg)).prompt_batch_size == 4
 
 
-def test_hf_revision_overrides_yaml(tmp_path: Path) -> None:
-    cfg = tmp_path / "public.yaml"
-    cfg.write_text(
-        """\
-schemaVersion: "2.0"
-benchmark:
-  model: test-model
-  endpoint:
-    url: http://localhost:8000
-  dataset:
-    type: public
-    dataset: agentperf_v2
-    hf_subset: kimi-k3.1-pro/sets
-    hf_revision: v1
-  phases:
-    type: concurrency
-    concurrency: 1
-    requests: 5
-"""
-    )
-
-    assert dataset(resolve_config(cli(), cfg)).hf_revision == "v1"
-    overridden = dataset(resolve_config(cli(hf_dataset_revision="v2"), cfg))
-    assert overridden.hf_revision == "v2"
-    assert overridden.hf_subset == "kimi-k3.1-pro/sets"
-
-
 def test_public_dataset_flag_remains_rejected(synthetic_yaml: Path) -> None:
     """--public-dataset would swap the dataset type the YAML declared."""
     with pytest.raises(ConfigurationError, match=r"--public-dataset"):

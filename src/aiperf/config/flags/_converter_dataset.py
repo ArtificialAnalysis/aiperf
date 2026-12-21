@@ -256,7 +256,6 @@ _VERBATIM_DATASET_FIELDS = (
     ("input_file", "path", True),
     ("public_dataset", "dataset", True),
     ("hf_dataset_subset", "hf_subset", False),
-    ("hf_dataset_revision", "hf_revision", False),
     ("hf_weka_dataset", "hf_weka_dataset", False),
     ("custom_dataset_type", "format", False),
     ("dataset_sampling_strategy", "sampling", False),

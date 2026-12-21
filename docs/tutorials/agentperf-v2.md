@@ -67,7 +67,7 @@ uv run aiperf profile \
 ```
 
 - AIPerf reads `<model>/rungs.json` to choose the sessions for your number of users. Any number of users runs.
-- AIPerf loads the latest version of the dataset. `--hf-revision <commit>` loads another one.
+- AIPerf loads the latest version of the dataset.
 - `--benchmark-duration` is only a time limit: the run ends on its own. Leave it out and AIPerf stops after 10
   requests.
 - `--failed-request-threshold 0.01` cancels the run once more than 1% of its requests have failed.
@@ -79,8 +79,7 @@ uv run aiperf profile \
 ## What a run does
 
 The sessions sit end to end on one timeline. The users are spaced evenly along it, and each is measured over its own
-stretch, from its place on the timeline to the next user's. From 16 users up, a stretch is at least 15 recorded
-minutes: where users are closer together than that, each stretch runs on past the next users' starts.
+stretch, from its place on the timeline to the next user's.
 
 1. Every user sends its first request at once. It carries the user's whole history so far, so the server has to read
    all of it. Nothing else is sent until every user has had a successful first reply. A user whose first request

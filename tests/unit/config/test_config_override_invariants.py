@@ -190,7 +190,6 @@ UNDRIVABLE_FIELDS: frozenset[str] = frozenset(
         # test_config_input_overrides.py
         "input_file",
         # free-form / parsed strings with no safe auto-generated value
-        "hf_dataset_revision",
         "hf_dataset_subset",
         "prompt_sequence_distribution",
         "video_codec",

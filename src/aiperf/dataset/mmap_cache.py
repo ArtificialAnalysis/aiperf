@@ -729,7 +729,6 @@ def _public_dataset_source_from_run(run: BenchmarkRun) -> dict[str, object] | No
     source["hf_dataset_name"] = hf_dataset_name
     source["hf_split"] = metadata.hf_split
     source["hf_subset"] = hf_subset
-    source["hf_revision"] = getattr(dataset, "hf_revision", None)
     return source
 
 

@@ -24,14 +24,11 @@ def make_loader(
     users: int | None,
     subset: str = "some-model/sets",
     scenario: str | None = "agentperf-v2",
-    revision: str | None = None,
 ) -> AgentPerfV2Loader:
     run = MagicMock()
     run.cfg.scenario = scenario
     run.cfg.get_profiling_phases.return_value = [MagicMock(concurrency=users)]
-    return AgentPerfV2Loader(
-        run=run, hf_dataset_name="org/dataset", hf_subset=subset, hf_revision=revision
-    )
+    return AgentPerfV2Loader(run=run, hf_dataset_name="org/dataset", hf_subset=subset)
 
 
 @pytest.fixture
@@ -129,51 +126,3 @@ def test_find_rung_takes_the_user_count_of_the_first_profiling_phase(
     loader.run.cfg.get_profiling_phases.return_value.append(MagicMock(concurrency=32))
 
     assert loader._find_rung() == (COMMIT, 11.3, 2855)
-
-
-@pytest.mark.parametrize("revision", [None, "v1"])
-@pytest.mark.parametrize(
-    ("scenario", "sessions_come_from_the_rungs_commit"),
-    [
-        pytest.param("agentperf-v2", True, id="with-a-rung"),
-        pytest.param(None, False, id="with-no-rung"),
-    ],
-)  # fmt: skip
-async def test_load_dataset_takes_the_version_asked_for_or_the_latest(
-    hub: MagicMock,
-    monkeypatch: pytest.MonkeyPatch,
-    revision: str | None,
-    scenario: str | None,
-    sessions_come_from_the_rungs_commit: bool,
-) -> None:
-    monkeypatch.setattr(agentperf_v2, "DagJsonlLoader", MagicMock())
-    loader = make_loader(users=16, scenario=scenario, revision=revision)
-
-    await loader.load_dataset()
-
-    asked = {
-        call.kwargs["filename"]: call.kwargs["revision"] for call in hub.mock_calls
-    }
-    if sessions_come_from_the_rungs_commit:
-        assert asked == {
-            "some-model/rungs.json": revision,
-            "some-model/sets.dag.jsonl": COMMIT,
-        }
-    else:
-        assert asked == {"some-model/sets.dag.jsonl": revision}
-
-
-@pytest.mark.parametrize(
-    ("revision", "command_ends_with"),
-    [
-        pytest.param(None, "--repo-type dataset$", id="latest"),
-        pytest.param("v1", "--repo-type dataset --revision v1$", id="version"),
-    ],
-)  # fmt: skip
-def test_find_rung_offline_message_names_the_version_to_download(
-    hub: MagicMock, revision: str | None, command_ends_with: str
-) -> None:
-    hub.side_effect = LocalEntryNotFoundError("not cached, and the Hub is unreachable")
-
-    with pytest.raises(DatasetLoaderError, match=command_ends_with):
-        make_loader(users=16, revision=revision)._find_rung()

@@ -629,19 +629,6 @@ class CLIConfig(BaseConfig):
         ),
     ] = None
 
-    hf_dataset_revision: Annotated[
-        str | None,
-        Field(
-            description="Version of the HuggingFace dataset repo to load: a commit hash, tag or branch. "
-            "Only applies when using `--public-dataset` with a HuggingFace-backed loader. "
-            "Defaults to the version the loader names, or else the latest.",
-        ),
-        CLIParameter(
-            name=("--hf-revision",),
-            group=Groups.INPUT,
-        ),
-    ] = None
-
     hf_weka_dataset: Annotated[
         str | None,
         Field(

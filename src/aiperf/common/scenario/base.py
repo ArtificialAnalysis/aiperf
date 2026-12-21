@@ -26,13 +26,6 @@ class LoopRules(AIPerfBaseModel):
         "successful first reply, then start measuring, so the uncached first requests have cleared the server before "
         "anything is measured. A lane whose first request fails sends its next request in its place.",
     )
-    min_slice_seconds: float = Field(
-        default=0,
-        ge=0,
-        description="Least loop time in each lane's slice, in runs with a measuring time. Where the lanes are closer "
-        "together than this, a slice runs on past the next lanes' starts, to the fewest whole spacings that reach it. "
-        "Each part of the loop is then in as many slices as any other.",
-    )
     measure_for_seconds: float | None = Field(
         default=None,
         gt=0,

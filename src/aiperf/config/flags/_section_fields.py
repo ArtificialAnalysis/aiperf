@@ -62,7 +62,6 @@ INPUT_FIELDS: frozenset[str] = frozenset(
         "fixed_schedule_start_offset",
         "goodput",
         "headers",
-        "hf_dataset_revision",
         "hf_dataset_subset",
         "hf_weka_dataset",
         "ignore_trace_delays",
