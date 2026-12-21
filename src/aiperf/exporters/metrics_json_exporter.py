@@ -91,7 +91,9 @@ class MetricsJsonExporter(MetricsBaseExporter):
         from aiperf.dataset.provenance import public_dataset_provenance
 
         run_metadata: dict[str, object] = {}
-        dataset = public_dataset_provenance(self._cfg)
+        dataset = public_dataset_provenance(
+            self._cfg, getattr(self._results, "dataset_source", None)
+        )
         if dataset is not None:
             run_metadata["dataset"] = dataset
 

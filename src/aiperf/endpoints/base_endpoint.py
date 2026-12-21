@@ -86,6 +86,22 @@ class BaseEndpoint(AIPerfLoggerMixin, ABC):
         record._parsed_responses_cache = parsed_responses
         return parsed_responses
 
+    def extract_finish_reason(self, record: RequestRecord) -> str | None:
+        """Return the last ``choices[0].finish_reason`` the server sent, or None.
+
+        Walks the responses in reverse, so messages after it that carry no choices are passed over. One that is not
+        text is read as none: it must not fail a good reply.
+        """
+        for response in reversed(record.responses or []):
+            json_obj = response.get_json()
+            choices = json_obj.get("choices") if isinstance(json_obj, dict) else None
+            if not choices or not isinstance(choices[0], dict):
+                continue
+            finish_reason = choices[0].get("finish_reason")
+            if finish_reason and isinstance(finish_reason, str):
+                return finish_reason
+        return None
+
     def extract_response_id(self, record: RequestRecord) -> str | None:
         """Extract server-generated response ID for stateful session chaining.
 

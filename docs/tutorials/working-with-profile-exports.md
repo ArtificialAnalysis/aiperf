@@ -85,6 +85,7 @@ The JSONL output contains one record per line, for each request sent during the 
     "x_correlation_id": "32ee4f33-cfca-4cfc-988f-79b45408b909",
     "conversation_id": "77aa5b0e-b305-423f-88d5-c00da1892599",
     "turn_index": 0,
+    "reply_end": {"max_tokens": 512, "finish_reason": "stop"},
     "request_start_ns": 1759813207532900363,
     "request_ack_ns": 1759813207650730976,
     "request_end_ns": 1759813207838764604,
@@ -117,9 +118,14 @@ The JSONL output contains one record per line, for each request sent during the 
 - `x_correlation_id`: Unique identifier for the user session. This is the same for all requests in the same user session for multi-turn conversations. This is sent to the endpoint as the X-Correlation-ID header.
 - `conversation_id`: ID of the input dataset conversation. This can be used to correlate inputs with results.
 - `turn_index`: Position within a multi-turn conversation (0-indexed), or 0 for single-turn conversations.
+- `reply_end`: The output cap sent with the request (`max_tokens`, absent when none was sent) and why the server stopped the reply (`finish_reason`, such as `stop`, `length` or `tool_calls`; absent when the server sent none).
+- `recorded_tokens`: For datasets that record token counts on each turn, the prompt (`input`) and reply (`output`) token counts of the recorded request the turn replays. Absent otherwise.
+- `lane`, `slice_lane`, `outside_slice`: For a loop scenario such as `agentperf-v2`. `lane` is the user that sent the request, numbered from 0. `slice_lane` is the user whose slice holds it, absent outside a slice. `outside_slice` is true for a request sent for load or before measuring started: it is in the all-traffic figures and not in the others.
 - `request_start_ns`: Epoch time in nanoseconds when request was initiated by AIPerf.
 - `request_ack_ns`: Epoch time in nanoseconds when server acknowledged the request. This is only applicable to streaming requests.
 - `request_end_ns`: Epoch time in nanoseconds when the last response was received from the endpoint.
+- `request_failed_ns`: For a failed request, epoch time in nanoseconds when it failed. Later than `request_end_ns` when the request received part of a reply and then timed out or lost its connection. Absent for a request that did not fail.
+- `first_token_ns`: For a failed request, epoch time in nanoseconds when its first token arrived, if one did before it failed. Absent otherwise: a successful request's is in its `time_to_first_token` metric.
 - `worker_id`: ID of the AIPerf worker that executed the request against the endpoint.
 - `record_processor_id`: ID of the AIPerf record processor that processed the results from the server.
 - `benchmark_phase`: Phase of the benchmark. Currently only `profiling` is supported.

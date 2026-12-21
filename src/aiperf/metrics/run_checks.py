@@ -28,7 +28,7 @@ from aiperf.post_processors.base_metrics_processor import BaseMetricsProcessor
 
 if TYPE_CHECKING:
     from aiperf.common.messages import MetricRecordsData
-    from aiperf.common.models import DatasetMetadata, MetricResult
+    from aiperf.common.models import MetricResult
     from aiperf.common.models.loop_slice_times import LoopSliceTimes
     from aiperf.common.models.server_metrics_models import ServerMetricsResults
     from aiperf.config.resolution.plan import BenchmarkRun
@@ -73,23 +73,11 @@ class RunChecksAccumulator(BaseMetricsProcessor):
         if scenario is None or not get_scenario(scenario).run_checks:
             raise PostProcessorDisabled("The scenario runs no checks.")
         super().__init__(run=run, **kwargs)
-        self.recorded_tokens: dict[tuple[str, int], tuple[int | None, int | None]] = {}
         self.measured_window_ns: tuple[int, int] | None = None
         self.totals: Counter[str] = Counter()
         self.measured_starts_ns: list[int] = []
         # (first token ns, end ns, output tokens) for every successful reply
         self.decode_spans: list[tuple[float, float, float]] = []
-
-    def on_dataset_configured(self, metadata: DatasetMetadata) -> None:
-        self.recorded_tokens = {
-            (conversation.conversation_id, index): (
-                turn.recorded_tokens.output,
-                turn.recorded_tokens.input,
-            )
-            for conversation in metadata.conversations
-            for index, turn in enumerate(conversation.turns)
-            if turn.recorded_tokens
-        }
 
     def set_loop_slice_times(self, times: LoopSliceTimes) -> None:
         self.measured_window_ns = times.measured_window_ns
@@ -130,9 +118,9 @@ class RunChecksAccumulator(BaseMetricsProcessor):
             totals["request_ns"] += request_ns
             totals["after_last_content_ns"] += max(0, request_ns - latency_ns)
 
-        recorded_output, recorded_input = self.recorded_tokens.get(
-            (metadata.conversation_id, metadata.turn_index), (None, None)
-        )
+        recorded = metadata.recorded_tokens
+        recorded_output = recorded and recorded.output
+        recorded_input = recorded and recorded.input
         if recorded_output:
             totals["compared_output_tokens"] += output_tokens
             # A recorded reply can exceed this turn's max_tokens.
