@@ -10,7 +10,7 @@ from aiperf.common.models.run_check_models import RunStop
 
 
 class MeasuringWindow(AIPerfBaseModel):
-    """When a loop run measured, as wall clock time.time_ns()."""
+    """When a loop run measured, in nanoseconds on the same clock as the request times."""
 
     start_ns: NonNegativeInt = Field(
         description="When measuring started: when every lane had had a successful first reply."
@@ -32,7 +32,7 @@ class LoopRun(AIPerfBaseModel):
     )
     idle_skips: list[tuple[NonNegativeInt, NonNegativeFloat]] = Field(
         default_factory=list,
-        description="Each idle skip of the phase as (wall clock time.time_ns(), seconds skipped): time with no "
+        description="Each idle skip of the phase as (nanoseconds on the request times' clock, seconds skipped): time with no "
         "request in flight or ready, which the run did not wait out. One can fall before the window starts.",
     )
 
@@ -47,11 +47,11 @@ class LoopSliceTimes(AIPerfBaseModel):
     )
     idle_skips: list[tuple[NonNegativeInt, NonNegativeFloat]] = Field(
         default_factory=list,
-        description="Each global idle skip as (wall clock time.time_ns(), seconds skipped).",
+        description="Each global idle skip as (nanoseconds on the request times' clock, seconds skipped).",
     )
     measured_window_ns: tuple[NonNegativeInt, NonNegativeInt] | None = Field(
         default=None,
-        description="When measuring stopped on time, its start and stop as wall clock time.time_ns().",
+        description="When measuring stopped on time, its start and stop in nanoseconds on the request times' clock.",
     )
     measuring_start_s: FiniteFloat | None = Field(
         default=None,

@@ -213,7 +213,8 @@ def window_throughput(
     idle_skipped_s = sum(
         seconds
         for at_ns, seconds in loop_run.idle_skips
-        if window.start_ns <= at_ns <= window.end_ns
+        # A skip made in the instant measuring ends is after it.
+        if window.start_ns <= at_ns < window.end_ns
     )
     seconds = window_s + idle_skipped_s
     return WindowThroughput(
