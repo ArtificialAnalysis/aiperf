@@ -20,7 +20,7 @@ import bisect
 import hashlib
 import math
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -716,6 +716,16 @@ class TrajectorySource(ConversationSource):
                 snapshot = self._snapshot_for(
                     self._loop_roots[root_index], starts[root_index] + origin_ms
                 )
+            # A main agent waiting at the start resumes when its sub-agents finish, not at its recorded time.
+            snapshot = replace(
+                snapshot,
+                states=tuple(
+                    replace(state, next_dispatch_offset_ms=0.0)
+                    if state.waiting_on_children
+                    else state
+                    for state in snapshot.states
+                ),
+            )
             root = self._loop_roots[root_index]
             root_state = next(
                 (state for state in snapshot.states if state.conversation_id == root),

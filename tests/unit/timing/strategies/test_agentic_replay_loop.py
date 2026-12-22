@@ -7,17 +7,24 @@ import msgspec
 import pytest
 
 from aiperf.common.constants import NANOS_PER_SECOND
-from aiperf.common.enums import CreditPhase
+from aiperf.common.enums import (
+    ConversationBranchMode,
+    CreditPhase,
+    PrerequisiteKind,
+)
 from aiperf.common.models import (
+    ConversationBranchInfo,
     ConversationMetadata,
     DatasetMetadata,
     TurnMetadata,
+    TurnPrerequisite,
 )
 from aiperf.common.scenario.base import LoopRules
 from aiperf.credit.structs import Credit, TurnToSend
 from aiperf.dataset.dataset_samplers import SequentialSampler
 from aiperf.metrics.loop_scoring import RequestRow, window_throughput
 from aiperf.plugin.enums import DatasetSamplingStrategy
+from aiperf.timing.branch_orchestrator import BranchOrchestrator
 from aiperf.timing.strategies.agentic_replay import AgenticReplayStrategy
 from aiperf.timing.trajectory_source import TrajectorySource
 
@@ -607,3 +614,66 @@ def test_loop_slice_times_carries_the_idle_skips() -> None:
     strategy._idle_skips.append((5_000, 12.5))
 
     assert strategy.loop_slice_times().loop_run.idle_skips == [(5_000, 12.5)]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_waiting_at_the_start_resumes_as_soon_as_its_sub_agent_finishes() -> (
+    None
+):
+    dataset = DatasetMetadata(
+        sampling_strategy=DatasetSamplingStrategy.SEQUENTIAL,
+        conversations=[
+            ConversationMetadata(
+                conversation_id="main",
+                turns=[
+                    TurnMetadata(timestamp_ms=0.0, branch_ids=["main:0"]),
+                    TurnMetadata(
+                        timestamp_ms=400_000.0,
+                        delay_ms=0.0,
+                        prerequisites=[
+                            TurnPrerequisite(
+                                kind=PrerequisiteKind.SPAWN_JOIN, branch_id="main:0"
+                            )
+                        ],
+                    ),
+                ],
+                branches=[
+                    ConversationBranchInfo(
+                        branch_id="main:0",
+                        child_conversation_ids=["sub"],
+                        mode=ConversationBranchMode.SPAWN,
+                    )
+                ],
+            ),
+            ConversationMetadata(
+                conversation_id="sub",
+                is_root=False,
+                turns=[
+                    TurnMetadata(timestamp_ms=1_000.0),
+                    TurnMetadata(timestamp_ms=300_000.0),
+                ],
+            ),
+        ],
+    )
+    # The second of two lanes enters halfway round the loop, while the sub-agent is running.
+    source = TrajectorySource(
+        dataset_metadata=dataset,
+        dataset_sampler=SequentialSampler(["main"]),
+        concurrency=2,
+        random_seed=0,
+        loop=HELD_START,
+    )
+    strategy = make_loop_strategy(source=source)
+    issuer = strategy.credit_issuer
+    orchestrator = strategy.branch_orchestrator = BranchOrchestrator(
+        conversation_source=source, credit_issuer=issuer, scheduler=MagicMock()
+    )
+    await strategy._dispatch_snapshot_for_profiling(
+        source.trajectories[1], 1, strategy._profiling_phase_t0_offset_ms()
+    )
+    (sub_agent,) = orchestrator._child_to_join
+    issuer.dispatch_join_turn.assert_not_awaited()
+
+    await orchestrator.on_child_leaf_reached(sub_agent)
+
+    issuer.dispatch_join_turn.assert_awaited_once()
