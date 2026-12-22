@@ -154,26 +154,25 @@ def _profile_metric_coverage_reasons(
     return reasons
 
 
+# A single failure cannot cross a 1% threshold before this many records.
+FAILED_REQUEST_GRACE_FLOOR = 100
+
+
 def build_failed_request_abort_config(
     profiling_phases: Sequence[Any],
-) -> tuple[dict[int, float | None], dict[int, int]]:
-    """Map each profiling phase's index to its abort threshold and grace floor.
+) -> dict[int, float | None]:
+    """Map each profiling phase's index to its abort threshold.
 
-    ``failed_request_threshold`` and ``concurrency`` are per-phase config fields
+    ``failed_request_threshold`` is a per-phase config field
     (``config/phases.py``), so a multi-phase run must evaluate each phase against
     its own configuration rather than against the first phase's. Keys are
     ``profiling_index`` values -- the index among profiling-kind phases carried
     on every record's metadata -- not absolute phase indices.
     """
-    thresholds: dict[int, float | None] = {}
-    grace_floors: dict[int, int] = {}
-    for profiling_index, phase in enumerate(profiling_phases):
-        thresholds[profiling_index] = phase.failed_request_threshold
-        concurrency = phase.concurrency
-        grace_floors[profiling_index] = max(
-            int(concurrency) if isinstance(concurrency, (int, float)) else 1, 10
-        )
-    return thresholds, grace_floors
+    return {
+        profiling_index: phase.failed_request_threshold
+        for profiling_index, phase in enumerate(profiling_phases)
+    }
 
 
 _LATENCY_LINE_LABELS: tuple[tuple[str, str], ...] = (
@@ -977,17 +976,16 @@ class RecordsManager(PullClientMixin, BaseComponentService):
 
         # Failed-request abort threshold (AGENTIC_REPLAY, A5 #7): abort the run
         # once a profiling phase's failure ratio exceeds its configured
-        # threshold. Both the threshold and the concurrency-derived grace floor
-        # are per-phase fields, so they are resolved per profiling phase.
+        # threshold. The threshold is a per-phase field, so it is resolved per
+        # profiling phase.
         profiling_phases = self.run.cfg.get_profiling_phases()
-        (
-            self._failed_request_thresholds,
-            self._failed_request_grace_floors,
-        ) = build_failed_request_abort_config(profiling_phases)
+        self._failed_request_thresholds = build_failed_request_abort_config(
+            profiling_phases
+        )
         self._failed_request_threshold: float | None = (
             self._failed_request_thresholds.get(0)
         )
-        self._failed_request_grace_floor = self._failed_request_grace_floors.get(0, 10)
+        self._failed_request_grace_floor = FAILED_REQUEST_GRACE_FLOOR
         self._failed_request_abort_triggered = False
         self._cancel_finalize_task: asyncio.Task | None = None
 
@@ -1099,14 +1097,6 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             profiling_index, self._failed_request_threshold
         )
 
-    def _resolve_failed_request_grace_floor(self, profiling_index: int | None) -> int:
-        """Resolve the grace floor owned by one concrete profiling phase."""
-        if profiling_index is None:
-            return self._failed_request_grace_floor
-        return self._failed_request_grace_floors.get(
-            profiling_index, self._failed_request_grace_floor
-        )
-
     async def _maybe_trigger_failed_request_abort(
         self,
         phase: CreditPhase,
@@ -1115,15 +1105,15 @@ class RecordsManager(PullClientMixin, BaseComponentService):
     ) -> None:
         """Abort the run when a profiling phase's failure rate exceeds its threshold.
 
-        The ratio, the threshold and the grace floor are all scoped to the one
-        concrete phase instance the record belongs to: ``failed_request_threshold``
-        and ``concurrency`` are per-phase config fields, so aggregating across
+        The ratio and the threshold are scoped to the one concrete phase
+        instance the record belongs to: ``failed_request_threshold`` is a
+        per-phase config field, so aggregating across
         every profiling phase would let a large healthy phase mask a later phase
         that is failing every request (and vice versa).
 
         No-op when ``--failed-request-threshold`` is unset for that phase, when
         this method already fired once for this run, or when the phase's record
-        count has not yet crossed the grace floor (``max(concurrency, 10)``).
+        count has not yet crossed the grace floor of 100 records.
         Otherwise sends PROFILE_CANCEL to the controller, whose relay fans it
         out -- the existing cancel-path handlers in timing_manager,
         server_metrics manager, and gpu_telemetry manager stop their work; this
@@ -1138,7 +1128,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         if phase != CreditPhase.PROFILING:
             return
 
-        grace_floor = self._resolve_failed_request_grace_floor(profiling_index)
+        grace_floor = self._failed_request_grace_floor
         total = self._records_tracker.total_records_for_phase(phase, phase_index)
         if total < grace_floor:
             return

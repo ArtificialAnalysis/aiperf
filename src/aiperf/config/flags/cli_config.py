@@ -2595,7 +2595,7 @@ class CLIConfig(BaseConfig):
             le=1.0,
             description="Abort the run early when (failed_records / total_records) exceeds this "
             "ratio. Default None disables the check. Only PROFILING-phase records "
-            "count toward the ratio. A grace floor of max(concurrency, 10) records "
+            "count toward the ratio. A grace floor of 100 records "
             "must accumulate before the check is armed, so a single early failure "
             "cannot kill the run. When the threshold is exceeded a "
             "PROFILE_CANCEL is broadcast: in-flight requests drain via the "

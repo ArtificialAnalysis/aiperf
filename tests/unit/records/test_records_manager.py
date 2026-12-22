@@ -377,7 +377,6 @@ class TestRecordsManagerMetricRecordDispatchErrors:
         manager._warned_missing_cache_reporting = False
         manager._failed_request_threshold = None
         manager._failed_request_thresholds = {}
-        manager._failed_request_grace_floors = {}
         manager._failed_request_abort_triggered = False
         manager._skipped_context_overflow_counts_by_phase = {
             CreditPhase.WARMUP: 0,
@@ -1140,7 +1139,6 @@ def _create_manager_for_timing_dispatch() -> RecordsManager:
     manager._warned_missing_cache_reporting = False
     manager._failed_request_threshold = None
     manager._failed_request_thresholds = {}
-    manager._failed_request_grace_floors = {}
     manager._failed_request_abort_triggered = False
     manager._skipped_context_overflow_counts_by_phase = {
         CreditPhase.WARMUP: 0,
@@ -1629,18 +1627,47 @@ class TestRecordsManagerTimingDispatch:
 
     @pytest.mark.asyncio
     async def test_failed_request_threshold_read_from_owning_phase(self) -> None:
-        """Each profiling phase contributes its own threshold and grace floor."""
-        thresholds, grace_floors = (
-            records_manager_module.build_failed_request_abort_config(
-                [
-                    SimpleNamespace(failed_request_threshold=None, concurrency=64),
-                    SimpleNamespace(failed_request_threshold=0.5, concurrency=4),
-                ]
-            )
+        """Each profiling phase contributes its own threshold."""
+        thresholds = records_manager_module.build_failed_request_abort_config(
+            [
+                SimpleNamespace(failed_request_threshold=None),
+                SimpleNamespace(failed_request_threshold=0.5),
+            ]
         )
 
         assert thresholds == {0: None, 1: 0.5}
-        assert grace_floors == {0: 64, 1: 10}
+
+    @pytest.mark.asyncio
+    async def test_failed_request_abort_one_failure_in_first_100_records_keeps_run(
+        self,
+    ) -> None:
+        """At a 1% threshold, one early failure cannot end the run; a second one can."""
+        manager = _create_manager_for_timing_dispatch()
+        manager._records_tracker = RecordsTracker()
+        manager._failed_request_threshold = 0.01
+        manager._failed_request_grace_floor = (
+            records_manager_module.FAILED_REQUEST_GRACE_FLOOR
+        )
+        manager.service_id = "records-manager"
+        manager.warning = MagicMock()
+        manager.publish = AsyncMock()
+        manager.send_command_to_controller = AsyncMock()
+        failed = _metric_records_message(phase_index=4)
+        failed.error = ErrorDetails(code=500, type="ServerError", message="failed")
+
+        await manager._on_records(failed)
+        for _ in range(99):
+            await manager._on_records(_metric_records_message(phase_index=4))
+
+        assert not manager._failed_request_abort_triggered
+
+        failed_again = _metric_records_message(phase_index=4)
+        failed_again.error = ErrorDetails(
+            code=500, type="ServerError", message="failed"
+        )
+        await manager._on_records(failed_again)
+
+        assert manager._failed_request_abort_triggered
 
     @pytest.mark.asyncio
     async def test_trailing_named_warmup_defers_profiling_finalization(
