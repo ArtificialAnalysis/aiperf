@@ -513,41 +513,7 @@ class CreditCallbackHandler:
                 handler.progress.record_fatal_error(exc)
                 handler.progress.all_credits_sent_event.set()
 
-        # 4b. DAG child completion hook.
-        # When a child session's final turn returns, notify the orchestrator so
-        # it can decrement join refcounts, release sticky-routing entries, and
-        # dispatch the parent's join turn (if any). Runs regardless of whether
-        # the phase can still send, because children may finish after the
-        # parent has already sent its terminal turn.
-        # Must run AFTER observe_credit_return so the child's outcome is validated
-        # and fatal phase error is recorded before this hook drains the session tree
-        # and closes its replay root.
-        # NOTE: credit_return.error is a free-form string produced by the
-        # worker's transport/server error path. We treat any non-None value or
-        # observe_exc as an error signal; cancellation is tracked separately via
-        # credit_return.cancelled and is NOT treated as a child error.
-        if credit.is_final_turn and credit.agent_depth > 0 and orchestrator is not None:
-            try:
-                if credit_return.error is not None or observe_exc is not None:
-                    await orchestrator.on_child_errored(credit.x_correlation_id)
-                else:
-                    await orchestrator.on_child_leaf_reached(credit.x_correlation_id)
-            except Exception as exc:
-                _logger.warning(
-                    lambda exc=exc: f"BranchOrchestrator child-completion "
-                    f"hook failed for x_correlation_id="
-                    f"{credit.x_correlation_id}: {exc}"
-                )
-
-        # 4c. Finite replay terminal failure abort (fail-fast).
-        # In finite replay, trace fidelity is strict: any failed request
-        # (server error, connection drop, missing EOF, or clock skew) invalidates
-        # the entire replay run. When observe_credit_return raises observe_exc,
-        # the fatal error was already recorded above before child cleanup.
-        if observe_exc is not None:
-            return
-
-        # 5. Dispatch next turn / DAG spawn.
+        # 4b. Dispatch next turn / DAG spawn.
         #
         # Context-overflow on a non-final turn is trajectory death (agentic
         # replay treats it as terminal). Detect it BEFORE honoring intercept
@@ -569,7 +535,8 @@ class CreditCallbackHandler:
         # need to dispatch. The orchestrator owns its own dispatch path
         # (``CreditIssuer.dispatch_first_turn``) which bypasses the
         # session-level stop checks for DAG children (they inherit the root's
-        # session slot).
+        # session slot). A finite replay request that failed (observe_exc)
+        # spawns nothing.
         #
         # Strategy dispatch (for regular multi-turn continuation) remains gated
         # behind ``can_send_any_turn`` as before. Normal gated suspend
@@ -577,12 +544,50 @@ class CreditCallbackHandler:
         # dispatch, but WARMUP failure accounting must still run: accelerated
         # cache-pressure warmup enables DAG intercept, and a non-overflow
         # error on a gated root would otherwise skip ``record_warmup_failure``.
-        if orchestrator is not None and not overflow_terminal:
+        intercepted = False
+        if orchestrator is not None and not overflow_terminal and observe_exc is None:
             intercepted = await orchestrator.intercept(credit)
-            if intercepted:
-                await self._handle_warmup_failure(credit, credit_return, handler, phase)
-                self._finish_return_processing(key, handler, phase)
-                return
+
+        # 4c. DAG child completion hook.
+        # When a child session's final turn returns, notify the orchestrator so
+        # it can decrement join refcounts, release sticky-routing entries, and
+        # dispatch the parent's join turn (if any). Runs regardless of whether
+        # the phase can still send, because children may finish after the
+        # parent has already sent its terminal turn.
+        # Must run AFTER observe_credit_return so the child's outcome is validated
+        # and fatal phase error is recorded before this hook drains the session tree
+        # and closes its replay root. Runs AFTER intercept, like ``on_root_terminal``
+        # below, so children spawned on the child's final turn are already counted
+        # into the session tree (else the tree could drain a beat too early).
+        # NOTE: credit_return.error is a free-form string produced by the
+        # worker's transport/server error path. We treat any non-None value or
+        # observe_exc as an error signal; cancellation is tracked separately via
+        # credit_return.cancelled and is NOT treated as a child error.
+        if credit.is_final_turn and credit.agent_depth > 0 and orchestrator is not None:
+            try:
+                if credit_return.error is not None or observe_exc is not None:
+                    await orchestrator.on_child_errored(credit.x_correlation_id)
+                else:
+                    await orchestrator.on_child_leaf_reached(credit.x_correlation_id)
+            except Exception as exc:
+                _logger.warning(
+                    lambda exc=exc: f"BranchOrchestrator child-completion "
+                    f"hook failed for x_correlation_id="
+                    f"{credit.x_correlation_id}: {exc}"
+                )
+
+        # 4d. Finite replay terminal failure abort (fail-fast).
+        # In finite replay, trace fidelity is strict: any failed request
+        # (server error, connection drop, missing EOF, or clock skew) invalidates
+        # the entire replay run. When observe_credit_return raises observe_exc,
+        # the fatal error was already recorded above before child cleanup.
+        if observe_exc is not None:
+            return
+
+        if intercepted:
+            await self._handle_warmup_failure(credit, credit_return, handler, phase)
+            self._finish_return_processing(key, handler, phase)
+            return
 
         # Per-tree slot release: a root's terminal return marks its tree's root
         # token complete. Terminal means either the authored final turn OR a
