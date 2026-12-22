@@ -20,7 +20,7 @@ import bisect
 import hashlib
 import math
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -634,6 +634,13 @@ class TrajectorySource(ConversationSource):
                 return size if held == requests else None
         return None
 
+    def clear_join_delays(self) -> None:
+        """Zero the delay on every join turn, in place: it records the sub-agents' run time, not a pause."""
+        for meta in self._metadata_lookup.values():
+            for turn in meta.turns:
+                if turn.prerequisites:
+                    turn.delay_ms = 0.0
+
     def _build_loop_trajectories(self) -> list[Trajectory]:
         """Space one lane per concurrency slot evenly along the sessions' timeline.
 
@@ -681,6 +688,7 @@ class TrajectorySource(ConversationSource):
             size = max(fitting, default=min(sizes))
         self._loop_roots = [root for _, root in timed[:size]]
         self._loop_ms = ends[size - 1]
+        self.clear_join_delays()
         # Every loop turn as (place on the loop, pause the replay waits before it)
         self._loop_turns = sorted(
             (timestamp_ms - origin_ms, _replayed_pause_ms(turn))
@@ -716,6 +724,16 @@ class TrajectorySource(ConversationSource):
                 snapshot = self._snapshot_for(
                     self._loop_roots[root_index], starts[root_index] + origin_ms
                 )
+            # A main agent waiting at the start resumes when its sub-agents finish, not at its recorded time.
+            snapshot = replace(
+                snapshot,
+                states=tuple(
+                    replace(state, next_dispatch_offset_ms=0.0)
+                    if state.waiting_on_children
+                    else state
+                    for state in snapshot.states
+                ),
+            )
             root = self._loop_roots[root_index]
             root_state = next(
                 (state for state in snapshot.states if state.conversation_id == root),
@@ -1389,13 +1407,7 @@ def _as_timestamp_ms(value: object) -> float | None:
 
 
 def _replayed_pause_ms(turn) -> float:
-    """Pause the replay waits before a turn: its recorded delay, or 0 for a join turn.
-
-    A join turn (one with prerequisites) records its subagents' run time as its delay, but the replay sends it when
-    they finish, and that time belongs to their requests.
-    """
-    if getattr(turn, "prerequisites", None):
-        return 0.0
+    """Pause the replay waits before a turn."""
     return float(getattr(turn, "delay_ms", None) or 0.0)
 
 

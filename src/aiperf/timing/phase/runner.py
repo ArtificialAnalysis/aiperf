@@ -367,11 +367,6 @@ class PhaseRunner(TaskManagerMixin):
             cache_bust_ledger=getattr(conversation_source, "cache_bust_ledger", None),
             allow_accelerated_warmup=self._cache_warmup_enabled,
             scheduler=self._scheduler,
-            # A loop's recorded wait before a join is the time its sub-agents took, not idle time after them.
-            joins_wait_for_children_only=getattr(
-                conversation_source, "loop_rules", None
-            )
-            is not None,
         )
 
     def _wire_replay_gate(self) -> None:

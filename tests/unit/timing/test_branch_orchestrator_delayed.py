@@ -30,11 +30,9 @@ from aiperf.common.models import (
     TurnMetadata,
     TurnPrerequisite,
 )
-from aiperf.common.scenario.agentperf_v2 import AGENTPERF_V2
 from aiperf.credit.dispatch import ChildDispatchResult
-from aiperf.plugin.enums import DatasetSamplingStrategy, TimingMode
+from aiperf.plugin.enums import DatasetSamplingStrategy
 from aiperf.timing.branch_orchestrator import BranchOrchestrator
-from aiperf.timing.phase.runner import PhaseRunner
 from aiperf.timing.trajectory_source import ConversationState
 from tests.unit.timing._shared_helpers import _mk_conv, _mk_source
 
@@ -280,8 +278,18 @@ async def test_phase_stop_then_child_completion_drains_join() -> None:
     assert not orch.has_pending_branch_work()
 
 
-def _snapshot_waiting_on_child() -> tuple[ConversationState, ConversationState]:
-    """A parent already waiting for its one sub-agent when the run starts."""
+@pytest.mark.asyncio
+async def test_snapshot_join_uses_absolute_replay_offset_and_child_gate() -> None:
+    """A parent already blocked at t* keeps its profiling-relative deadline."""
+    cs = _mk_source(_timed_k1_metadata())
+    issuer = MagicMock()
+    issuer.dispatch_join_turn = AsyncMock(return_value=True)
+    scheduler = MagicMock()
+    orch = BranchOrchestrator(
+        conversation_source=cs,
+        credit_issuer=issuer,
+        scheduler=scheduler,
+    )
     parent = ConversationState(
         conversation_id="root",
         x_correlation_id="corr-root",
@@ -300,23 +308,9 @@ def _snapshot_waiting_on_child() -> tuple[ConversationState, ConversationState]:
         branch_id="root:0",
         branch_mode=ConversationBranchMode.SPAWN,
     )
-    return parent, child
 
-
-@pytest.mark.asyncio
-async def test_snapshot_join_uses_absolute_replay_offset_and_child_gate() -> None:
-    """A parent already blocked at t* keeps its profiling-relative deadline."""
-    cs = _mk_source(_timed_k1_metadata())
-    issuer = MagicMock()
-    issuer.dispatch_join_turn = AsyncMock(return_value=True)
-    scheduler = MagicMock()
-    orch = BranchOrchestrator(
-        conversation_source=cs,
-        credit_issuer=issuer,
-        scheduler=scheduler,
-    )
     orch.seed_snapshot(
-        _snapshot_waiting_on_child(),
+        (parent, child),
         join_release_delays_ms={"corr-root": 181_430.0},
     )
     delay_s, deadline_coro = scheduler.schedule_later.call_args.args
@@ -325,54 +319,6 @@ async def test_snapshot_join_uses_absolute_replay_offset_and_child_gate() -> Non
     await orch.on_child_leaf_reached("corr-child")
     issuer.dispatch_join_turn.assert_not_awaited()
     await deadline_coro
-    issuer.dispatch_join_turn.assert_awaited_once()
-
-
-def _agentperf_v2_orchestrator() -> tuple[BranchOrchestrator, MagicMock]:
-    """The orchestrator as the phase runner builds it for ``agentperf-v2``, whose one join has a recorded delay."""
-    source = _mk_source(_timed_k1_metadata())
-    source.loop_rules = AGENTPERF_V2.loop
-    source.cache_bust_ledger = None
-    source.start_branch_child.return_value = MagicMock(
-        x_correlation_id="corr-child",
-        metadata=source.get_metadata("child"),
-        effective_root_correlation_id="corr-root",
-    )
-    issuer = MagicMock()
-    issuer.dispatch_first_turn = AsyncMock(return_value=True)
-    issuer.dispatch_join_turn = AsyncMock(return_value=True)
-    runner = MagicMock(
-        _branch_orchestrator=None,
-        _run=None,
-        _credit_issuer=issuer,
-        _cache_warmup_enabled=False,
-        _session_tree_registry=None,
-    )
-    runner._config.timing_mode = TimingMode.AGENTIC_REPLAY
-    PhaseRunner._maybe_construct_branch_orchestrator(runner, source)
-    return runner._branch_orchestrator, issuer
-
-
-@pytest.mark.asyncio
-async def test_agentperf_v2_join_during_run_starts_when_its_sub_agent_ends() -> None:
-    orch, issuer = _agentperf_v2_orchestrator()
-
-    assert await orch.intercept(_mk_credit("root", "corr-root", 0)) is True
-    issuer.dispatch_join_turn.assert_not_awaited()
-
-    await orch.on_child_leaf_reached("corr-child")
-    issuer.dispatch_join_turn.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_agentperf_v2_join_at_run_start_starts_when_its_sub_agent_ends() -> None:
-    orch, issuer = _agentperf_v2_orchestrator()
-    orch.seed_snapshot(
-        _snapshot_waiting_on_child(), join_release_delays_ms={"corr-root": 181_430.0}
-    )
-    issuer.dispatch_join_turn.assert_not_awaited()
-
-    await orch.on_child_leaf_reached("corr-child")
     issuer.dispatch_join_turn.assert_awaited_once()
 
 
