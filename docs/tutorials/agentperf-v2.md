@@ -78,17 +78,17 @@ uv run aiperf profile \
 
 ## What a run does
 
-The sessions sit end to end on one timeline. The users are spaced evenly along it, and each is measured over its own
-stretch, from its place on the timeline to the next user's.
+The sessions sit end to end on one timeline, and the users start evenly spaced along it.
 
 1. Every user sends its first request at once. It carries the user's whole history so far, so the server has to read
    all of it. Nothing else is sent until every user has had a successful first reply. A user whose first request
    fails sends its next request in its place.
-2. Measuring starts, and the held requests go out. A user that finishes its stretch keeps replaying, so the load does
-   not drop, but nothing it sends after that is measured.
-3. From 16 users, measuring stops after 60 minutes, or sooner if every user has finished. No new requests go out, and
-   those in flight finish and count. Such a run takes 75 to 100 minutes. Below 16 users, every user replays its whole
-   stretch, which can take hours.
+2. The held requests go out together, so the server is slow for a while. From 16 users, measuring starts 15 minutes
+   later, and every request sent in the next 45 minutes is measured. Then no new requests go out, and those in flight
+   finish and count. Such a run takes 75 to 100 minutes.
+3. Below 16 users, measuring starts at once. Each user is measured over its own stretch, from its place on the timeline
+   to the next user's, which can take hours. A user that finishes keeps replaying, so the load does not drop, but
+   nothing it sends after that is measured.
 
 The run stops early, still writes its results, and exits with an error if:
 
@@ -111,7 +111,7 @@ The AgentPerf figures are in `profile_export_aiperf.json` in `--artifact-dir`. T
 The same file says how the run went:
 
 - `run_stop` is why the run stopped early. It is absent when the run ended on its own.
-- `loop_run.window.ended_by` is what ended measuring: `time` (the 60 minutes), `slices` (every user finished), `stop`
+- `loop_run.window.ended_by` is what ended measuring: `time` (the 45 minutes), `slices` (every user finished), `stop`
   (see `run_stop`) or `run_limit` (`--benchmark-duration`, or the run was cancelled). Do not compare a `run_limit` run
   with a finished one.
 - `measuring_start_s` is the time from the first request to the start of measuring.

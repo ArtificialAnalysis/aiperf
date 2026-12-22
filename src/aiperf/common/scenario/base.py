@@ -30,7 +30,13 @@ class LoopRules(AIPerfBaseModel):
         default=None,
         gt=0,
         description="When set, measuring stops this long after it starts: no new requests go out, and the requests in "
-        "flight finish and count.",
+        "flight finish and count. Every request sent in that time is measured, whichever lane's slice holds it.",
+    )
+    settle_seconds: float = Field(
+        default=0,
+        ge=0,
+        description="In a run with a measuring time, how long measuring waits after every lane's first reply. The "
+        "server is slower than it goes on to be until the held requests have cleared.",
     )
     measure_for_from_users: int | None = Field(
         default=None,

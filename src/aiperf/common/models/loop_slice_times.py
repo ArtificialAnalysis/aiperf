@@ -13,7 +13,8 @@ class MeasuringWindow(AIPerfBaseModel):
     """When a loop run measured, in nanoseconds on the same clock as the request times."""
 
     start_ns: NonNegativeInt = Field(
-        description="When measuring started: when every lane had had a successful first reply."
+        description="When measuring started: when every lane had had a successful first reply and, in a run with a "
+        "measuring time, the server had been given time to settle."
     )
     end_ns: NonNegativeInt = Field(description="When measuring ended.")
     ended_by: Literal["time", "slices", "stop", "cancel", "run_limit"] = Field(
@@ -60,8 +61,8 @@ class LoopSliceTimes(AIPerfBaseModel):
     )
     window_lanes: list[NonNegativeInt] = Field(
         default_factory=list,
-        description="The lanes still in their slices when measuring stopped on time. Each counts the measuring "
-        "window, to its last measured reply, in place of its slice.",
+        description="Every lane, when measuring stopped on time. Each counts the measuring window, to its last "
+        "measured reply, in place of its slice.",
     )
     run_stop: RunStop | None = Field(
         default=None,
