@@ -1494,6 +1494,22 @@ class RequestRecord(AIPerfBaseModel):
         return v
 
     @property
+    def last_data_perf_ns(self) -> int | None:
+        """When the server last sent data. None when it sent none.
+
+        A comment, which some servers send to keep a stream alive, is none.
+        """
+        return next(
+            (
+                response.perf_ns
+                for response in reversed(self.responses)
+                if not isinstance(response, SSEMessage)
+                or response.extract_data_content()
+            ),
+            None,
+        )
+
+    @property
     def was_cancelled(self) -> bool:
         """Check if the request was cancelled."""
         return self.cancellation_perf_ns is not None

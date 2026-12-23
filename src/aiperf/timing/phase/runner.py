@@ -35,6 +35,8 @@ from aiperf.timing.request_cancellation import RequestCancellationSimulator
 from aiperf.timing.strategies.core import RateSettableProtocol
 from aiperf.timing.url_samplers import URLSelectionStrategyProtocol
 
+_OPEN_REQUEST_CHECK_SECONDS = 10
+
 if TYPE_CHECKING:
     from aiperf.common.models import BranchStats, CreditPhaseStats, DatasetMetadata
     from aiperf.common.models.loop_slice_times import LoopSliceTimes
@@ -1198,9 +1200,7 @@ class PhaseRunner(TaskManagerMixin):
         self._progress.all_credits_returned_event.set()
 
     async def _wait_for_accelerated_warmup_handoff(self) -> None:
-        timeout = (
-            None if self._lifecycle.loop_finished else self._config.grace_period_sec
-        )
+        timeout = self._config.grace_period_sec
         if timeout is None or math.isinf(timeout):
             await self._wait_for_accelerated_warmup_wire_drain()
         else:
@@ -1219,6 +1219,64 @@ class PhaseRunner(TaskManagerMixin):
             "All accelerated-warmup wire requests returned; "
             "preserving paused DAG work for profiling handoff."
         )
+        self._progress.all_credits_returned_event.set()
+
+    async def _wait_for_wire_requests(self, strategy: TimingStrategyProtocol) -> None:
+        """Wait for the requests in flight alone, where a finished loop or a pressure warmup leaves DAG work paused."""
+        if strategy.run_stop is not None:
+            await self._wait_for_cancelled_loop_requests()
+        elif self._lifecycle.loop_finished:
+            await self._wait_for_open_loop_requests(
+                strategy.open_request_silence_seconds
+            )
+        else:
+            await self._wait_for_accelerated_warmup_handoff()
+
+    async def _wait_for_cancelled_loop_requests(self) -> None:
+        """Wait for the requests that stopping a loop cancelled, and go on without any that does not come back."""
+        drain_timeout = Environment.TIMING.CANCEL_DRAIN_TIMEOUT
+        try:
+            await asyncio.wait_for(
+                self._wait_for_accelerated_warmup_wire_drain(), timeout=drain_timeout
+            )
+        except TimeoutError:
+            self.error(
+                f"{self._progress.in_flight} cancelled requests did not come back within {drain_timeout:.0f} s. "
+                "Forcing phase completion."
+            )
+            self._release_stuck_slots()
+        self._progress.all_credits_returned_event.set()
+
+    async def _wait_for_open_loop_requests(self, silence_limit: float | None) -> None:
+        """Wait for the requests still open when a loop finished.
+
+        One for which nothing has arrived for ``silence_limit`` seconds since then is given up on. It comes back as a
+        failed one, with its record, so the phase completes as usual. A reply that still streams is left to finish, until the
+        phase's time is up. Then the phase completes without any request that does not come back.
+        """
+        if silence_limit is not None:
+            self.info(
+                f"Loop: waiting for {self._progress.in_flight} open requests, and giving up on one once nothing has "
+                f"arrived for it for {silence_limit:.0f} s"
+            )
+        # A silence from before the loop finished does not count.
+        give_up_from = asyncio.get_running_loop().time() + (silence_limit or 0)
+        while self._progress.in_flight > 0:
+            try:
+                await asyncio.wait_for(
+                    self._wait_for_accelerated_warmup_wire_drain(),
+                    timeout=_OPEN_REQUEST_CHECK_SECONDS,
+                )
+            except TimeoutError:
+                if self._lifecycle.time_left_in_seconds(include_grace_period=True) == 0:
+                    await self._credit_router.give_up_on_silent_requests(0)
+                    await self._wait_for_cancelled_loop_requests()
+                    return
+                if (
+                    silence_limit is not None
+                    and asyncio.get_running_loop().time() >= give_up_from
+                ):
+                    await self._credit_router.give_up_on_silent_requests(silence_limit)
         self._progress.all_credits_returned_event.set()
 
     async def _wait_for_sending_complete(
@@ -1317,7 +1375,7 @@ class PhaseRunner(TaskManagerMixin):
                 return
 
             if allows_pending_branch_handoff:
-                await self._wait_for_accelerated_warmup_handoff()
+                await self._wait_for_wire_requests(strategy)
                 return
 
             timeout = self._lifecycle.time_left_in_seconds(include_grace_period=True)

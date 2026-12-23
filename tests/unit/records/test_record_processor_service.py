@@ -14,7 +14,7 @@ from aiperf.common.messages import (
     MetricRecordsData,
     RecordsMessage,
 )
-from aiperf.common.models import ErrorDetails, RequestRecord
+from aiperf.common.models import ErrorDetails, RequestRecord, SSEMessage
 from aiperf.common.utils import compute_time_ns
 from aiperf.records.record_processor_service import RecordProcessor
 from tests.unit.post_processors.conftest import create_metric_metadata
@@ -520,6 +520,26 @@ class TestRecordProcessorLockstepGuard:
 
         metadata = mock_self.records_push_client.push.await_args.args[0].metadata
         assert metadata.request_failed_ns - metadata.request_start_ns == 600_000
+
+    @pytest.mark.asyncio
+    async def test_on_inference_results_last_response_leaves_out_comments(
+        self, sample_request_record
+    ):
+        """A comment that keeps the stream alive is no output."""
+        sample_request_record.responses = [
+            SSEMessage.parse('data: {"choices": []}', 100),
+            SSEMessage.parse(": ping", 900),
+        ]
+        mock_self = MagicMock(spec=RecordProcessor)
+        mock_self._dataset_configured_event = asyncio.Event()
+        mock_self._dataset_configured_event.set()
+        message = MagicMock(record=sample_request_record)
+
+        await RecordProcessor._on_inference_results(mock_self, message)
+
+        mock_self._process_and_forward_record.assert_awaited_once_with(
+            message, sample_request_record, 100
+        )
 
     @pytest.mark.asyncio
     async def test_on_inference_results_forward_failed_record_raises_does_not_escape(

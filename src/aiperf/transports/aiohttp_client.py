@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import aiohttp
 from yarl import URL
 
-from aiperf.common.constants import IS_WINDOWS, NANOS_PER_SECOND
+from aiperf.common.constants import GIVE_UP, IS_WINDOWS, NANOS_PER_SECOND
 from aiperf.common.environment import Environment
 from aiperf.common.exceptions import ResponseBodyIncompleteError, SSEResponseError
 from aiperf.common.mixins import AIPerfLoggerMixin
@@ -121,6 +121,7 @@ class AioHttpClient(AIPerfLoggerMixin):
         self.collect_trace_chunks = collect_trace_chunks
         # Read by the worker's health report; see WorkerTaskStats.stream_chunks_received.
         self.stream_chunks_received = 0
+        self._open_records: dict[asyncio.Task, RequestRecord] = {}
         self._trace_config = create_aiohttp_trace_config()
 
     async def close(self) -> None:
@@ -128,6 +129,15 @@ class AioHttpClient(AIPerfLoggerMixin):
         if self.tcp_connector:
             await self.tcp_connector.close()
             self.tcp_connector = None
+
+    def silent_ns(self, task: asyncio.Task) -> int | None:
+        """How long nothing has arrived for the open request that ``task`` sent. None when it has none open."""
+        record = self._open_records.get(task)
+        if record is None:
+            return None
+        return time.perf_counter_ns() - (
+            record.last_data_perf_ns or record.start_perf_ns
+        )
 
     async def _request(
         self,
@@ -199,6 +209,7 @@ class AioHttpClient(AIPerfLoggerMixin):
             collect_chunks=collect_chunks,
         )
 
+        self._open_records[asyncio.current_task()] = record
         try:
             # Make raw HTTP request with precise timing using aiohttp
             # Create a new session for each request; they share one trace config
@@ -412,10 +423,18 @@ class AioHttpClient(AIPerfLoggerMixin):
                 # InternalStreamFailure, ...) so the error table groups
                 # distinct server-side failures separately.
                 record.error.type = e.exception_type
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as cancelled:
             # Task was cancelled externally (e.g., credit cancellation from router)
             # Record the cancellation and re-raise to allow proper cleanup
             record.end_perf_ns = time.perf_counter_ns()
+            # Without a real cancellation too, the task goes on, to send the record of a failed request.
+            if cancelled.args == (GIVE_UP,) and asyncio.current_task().uncancel() == 0:
+                record.error = ErrorDetails(
+                    code=record.status if (record.status or 0) >= 400 else None,
+                    type="TimeoutError",
+                    message="The client gave up on the request: nothing arrived for too long, or the run's time was up",
+                )
+                return record
             record.cancellation_perf_ns = record.end_perf_ns
             record.error = ErrorDetails(
                 type="RequestCancellationError",
@@ -438,6 +457,8 @@ class AioHttpClient(AIPerfLoggerMixin):
                     "out of local ports (net.ipv4.ip_local_port_range). Lower the "
                     "concurrency, add --url addresses, or widen the port range."
                 )
+        finally:
+            del self._open_records[asyncio.current_task()]
 
         return record
 

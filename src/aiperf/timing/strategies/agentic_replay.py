@@ -405,6 +405,15 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self._is_loop and self.lifecycle.loop_finished
         )
 
+    @property
+    def open_request_silence_seconds(self) -> float | None:
+        """Once the loop has finished, how long nothing may arrive for an open request. None has no limit."""
+        return (
+            self.conversation_source.loop_rules.open_request_silence_seconds
+            if self._is_loop
+            else None
+        )
+
     def _lane_root_corr(self, snapshot: TrajectorySnapshot) -> str | None:
         """Tree-root id shared by every stream of a snapshot lane.
 

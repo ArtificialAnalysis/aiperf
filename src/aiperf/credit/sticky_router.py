@@ -180,6 +180,10 @@ class CreditRouterProtocol(Protocol):
         """
         ...
 
+    async def give_up_on_silent_requests(self, silent_for_seconds: float) -> None:
+        """Give up on each in-flight request for which nothing has arrived for ``silent_for_seconds``."""
+        ...
+
     def begin_phase(self, phase: CreditPhase, phase_index: int | None = None) -> None:
         """Reset cancellation state before this phase starts issuing."""
         ...
@@ -713,6 +717,24 @@ class StickyCreditRouter(CommunicationMixin):
         self._cancellation_pending_until_ns = time.monotonic_ns() + int(
             Environment.TIMING.CANCEL_DRAIN_TIMEOUT * NANOS_PER_SECOND
         )
+
+    async def give_up_on_silent_requests(self, silent_for_seconds: float) -> None:
+        """Have each worker give up on its requests for which nothing has arrived for ``silent_for_seconds``.
+
+        Such a request comes back as a failed one, with its record. The others go on.
+        """
+        in_flight = {
+            load.worker_id: {credit_id for _, _, credit_id in load.active_credit_ids}
+            for load in self._workers_cache
+            if load.in_flight_credits > 0
+        }
+        for worker_id, credit_ids in in_flight.items():
+            await self._router_client.send_to(
+                worker_id,
+                CancelCredits(
+                    credit_ids=credit_ids, silent_for_seconds=silent_for_seconds
+                ),
+            )
 
     async def cancel_all_credits(self) -> None:
         """Send cancellation requests to all workers with in-flight credits."""

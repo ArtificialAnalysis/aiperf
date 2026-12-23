@@ -15,7 +15,7 @@ import zmq
 
 from aiperf.common.aiperf_logger import AIPerfLogger
 from aiperf.common.base_component_service import BaseComponentService
-from aiperf.common.constants import BYTES_PER_MIB, NANOS_PER_SECOND
+from aiperf.common.constants import BYTES_PER_MIB, GIVE_UP, NANOS_PER_SECOND
 from aiperf.common.control_structs import Command
 from aiperf.common.enums import (
     AgenticReplayLifecycle,
@@ -1620,7 +1620,17 @@ class Worker(BaseComponentService, ProcessHealthMixin):
         for key, task in list(self.credit_tasks.items()):
             if key[2] in message.credit_ids:
                 cancelled_ids.add(key[2])
-                task.cancel()
+                if message.silent_for_seconds is None:
+                    task.cancel()
+                    continue
+                # Only a task inside its request has a silence, so its record is not lost.
+                silent_ns = self.inference_client.transport.silent_ns(task)
+                if (
+                    silent_ns is not None
+                    and silent_ns >= message.silent_for_seconds * NANOS_PER_SECOND
+                    and not task.cancelling()
+                ):
+                    task.cancel(msg=GIVE_UP)
         for credit_id in message.credit_ids - cancelled_ids:
             self.debug(
                 lambda id=credit_id: (

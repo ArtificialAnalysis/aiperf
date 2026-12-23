@@ -555,9 +555,7 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
         record = message.record
 
         # Capture last response timestamp before parsing frees raw SSE data.
-        last_response_perf_ns = (
-            record.responses[-1].perf_ns if record.responses else None
-        )
+        last_response_perf_ns = record.last_data_perf_ns
 
         try:
             await self._process_and_forward_record(
