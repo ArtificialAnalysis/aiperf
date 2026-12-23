@@ -29,6 +29,7 @@ from pytest import param
 
 from aiperf.common.constants import NANOS_PER_SECOND
 from aiperf.common.enums import CreditPhase
+from aiperf.common.environment import Environment
 from aiperf.common.messages import (
     ProcessAllResultsMessage,
     ProcessRecordsResultMessage,
@@ -42,6 +43,7 @@ from aiperf.common.models import (
     ProfileMetricDurationCoverage,
     TimesliceResult,
 )
+from aiperf.common.models.loop_slice_times import LoopRun
 from aiperf.common.monotonic_clock import MonotonicClock
 from aiperf.config.resolution.plan import BenchmarkRun
 from aiperf.credit.callback_handler import CreditCallbackHandler
@@ -271,6 +273,27 @@ class TestProcessResultsAccumulatorPath:
         assert isinstance(result, ProcessRecordsResult)
         assert result.results.records is not None
         assert _STUB_METRIC_RESULT in result.results.records
+
+    @pytest.mark.asyncio
+    async def test_loop_run_whose_summary_runs_out_of_time_keeps_what_its_figures_need(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(Environment.RECORD, "PROCESS_RECORDS_TIMEOUT", 0.01)
+        acc = _make_summary_accumulator([_STUB_METRIC_RESULT])
+        acc.summarize = AsyncMock(side_effect=asyncio.Event().wait)
+        mgr = _make_manager_mock(accumulators={AccumulatorType.METRIC_RESULTS: acc})
+        mgr._incomplete_reason = None
+        mgr._stream_exporters = {}
+        mgr.loop_run = LoopRun(lanes=2, requests=1)
+
+        result = await mgr._process_results(
+            phase=CreditPhase.PROFILING, cancelled=False
+        )
+
+        assert result.results.records == []
+        assert result.results.loop_run == mgr.loop_run
+        assert not result.results.is_complete
+        assert "TimeoutError" in result.results.incomplete_reason
 
     @pytest.mark.asyncio
     async def test_local_artifact_barrier_failure_preserves_summary(self) -> None:
