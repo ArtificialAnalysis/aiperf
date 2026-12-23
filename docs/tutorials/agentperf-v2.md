@@ -117,6 +117,7 @@ The same file says how the run went:
   (see `run_stop`) or `run_limit` (`--benchmark-duration`, or the run was cancelled). Do not compare a `run_limit` run
   with a finished one.
 - `measuring_start_s` is the time from the first request to the start of measuring.
+- `loop_run.first_replies_ns` is when every user had had a successful first reply. The 15-minute wait counts from it.
 - `metadata.dataset.hf_revision` is the dataset version the run replayed.
 - `metadata.submission_valid` is not the AgentPerf verdict.
 

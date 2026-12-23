@@ -455,6 +455,10 @@ async def test_timed_run_measures_every_request_once_the_server_has_settled() ->
     assert [
         (t.outside_slice, t.slice_lane) for t in (in_its_slice, in_the_other_lanes)
     ] == [(False, 0)] * 2
+    strategy._stop_measuring()
+    run = strategy.loop_slice_times().loop_run
+    settled_s = (run.window.start_ns - run.first_replies_ns) / NANOS_PER_SECOND
+    assert settled_s == pytest.approx(0.02, abs=0.015)
 
 
 @pytest.mark.asyncio

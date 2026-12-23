@@ -31,6 +31,12 @@ class LoopRun(AIPerfBaseModel):
     window: MeasuringWindow | None = Field(
         default=None, description="None when measuring never started."
     )
+    first_replies_ns: NonNegativeInt | None = Field(
+        default=None,
+        description="When every lane had had a successful first reply, in nanoseconds on the request times' clock. A "
+        "run with a measuring time settles from then on. None when some lane never had one, or when the loop does not "
+        "wait for them.",
+    )
     idle_skips: list[tuple[NonNegativeInt, NonNegativeFloat]] = Field(
         default_factory=list,
         description="Each idle skip of the phase as (nanoseconds on the request times' clock, seconds skipped): time with no "
