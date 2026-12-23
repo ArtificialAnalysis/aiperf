@@ -1105,6 +1105,12 @@ class _LoopSettings(BaseSettings):
         description="Longest loop time one lane may have to replay, for a dataset with no rungs.json. Replaces the "
         "scenario's. With a rungs.json it comes from the rung, and a value that differs is refused.",
     )
+    MEASURE_FOR_SECONDS: float | None = Field(
+        default=None,
+        gt=0,
+        description="How long to measure, in a run with enough users to measure for a set time (16 for agentperf-v2). "
+        "Such a run does not start without it. Smaller runs do not use it.",
+    )
     MEASURE_WAIT_CAP_SECONDS: float | None = Field(
         default=None,
         gt=0,

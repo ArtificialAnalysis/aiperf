@@ -73,9 +73,9 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
     :class:`ScenarioLockError` on a hard conflict unless ``run.cfg.unsafe_override``
     is set (which downgrades violations to warnings and stamps
     ``submission_valid=False``). Exceptions: a synthetic default dataset under
-    ``require_loader`` and a profiling phase that could run forever always
-    raise, even with ``unsafe_override`` (see
-    :func:`_non_overridable_violations`).
+    ``require_loader``, a profiling phase that could run forever and a run with
+    no measuring time where the scenario needs one always raise, even with
+    ``unsafe_override`` (see :func:`_non_overridable_violations`).
     The result is stored on ``run.resolved.scenario_outcome`` and also returned.
     """
     scenario_name = getattr(run.cfg, "scenario", None)
@@ -97,6 +97,7 @@ def apply_scenario(run: BenchmarkRun) -> ScenarioOutcome:
     _apply_require_loader(run, spec, violations, applied)
     _apply_require_cache_bust(run, spec, violations, applied)
     _apply_duration(run, spec, violations, applied)
+    _apply_measuring_time(run, spec, violations)
     _apply_trajectory_ratios(run, spec, applied)
     _apply_inter_turn_delay_cap(run, spec, violations, applied)
     _apply_trace_idle_gap_cap(run, spec, violations, applied)
@@ -153,7 +154,8 @@ def _non_overridable_violations(
     An unbounded profiling phase (see :func:`_unbounded_phase_violation`) is
     a hang risk, not a comparability trade: it would hold the run, and its
     GPUs, until someone kills it. Those violations are built with
-    ``overridable=False``.
+    ``overridable=False``, and so is that of a missing measuring time (see
+    :func:`_apply_measuring_time`).
     """
     from aiperf.config.dataset import SyntheticDataset
 
@@ -693,6 +695,30 @@ def _unbounded_phase_violation(
             overridable=False,
         )
     return None
+
+
+def _apply_measuring_time(
+    run: BenchmarkRun, spec: ScenarioSpec, violations: list[ScenarioViolation]
+) -> None:
+    """Reject a run that is to measure for a set time, when nothing says for how long."""
+    if spec.loop is None or spec.loop.measure_for_from_users is None:
+        return
+    if spec.loop.measure_for_seconds or Environment.LOOP.MEASURE_FOR_SECONDS:
+        return
+    users = max((p.concurrency or 0 for p in run.cfg.get_profiling_phases()), default=0)
+    if users >= spec.loop.measure_for_from_users:
+        violations.append(
+            ScenarioViolation(
+                flag="AIPERF_LOOP_MEASURE_FOR_SECONDS",
+                current_value=None,
+                required_value="the measuring time of the model",
+                message=(
+                    f"a run with {spec.loop.measure_for_from_users} users or more measures for a set time, which "
+                    "differs by model; aa-agentperf sets it for you"
+                ),
+                overridable=False,
+            )
+        )
 
 
 def _apply_trajectory_ratios(

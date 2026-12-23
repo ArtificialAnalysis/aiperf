@@ -73,6 +73,8 @@ uv run aiperf profile \
 - `--failed-request-threshold 0.01` cancels the run once more than 1% of its requests have failed.
 - `AIPERF_HTTP_TCP_USER_TIMEOUT=900000` gives the server 15 minutes, not 30 seconds, to acknowledge a long prompt
   before AIPerf drops the connection. It applies on Linux.
+- From 16 users, also set `AIPERF_LOOP_MEASURE_FOR_SECONDS` to how long to measure. aa-agentperf sets it to the time
+  its rules give for the model.
 - From 128 users, also set `AIPERF_WORKER_SESSION_CACHE_MAX_ENTRIES` to a quarter of the users, so finished sessions
   do not fill the client's memory.
 
@@ -84,9 +86,10 @@ The sessions sit end to end on one timeline, and the users start evenly spaced a
    all of it. Nothing else is sent until every user has had a successful first reply. A user whose first request
    fails sends its next request in its place.
 2. The held requests go out together, so the server is slow for a while. From 16 users, measuring starts 15 minutes
-   later, and every request sent in the next 45 minutes is measured. Then no new requests go out, and those in flight
-   finish and count. One for which nothing arrives in the next 15 minutes is given up and recorded as failed. Such a run
-   takes 75 to 105 minutes, or longer when a long reply is still streaming, up to `--benchmark-duration`.
+   later, and every request sent in the next `AIPERF_LOOP_MEASURE_FOR_SECONDS` seconds is measured. Then no new requests
+   go out, and those in flight finish and count. One for which nothing arrives in the next 15 minutes is given up and
+   recorded as failed. Such a run takes 30 to 60 minutes longer than it measures, or more when a long reply is still
+   streaming, up to `--benchmark-duration`.
 3. Below 16 users, measuring starts at once. Each user is measured over its own stretch, from its place on the timeline
    to the next user's, which can take hours. A user that finishes keeps replaying, so the load does not drop. What it
    sends after that counts in the speed and the throughput, as everything in flight does, and not in the latency
@@ -113,7 +116,7 @@ The AgentPerf figures are in `profile_export_aiperf.json` in `--artifact-dir`. T
 The same file says how the run went:
 
 - `run_stop` is why the run stopped early. It is absent when the run ended on its own.
-- `loop_run.window.ended_by` is what ended measuring: `time` (the 45 minutes), `slices` (every user finished), `stop`
+- `loop_run.window.ended_by` is what ended measuring: `time` (the measuring time), `slices` (every user finished), `stop`
   (see `run_stop`) or `run_limit` (`--benchmark-duration`, or the run was cancelled). Do not compare a `run_limit` run
   with a finished one.
 - `is_complete` is false when AIPerf could not finish its own summary, for example because it ran out of time
