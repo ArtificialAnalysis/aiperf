@@ -23,6 +23,6 @@ def score_export(requests_file: Path, loop_run: LoopRun | None) -> LoopScore:
     """
     rows = list(read_request_rows(requests_file)) if requests_file.is_file() else []
     return LoopScore(
-        pooled_speed=pooled_speed(rows),
+        pooled_speed=pooled_speed(rows, loop_run),
         window_throughput=window_throughput(rows, loop_run),
     )

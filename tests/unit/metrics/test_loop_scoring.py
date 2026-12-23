@@ -133,11 +133,21 @@ def test_from_export_failed_request_waits_until_it_failed() -> None:
         )
     )
 
-    speed = pooled_speed([RequestRow.from_export(export_row()), failed])
+    speed = pooled_speed(
+        [RequestRow.from_export(export_row()), failed], measured_for(0, 100)
+    )
 
     assert failed.end_ns == 40 * S
     # 2 s for the reply and 30 s for the request that timed out.
     assert speed.slice_requests.waiting_s == approx(32.0)
+
+
+def test_from_export_reply_lasts_until_the_server_closes_it() -> None:
+    held_open = RequestRow.from_export(export_row(response_body_eof_ns=15 * S))
+
+    speed = pooled_speed([held_open], measured_for(0, 100))
+
+    assert speed.slice_requests.waiting_s == approx(5.0)
 
 
 def test_from_export_metric_written_with_no_value_reads_as_missing() -> None:
@@ -185,24 +195,56 @@ def test_tokens_inside_reply_with_no_first_token_has_none() -> None:
     assert tokens_inside(row(0, 5, failed=True), 0, 10 * S) == 0.0
 
 
-def test_pooled_speed_slice_requests_divides_all_tokens_by_all_waiting() -> None:
+def measured_for(start_s: float, end_s: float, **loop_run: Any) -> LoopRun:
+    return LoopRun(lanes=1, window=window(start_s, end_s), **loop_run)
+
+
+def test_pooled_speed_counts_every_request_in_flight_whichever_slice_it_is_in() -> None:
     rows = [
         row(0, 10, tokens=1000, lane=0),
         row(0, 30, tokens=1000, lane=1),
         row(40, 50, tokens=500, lane=1, measured=False),
+        row(100, 110, tokens=500, lane=1),
     ]
 
-    speed = pooled_speed(rows)
+    speed = pooled_speed(rows, measured_for(0, 100))
 
-    # 2,000 tokens over 40 s of waiting; the request sent for load is left out.
+    # 2,500 tokens over 50 s of waiting. The last request was sent as measuring ended.
     assert speed.slice_requests.tokens_per_second == approx(50.0)
-    assert speed.slice_requests.requests == 2
+    assert speed.slice_requests.requests == 3
+
+
+def test_pooled_speed_counts_only_the_part_of_a_request_inside_the_window() -> None:
+    rows = [
+        # Half of its 1,000 tokens and the last 10 of its 40 s fall inside.
+        row(70, 110, tokens=1000, first_token_s=90),
+        # Still waiting for its first token as measuring ends: 10 s, and no tokens.
+        row(190, 260, tokens=1000, first_token_s=210),
+    ]
+
+    speed = pooled_speed(rows, measured_for(100, 200))
+
+    assert speed.slice_requests.output_tokens == approx(500)
+    assert speed.slice_requests.waiting_s == approx(20)
+
+
+def test_pooled_speed_and_throughput_count_the_same_output_tokens() -> None:
+    rows = [
+        row(0, 15, tokens=700, first_token_s=3),
+        row(12, 40, tokens=900, first_token_s=20, measured=False),
+        row(35, 90, tokens=100, first_token_s=48),
+    ]
+    run = measured_for(10, 50)
+
+    speed, throughput = pooled_speed(rows, run), window_throughput(rows, run)
+
+    assert speed.slice_requests.output_tokens == approx(throughput.output_tokens)
 
 
 def test_pooled_speed_failed_request_adds_waiting_and_no_tokens() -> None:
     rows = [row(0, 10, tokens=1000), row(10, 20, failed=True)]
 
-    speed = pooled_speed(rows)
+    speed = pooled_speed(rows, measured_for(0, 100))
 
     assert speed.slice_requests.tokens_per_second == approx(50.0)
 
@@ -211,7 +253,7 @@ def test_pooled_speed_two_requests_in_flight_at_once_both_count_their_waiting() 
     # A lane with a subagent: 2,000 tokens while two requests each wait 10 s.
     rows = [row(0, 10, tokens=1000), row(0, 10, tokens=1000)]
 
-    speed = pooled_speed(rows)
+    speed = pooled_speed(rows, measured_for(0, 100))
 
     assert speed.slice_requests.waiting_s == approx(20.0)
     assert speed.slice_requests.tokens_per_second == approx(100.0)
@@ -221,24 +263,28 @@ def test_pooled_speed_gives_each_lane_its_share() -> None:
     rows = [
         row(0, 10, tokens=100, lane=0),
         row(0, 10, tokens=300, lane=1),
-        row(10, 20, tokens=500, lane=1, measured=False),
+        row(10, 20, tokens=500, lane=1),
     ]
 
-    agents = pooled_speed(rows).agents
+    agents = pooled_speed(rows, measured_for(0, 100)).agents
 
     assert [agent.lane for agent in agents] == [0, 1]
     assert agents[0].slice_requests.tokens_per_second == approx(10.0)
-    assert agents[1].slice_requests.tokens_per_second == approx(30.0)
+    assert agents[1].slice_requests.tokens_per_second == approx(40.0)
 
 
-def test_pooled_speed_no_requests_has_no_speed() -> None:
-    speed = pooled_speed([])
-
-    assert speed.slice_requests.tokens_per_second is None
-
-
-def measured_for(start_s: float, end_s: float, **loop_run: Any) -> LoopRun:
-    return LoopRun(lanes=1, window=window(start_s, end_s), **loop_run)
+@pytest.mark.parametrize(
+    "rows, run",
+    [
+        param([], LoopRun(lanes=1, window=window(0, 100)), id="no-requests"),
+        param([row(0, 10, tokens=100)], LoopRun(lanes=1), id="measuring-never-started"),
+        param([row(0, 10, tokens=100)], None, id="no-loop-run"),
+    ],
+)  # fmt: skip
+def test_pooled_speed_nothing_measured_has_no_speed(
+    rows: list[RequestRow], run: LoopRun | None
+) -> None:
+    assert pooled_speed(rows, run).slice_requests.tokens_per_second is None
 
 
 def with_input(request: RequestRow, recorded: int | None, served: float | None = None) -> RequestRow:  # fmt: skip

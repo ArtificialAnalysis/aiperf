@@ -87,8 +87,9 @@ The sessions sit end to end on one timeline, and the users start evenly spaced a
    later, and every request sent in the next 45 minutes is measured. Then no new requests go out, and those in flight
    finish and count. Such a run takes 75 to 100 minutes.
 3. Below 16 users, measuring starts at once. Each user is measured over its own stretch, from its place on the timeline
-   to the next user's, which can take hours. A user that finishes keeps replaying, so the load does not drop, but
-   nothing it sends after that is measured.
+   to the next user's, which can take hours. A user that finishes keeps replaying, so the load does not drop. What it
+   sends after that counts in the speed and the throughput, as everything in flight does, and not in the latency
+   figures.
 
 The run stops early, still writes its results, and exits with an error if:
 
@@ -105,7 +106,7 @@ The AgentPerf figures are in `profile_export_aiperf.json` in `--artifact-dir`. T
 
 | Field | What it is |
 | --- | --- |
-| `pooled_speed.slice_requests.tokens_per_second` | The speed each user gets: output tokens of the measured requests, divided by the total time spent waiting for them, from sending each request to the end of its reply. `pooled_speed.agents` gives each user's own count. |
+| `pooled_speed.slice_requests.tokens_per_second` | The speed each user gets: output tokens divided by the total time spent waiting for them, from sending each request to the end of its reply. Both count only what falls inside the measuring window, from every request in flight in it. A reply's tokens are spread evenly from its first token to its end. `pooled_speed.agents` gives each user's own count. |
 | `window_throughput.tokens_per_second` | The server's throughput: input and output tokens per second over the measuring window, cached input included, from every request, measured or not. |
 
 The same file says how the run went:
@@ -118,7 +119,7 @@ The same file says how the run went:
 - `metadata.dataset.hf_revision` is the dataset version the run replayed.
 - `metadata.submission_valid` is not the AgentPerf verdict.
 
-The latency and token figures AIPerf prints count measured requests only. `profile_export.jsonl` has one line per
+The latency and token figures AIPerf prints count measured requests only, each one whole. `profile_export.jsonl` has one line per
 request: measured requests carry `slice_lane`, and the rest carry `outside_slice: true`.
 [Working with profile exports](working-with-profile-exports.md) describes each field.
 

@@ -9,11 +9,12 @@ class SpeedCount(AIPerfBaseModel):
     """Output tokens against the time spent waiting on the model, over one set of requests."""
 
     output_tokens: NonNegativeFloat = Field(
-        description="Output tokens, reasoning included."
+        description="Output tokens inside the measuring window, reasoning included. A fraction where a reply is only "
+        "partly inside it."
     )
     waiting_s: NonNegativeFloat = Field(
-        description="Seconds from sending each request to the end of its reply, summed. A failed request counts "
-        "its waiting, with no tokens."
+        description="Seconds inside the measuring window from sending each request to the end of its reply, summed. A "
+        "failed request counts its waiting, with no tokens."
     )
     requests: NonNegativeInt = Field(description="Requests counted.")
     tokens_per_second: NonNegativeFloat | None = Field(
@@ -27,7 +28,7 @@ class AgentSpeed(AIPerfBaseModel):
 
     lane: NonNegativeInt = Field(description="The lane, numbered from 0.")
     slice_requests: SpeedCount = Field(
-        description="The lane's measured requests, each whole."
+        description="The lane's requests in flight in the measuring window."
     )
 
 
@@ -35,7 +36,8 @@ class PooledSpeed(AIPerfBaseModel):
     """Pooled speed: total output tokens divided by the total time users spent waiting on the model."""
 
     slice_requests: SpeedCount = Field(
-        description="Counting each lane's own slice, every request whole."
+        description="Every request in flight in the measuring window, for the part of it inside. The name is from when "
+        "only each lane's own slice counted."
     )
     agents: list[AgentSpeed] = Field(
         default_factory=list, description="The same count for each lane."
