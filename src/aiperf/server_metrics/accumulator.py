@@ -55,6 +55,8 @@ if TYPE_CHECKING:
     from aiperf.config.resolution.plan import BenchmarkRun
 
 
+_FETCH_GAP_NS = 10 * NANOS_PER_SECOND
+
 _METRIC_DATA_CLASSES: dict[
     PrometheusMetricType,
     type[GaugeMetricData | CounterMetricData | HistogramMetricData | UnknownMetricData],
@@ -823,6 +825,8 @@ class ServerMetricsAccumulator(BaseMetricsProcessor):
                 (update_timestamps >= start_ns) & (update_timestamps <= end_ns)
             ]
         update_timestamps = np.sort(update_timestamps)
+        fetch_timestamps = np.sort(fetch_timestamps)
+        before_gaps = np.flatnonzero(np.diff(fetch_timestamps) > _FETCH_GAP_NS)
 
         unique_count = len(update_timestamps)
         first_update_ns = int(update_timestamps[0]) if unique_count else 0
@@ -862,6 +866,10 @@ class ServerMetricsAccumulator(BaseMetricsProcessor):
             duration_seconds=duration_seconds,
             avg_update_interval_ms=avg_update_interval_ms,
             median_update_interval_ms=median_update_interval_ms,
+            fetch_gaps=[
+                (int(fetch_timestamps[i]), int(fetch_timestamps[i + 1]))
+                for i in before_gaps
+            ],
         )
 
     async def _export_parquet_if_enabled(self, time_filter: TimeRangeFilter) -> None:

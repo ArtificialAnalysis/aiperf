@@ -5,6 +5,7 @@
 import pytest
 
 from aiperf.common.accumulator_protocols import ExportContext
+from aiperf.common.constants import NANOS_PER_SECOND
 from aiperf.common.enums import CreditPhase, PrometheusMetricType
 from aiperf.common.models.error_models import ErrorDetailsCount
 from aiperf.common.models.server_metrics_models import (
@@ -781,6 +782,37 @@ class TestServerMetricsAccumulator:
         assert summary.info.avg_update_interval_ms == 2000.0
         # median = 1000ms (robust to outlier)
         assert summary.info.median_update_interval_ms == 1000.0
+
+    async def test_export_results_gives_each_long_gap_between_fetches(
+        self, mock_cfg: BenchmarkRun
+    ):
+        """Gaps count over every fetch, those that found nothing changed included."""
+        processor = ServerMetricsAccumulator(run=mock_cfg)
+        for second in (1, 11, 22, 23, 90):
+            gauge = MetricFamily(
+                type=PrometheusMetricType.GAUGE,
+                description="Cache usage",
+                samples=[MetricSample(labels=None, value=0.5)],
+            )
+            await processor.process_server_metrics_record(
+                ServerMetricsRecord(
+                    endpoint_url="http://node1:8081/metrics",
+                    timestamp_ns=second * NANOS_PER_SECOND,
+                    endpoint_latency_ns=1_000_000,
+                    metrics={"cache_usage": gauge},
+                    is_duplicate=second == 23,
+                )
+            )
+
+        result = await processor.export_results(
+            ExportContext(start_ns=NANOS_PER_SECOND, end_ns=100 * NANOS_PER_SECOND)
+        )
+
+        summary = next(iter(result.endpoint_summaries.values()))
+        assert summary.info.fetch_gaps == [
+            (11 * NANOS_PER_SECOND, 22 * NANOS_PER_SECOND),
+            (23 * NANOS_PER_SECOND, 90 * NANOS_PER_SECOND),
+        ]
 
 
 @pytest.mark.asyncio

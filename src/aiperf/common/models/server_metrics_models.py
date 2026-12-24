@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import ClassVar, Self
 
-from pydantic import Field, SerializeAsAny, model_validator
+from pydantic import Field, NonNegativeInt, SerializeAsAny, model_validator
 
 from aiperf.common.enums import CreditPhase, PrometheusMetricType
 from aiperf.common.finite import FiniteFloat
@@ -429,6 +429,11 @@ class ServerMetricsEndpointInfo(AIPerfBaseModel):
         ge=0,
         description="Median time between unique metric updates in milliseconds. "
         "More robust to outliers than average. None if fewer than 2 intervals.",
+    )
+    fetch_gaps: list[tuple[NonNegativeInt, NonNegativeInt]] = Field(
+        default_factory=list,
+        description="Every time of over 10 seconds between two fetches that gave metrics, "
+        "as the timestamps of both in nanoseconds, in order",
     )
 
 

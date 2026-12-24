@@ -124,7 +124,8 @@ data["metrics"]["metric_name"]["series"][0]["stats"]["p99"]
     "last_update_ns": 1765529029508409301,
     "duration_seconds": 22.664992387,
     "avg_update_interval_ms": 319.225244887324,
-    "median_update_interval_ms": 334.0127105
+    "median_update_interval_ms": 334.0127105,
+    "fetch_gaps": []
   }
 }
 ```
@@ -141,6 +142,7 @@ data["metrics"]["metric_name"]["series"][0]["stats"]["p99"]
 | `duration_seconds` | float | Time span from first to last unique update in seconds |
 | `avg_update_interval_ms` | float | Average time between unique metric updates in milliseconds |
 | `median_update_interval_ms` | float or null | Median time between unique metric updates in milliseconds. More robust to outliers than average. `null` if fewer than 2 intervals. |
+| `fetch_gaps` | array | Every time of over 10 seconds between two fetches that gave metrics, as `[start_ns, end_ns]`, in order. If an endpoint stops answering for good, `last_fetch_ns` shows it instead. |
 
 ---
 
