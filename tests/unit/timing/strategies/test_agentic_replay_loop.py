@@ -21,6 +21,7 @@ from aiperf.common.models import (
     TurnPrerequisite,
 )
 from aiperf.common.scenario.base import LoopRules
+from aiperf.credit.messages import FirstToken
 from aiperf.credit.structs import Credit, TurnToSend
 from aiperf.dataset.dataset_samplers import SequentialSampler
 from aiperf.metrics.loop_scoring import RequestRow, window_throughput
@@ -459,6 +460,190 @@ async def test_timed_run_measures_every_request_once_the_server_has_settled() ->
     run = strategy.loop_slice_times().loop_run
     settled_s = (run.window.start_ns - run.first_replies_ns) / NANOS_PER_SECOND
     assert settled_s == pytest.approx(0.02, abs=0.015)
+
+
+def strategy_with_first_requests_out(
+    rules: LoopRules = TIMED,
+) -> AgenticReplayStrategy:
+    """Two lanes, whose first requests have gone out and are not answered yet, in a run that settles from the first
+    tokens."""
+    strategy = make_loop_strategy(
+        rules=rules.model_copy(update={"settle_from_first_tokens": True})
+    )
+    strategy.credit_issuer.replay_gate.release.return_value = []
+    strategy.phase_started_at = time.monotonic()
+    for lane in (0, 1):
+        strategy._correlation_to_lane[f"lane-{lane}"] = lane
+        assert strategy._sent_at_start(first_turn_of(lane))
+    strategy.dispatching_first_requests = False
+    return strategy
+
+
+def first_turn_of(lane: int) -> TurnToSend:
+    return msgspec.structs.replace(
+        turn_of(lane=lane, session=lane, turn_index=1), is_session_start=True
+    )
+
+
+def first_token_of(lane: int, turn_index: int = 1) -> FirstToken:
+    return FirstToken(
+        credit_id=lane,
+        phase=CreditPhase.PROFILING,
+        ttft_ns=1,
+        x_correlation_id=f"lane-{lane}",
+        turn_index=turn_index,
+    )
+
+
+def return_of(lane: int, turn_index: int = 1) -> Credit:
+    return msgspec.structs.replace(
+        make_return(turn_index), x_correlation_id=f"lane-{lane}"
+    )
+
+
+def waits_for_first_requests(strategy: AgenticReplayStrategy) -> bool:
+    return strategy.first_replies_wall_ns is None
+
+
+@pytest.mark.asyncio
+async def test_timed_run_settles_from_every_lanes_first_token_while_the_replies_go_on() -> (
+    None
+):
+    strategy = strategy_with_first_requests_out()
+
+    # Lane 0's reply is short. Its next turn stays held until lane 1 has a first token.
+    await strategy.handle_first_token(first_token_of(lane=0))
+    strategy.observe_credit_return(return_of(lane=0))
+    assert waits_for_first_requests(strategy)
+    strategy.credit_issuer.replay_gate.release.assert_not_called()
+
+    await strategy.handle_first_token(first_token_of(lane=1))
+    strategy.credit_issuer.replay_gate.release.assert_called_once()
+    assert strategy.measuring_started_at is None
+    await asyncio.get_running_loop().run_in_executor(None, time.sleep, 0.05)
+    assert strategy.measuring_started_at is not None
+
+    # Lane 1's long reply ends at last, which starts nothing again.
+    strategy.observe_credit_return(return_of(lane=1))
+    strategy.credit_issuer.replay_gate.release.assert_called_once()
+    strategy._stop_measuring()
+    run = strategy.loop_slice_times().loop_run
+    settled_s = (run.window.start_ns - run.first_replies_ns) / NANOS_PER_SECOND
+    assert settled_s == pytest.approx(0.02, abs=0.015)
+
+
+@pytest.mark.asyncio
+async def test_first_request_that_fails_after_its_first_token_is_replaced_while_others_wait() -> (
+    None
+):
+    strategy = strategy_with_first_requests_out()
+    await strategy.handle_first_token(first_token_of(lane=0))
+
+    strategy.observe_credit_return(return_of(lane=0), error="connection lost")
+    await strategy.handle_first_token(first_token_of(lane=1))
+    assert strategy.lanes_retrying_first_request == {0}
+    assert waits_for_first_requests(strategy)
+
+    assert strategy._sent_at_start(turn_of(lane=0, session=0, turn_index=2))
+    # A late word of the failed request is not the new one's first token.
+    await strategy.handle_first_token(first_token_of(lane=0))
+    assert waits_for_first_requests(strategy)
+    await strategy.handle_first_token(first_token_of(lane=0, turn_index=2))
+    assert not waits_for_first_requests(strategy)
+
+
+@pytest.mark.asyncio
+async def test_first_reply_that_fails_once_the_wait_is_over_holds_nothing_up() -> None:
+    strategy = strategy_with_first_requests_out()
+    for lane in (0, 1):
+        await strategy.handle_first_token(first_token_of(lane))
+
+    strategy.observe_credit_return(return_of(lane=0), error="connection lost")
+
+    assert not strategy.lanes_retrying_first_request
+    strategy.credit_issuer.replay_gate.release.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_first_reply_that_ends_without_word_of_a_first_token_still_counts() -> (
+    None
+):
+    strategy = strategy_with_first_requests_out()
+
+    for lane in (0, 1):
+        strategy.observe_credit_return(return_of(lane))
+
+    assert not waits_for_first_requests(strategy)
+
+
+@pytest.mark.asyncio
+async def test_wait_cap_stops_only_a_run_in_which_a_first_token_is_missing() -> None:
+    stuck, answered = (strategy_with_first_requests_out() for _ in range(2))
+    await stuck.handle_first_token(first_token_of(lane=0))
+    for lane in (0, 1):
+        await answered.handle_first_token(first_token_of(lane))
+
+    for strategy in (stuck, answered):
+        strategy._end_if_not_settled()
+
+    assert answered.run_stop is None
+    assert stuck.run_stop.reason == "first_reply_cap"
+    assert "1 first requests without a first token" in stuck.run_stop.detail
+    # The missing one comes too late to start anything.
+    await stuck.handle_first_token(first_token_of(lane=1))
+    stuck.credit_issuer.replay_gate.release.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_run_stopped_while_first_requests_go_out_does_not_start_to_settle() -> (
+    None
+):
+    strategy = strategy_with_first_requests_out()
+    strategy.dispatching_first_requests = True
+    for lane in (0, 1):
+        await strategy.handle_first_token(first_token_of(lane))
+    strategy.stop_run("context_overflow", "The server refused a prompt as too long.")
+
+    strategy.dispatching_first_requests = False
+    strategy._release_if_first_requests_back()
+
+    assert waits_for_first_requests(strategy)
+    strategy.credit_issuer.replay_gate.release.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_run_too_small_for_a_measuring_time_waits_for_the_end_of_every_first_reply() -> (
+    None
+):
+    strategy = strategy_with_first_requests_out(
+        rules=TIMED.model_copy(update={"measure_for_from_users": 3})
+    )
+
+    for lane in (0, 1):
+        await strategy.handle_first_token(first_token_of(lane))
+    assert waits_for_first_requests(strategy)
+
+    for lane in (0, 1):
+        strategy.observe_credit_return(return_of(lane))
+    assert not waits_for_first_requests(strategy)
+
+
+@pytest.mark.parametrize(("measure_for_from_users", "reports"), [(2, True), (3, False)])
+@pytest.mark.asyncio
+async def test_only_the_first_requests_of_a_timed_run_report_their_first_token(
+    measure_for_from_users: int, reports: bool
+) -> None:
+    strategy = strategy_with_first_requests_out(
+        rules=TIMED.model_copy(
+            update={"measure_for_from_users": measure_for_from_users}
+        )
+    )
+
+    first = strategy._mark_outside_slice(first_turn_of(lane=0))
+    later = strategy._mark_outside_slice(turn_of(lane=0, session=0, turn_index=2))
+
+    assert first.reports_first_token is reports
+    assert later.reports_first_token is False
 
 
 @pytest.mark.asyncio

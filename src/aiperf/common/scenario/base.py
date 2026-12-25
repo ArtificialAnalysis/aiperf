@@ -43,7 +43,7 @@ class LoopRules(AIPerfBaseModel):
     settle_seconds: float = Field(
         default=0,
         ge=0,
-        description="In a run with a measuring time, how long measuring waits after every lane's first reply. The "
+        description="In a run with a measuring time, how long measuring waits after the first replies. The "
         "server is slower than it goes on to be until the held requests have cleared.",
     )
     measure_for_from_users: int | None = Field(
@@ -55,9 +55,17 @@ class LoopRules(AIPerfBaseModel):
     measure_wait_cap_seconds: float | None = Field(
         default=None,
         gt=0,
-        description="When set, the longest wall time from the phase's first request to wait for the first replies. Past "
-        "it, the run is stopped. AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS overrides "
+        description="When set, the longest wall time from the phase's first request to wait for the first replies, or "
+        "for their first tokens where those are enough. Past it, the run is stopped. "
+        "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS overrides "
         "it; none waits as long as it takes.",
+    )
+    settle_from_first_tokens: bool = Field(
+        default=False,
+        description="In a run with a measuring time, a lane's first request counts as answered at its first token: the "
+        "server has then read it. The wait for the first replies ends once every lane has one, though long replies are "
+        "still being written. Until then, a first request that fails after its first token is replaced as any other. "
+        "When false, and in a run without a measuring time, the wait lasts until every first reply has ended.",
     )
     pause_after_failure_seconds: float = Field(
         default=0,

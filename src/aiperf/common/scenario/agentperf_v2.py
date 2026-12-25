@@ -26,6 +26,7 @@ AGENTPERF_V2 = ScenarioSpec(
     loop=LoopRules(
         burn_in_seconds=0,
         measure_after_first_replies=True,
+        settle_from_first_tokens=True,
         settle_seconds=900,
         measure_for_from_users=16,
         measure_wait_cap_seconds=1800,

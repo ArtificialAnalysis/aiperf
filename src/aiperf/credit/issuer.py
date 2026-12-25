@@ -704,6 +704,7 @@ class CreditIssuer:
             outside_slice=turn.outside_slice,
             slice_lane=turn.slice_lane,
             lane=turn.lane,
+            reports_first_token=turn.reports_first_token,
         )
 
         self.replay_gate.register_credit(credit)

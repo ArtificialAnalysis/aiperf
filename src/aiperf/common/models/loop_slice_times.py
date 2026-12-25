@@ -13,8 +13,8 @@ class MeasuringWindow(AIPerfBaseModel):
     """When a loop run measured, in nanoseconds on the same clock as the request times."""
 
     start_ns: NonNegativeInt = Field(
-        description="When measuring started: when every lane had had a successful first reply and, in a run with a "
-        "measuring time, the server had been given time to settle."
+        description="When measuring started: at first_replies_ns or, in a run with a measuring time, once the server "
+        "had been given time to settle from then on."
     )
     end_ns: NonNegativeInt = Field(description="When measuring ended.")
     ended_by: Literal["time", "slices", "stop", "cancel", "run_limit"] = Field(
@@ -33,9 +33,10 @@ class LoopRun(AIPerfBaseModel):
     )
     first_replies_ns: NonNegativeInt | None = Field(
         default=None,
-        description="When every lane had had a successful first reply, in nanoseconds on the request times' clock. A "
-        "run with a measuring time settles from then on. None when some lane never had one, or when the loop does not "
-        "wait for them.",
+        description="When the wait for the first replies ended, in nanoseconds on the request times' clock: when every "
+        "lane had had a successful first reply or, in a run with a measuring time whose scenario settles from the first "
+        "tokens, when every lane's first request had given its first token. Such a run settles from then on. None when "
+        "some lane never got that far, or when the loop does not wait.",
     )
     requests: NonNegativeInt | None = Field(
         default=None,

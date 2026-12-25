@@ -83,8 +83,10 @@ uv run aiperf profile \
 The sessions sit end to end on one timeline, and the users start evenly spaced along it.
 
 1. Every user sends its first request at once. It carries the user's whole history so far, so the server has to read
-   all of it. Nothing else is sent until every user has had a successful first reply. A user whose first request
-   fails sends its next request in its place.
+   all of it. Nothing else is sent until every first request is answered. From 16 users, a first token with content is
+   enough for that, as the server has then read the prompt. The rest of a long reply goes on being written. Below 16
+   users, the whole reply has to end. A user whose first request fails during this wait, before or after its first
+   token, sends its next request in its place.
 2. The held requests go out together, so the server is slow for a while. From 16 users, measuring starts 15 minutes
    later, and every request sent in the next `AIPERF_LOOP_MEASURE_FOR_SECONDS` seconds is measured. Then no new requests
    go out, and those in flight finish and count. One for which nothing arrives in the next 15 minutes is given up and
@@ -97,8 +99,8 @@ The sessions sit end to end on one timeline, and the users start evenly spaced a
 
 The run stops early, still writes its results, and exits with an error if:
 
-- a user has had no successful first reply 30 minutes into the run (`AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` changes
-  the limit), or
+- the first request of some user is still not answered, as in step 1, 30 minutes into the run
+  (`AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` changes the limit), or
 - the server refuses a prompt as too long for its context.
 
 With `--failed-request-threshold`, the run is also cancelled once more requests have failed than it allows. It still
@@ -125,7 +127,8 @@ The same file says how the run went:
 - `loop_run.requests` is how many requests were sent, without cancelled ones. `profile_export.jsonl` has one line for
   each that came back. Fewer lines mean that a request was lost.
 - `measuring_start_s` is the time from the first request to the start of measuring.
-- `loop_run.first_replies_ns` is when every user had had a successful first reply. The 15-minute wait counts from it.
+- `loop_run.first_replies_ns` is when every user's first request was answered, as in step 1: from 16 users, when the
+  last of them gave its first token. The 15-minute wait counts from it.
 - `metadata.dataset.hf_revision` is the dataset version the run replayed.
 - `metadata.submission_valid` is not the AgentPerf verdict.
 

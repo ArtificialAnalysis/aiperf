@@ -5,6 +5,7 @@ import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
 
+import msgspec
 import pytest
 from msgspec.structs import replace
 from pytest import param
@@ -1541,6 +1542,39 @@ class TestMakeContentCallback:
         assert sent.credit_id == sample_credit_context.credit.id
         assert sent.phase_index == sample_credit_context.credit.phase_index
         assert sent.ttft_ns == 50_000_000
+
+    async def test_request_whose_first_token_is_waited_for_reports_the_first_with_content(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_worker: Worker,
+        sample_credit_context: CreditContext,
+    ) -> None:
+        mock_worker.credit_return_push_client = AsyncMock()
+        monkeypatch.setattr(
+            mock_worker.inference_client,
+            "endpoint",
+            ChatEndpoint(mock_worker.model_endpoint),
+        )
+        sample_credit_context.credit = msgspec.structs.replace(
+            sample_credit_context.credit, reports_first_token=True
+        )
+        callback = mock_worker._make_content_callback(sample_credit_context)
+        assert callback is not None
+
+        chunk = 'data: {"object":"chat.completion.chunk","choices":[{"delta":%s}]}'
+        for empty in ('{"role":"assistant","content":""}', '{"reasoning_content":""}'):
+            assert await callback(1, SSEMessage.parse(chunk % empty, 1)) is False
+        mock_worker.credit_return_push_client.send.assert_not_called()
+        content = SSEMessage.parse(chunk % '{"reasoning_content":"Let"}', 2)
+        assert await callback(2, content) is True
+
+        (sent,) = mock_worker.credit_return_push_client.send.await_args.args
+        credit = sample_credit_context.credit
+        assert (sent.x_correlation_id, sent.turn_index, sent.ttft_ns) == (
+            credit.x_correlation_id,
+            credit.turn_index,
+            2,
+        )
 
     @pytest.mark.parametrize("prefill_enabled", [False, True])
     async def test_callback_tracks_content_until_cancellation(
