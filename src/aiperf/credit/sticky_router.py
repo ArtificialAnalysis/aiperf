@@ -184,6 +184,10 @@ class CreditRouterProtocol(Protocol):
         """Give up on each in-flight request for which nothing has arrived for ``silent_for_seconds``."""
         ...
 
+    async def wait_until_workers_answer(self) -> None:
+        """Wait until each worker has sent a heartbeat since now, or was dropped for sending none."""
+        ...
+
     def begin_phase(self, phase: CreditPhase, phase_index: int | None = None) -> None:
         """Reset cancellation state before this phase starts issuing."""
         ...
@@ -1211,6 +1215,32 @@ class StickyCreditRouter(CommunicationMixin):
         """
         if load := self._workers.get(worker_id):
             load.last_heartbeat_ns = time.monotonic_ns()
+
+    async def wait_until_workers_answer(self) -> None:
+        """Wait until each worker has sent a heartbeat since now, or was dropped by the stale sweep for sending none.
+
+        The sweep drops a silent worker at the latest two rounds after ``ROUTER_STALE_EVICTION_MULTIPLIER`` rounds of
+        silence. The wait ends one round after that in any case, and as soon as a cancellation suspends the sweep.
+        """
+        since_ns = time.monotonic_ns()
+        limit_s = Environment.WORKER.STALE_TIME * (
+            Environment.WORKER.ROUTER_STALE_EVICTION_MULTIPLIER + 3
+        )
+        while not self._cancellation_pending:
+            silent = [
+                load.worker_id
+                for load in self._workers_cache
+                if load.last_heartbeat_ns < since_ns
+            ]
+            if not silent:
+                return
+            if time.monotonic_ns() - since_ns >= limit_s * NANOS_PER_SECOND:
+                self.warning(
+                    f"No heartbeat from {', '.join(silent)} within {limit_s:.0f}s, and the stale-worker sweep has not "
+                    "dropped it either; going on without waiting any longer"
+                )
+                return
+            await asyncio.sleep(0.1)
 
     def evict_stale_workers(self, stale_after_s: float) -> list[str]:
         """Drop workers whose heartbeats have stopped, and stop routing to them.

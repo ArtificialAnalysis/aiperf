@@ -1236,6 +1236,17 @@ class PhaseRunner(TaskManagerMixin):
         else:
             await self._wait_for_accelerated_warmup_handoff()
 
+    async def _notice_lost_workers(
+        self, strategy: TimingStrategyProtocol | None
+    ) -> None:
+        """Before a loop run ends as complete, wait for a sign of life of each worker. One that gives none stops the run.
+
+        Without this, a worker lost shortly before the end goes unnoticed when its users had no request open. The
+        phase's end is stamped before this wait, so the run's duration and rates do not include it.
+        """
+        if self._lifecycle.loop_finished and strategy.run_stop is None:
+            await self._credit_router.wait_until_workers_answer()
+
     async def _wait_for_cancelled_loop_requests(self) -> None:
         """Wait for the requests that stopping a loop cancelled, and go on without any that does not come back."""
         drain_timeout = Environment.TIMING.CANCEL_DRAIN_TIMEOUT
@@ -1460,6 +1471,7 @@ class PhaseRunner(TaskManagerMixin):
                         phase_id, BaselineKind.END
                     )
                 )
+            await self._notice_lost_workers(strategy)
             stats = self._create_final_stats()
             self.notice(self._format_phase_complete(stats))
             await self._phase_publisher.publish_progress(stats)

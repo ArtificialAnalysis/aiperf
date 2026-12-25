@@ -18,6 +18,7 @@ what request it is running. Eviction is terminal when active worker-local work
 would be lost.
 """
 
+import asyncio
 import time
 from collections import defaultdict
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -25,6 +26,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from aiperf.common.enums import CreditPhase
+from aiperf.common.environment import Environment
 from aiperf.credit.messages import (
     CreditReturn,
     WorkerConnected,
@@ -33,6 +35,7 @@ from aiperf.credit.messages import (
 )
 from aiperf.credit.sticky_router import StickyCreditRouter, WorkerLoad, _StickyEntry
 from aiperf.credit.structs import Credit
+from tests.harness.time_traveler import TimeTraveler
 
 
 @pytest.fixture(autouse=True)
@@ -543,6 +546,74 @@ class TestDelayedSweepIsNotEvidenceOfWorkerDeath:
         await router._evict_stale_workers_task()
 
         assert router._last_stale_sweep_ns is None
+
+
+class TestWaitUntilWorkersAnswer:
+    """Before a loop run ends as complete, each worker gives a sign of life or is dropped."""
+
+    @staticmethod
+    async def _wait_s(router: StickyCreditRouter, *, sweeps: bool = True) -> float:
+        """How long the wait takes, with the stale sweep running next to it as in a real run."""
+
+        async def sweep() -> None:
+            while True:
+                await asyncio.sleep(Environment.WORKER.STALE_TIME)
+                await router._evict_stale_workers_task()
+
+        clock = asyncio.get_running_loop()
+        started_s = clock.time()
+        sweeper = asyncio.create_task(sweep()) if sweeps else None
+        await router.wait_until_workers_answer()
+        if sweeper is not None:
+            sweeper.cancel()
+        return clock.time() - started_s
+
+    async def test_ends_with_the_next_heartbeat_of_the_last_worker(
+        self, time_traveler_no_patch_sleep: TimeTraveler
+    ) -> None:
+        router = _router(workers={"w-1": 1.0, "w-2": 2.0})
+        clock = asyncio.get_running_loop()
+        clock.call_later(3, router.note_worker_heartbeat, "w-2")
+        clock.call_later(4, router.note_worker_heartbeat, "w-1")
+
+        assert await self._wait_s(router) == pytest.approx(4, abs=0.2)
+        assert set(router._workers) == {"w-1", "w-2"}
+        router.warning.assert_not_called()
+
+    async def test_silent_worker_is_dropped_and_its_loss_reported_before_the_wait_ends(
+        self, time_traveler_no_patch_sleep: TimeTraveler
+    ) -> None:
+        """Its only user is in a pause, so no request is open on it."""
+        router = _router(workers={"w-alive": 1.0, "w-dead": 1.0}, in_flight=0)
+        router._workers["w-dead"].active_session_ids.add("paused-user")
+        lost = MagicMock()
+        router.set_worker_lost_callback(lost)
+        clock = asyncio.get_running_loop()
+        clock.call_later(5, router.note_worker_heartbeat, "w-alive")
+        # In a real run it goes on answering.
+        clock.call_later(35, router.note_worker_heartbeat, "w-alive")
+
+        waited_s = await self._wait_s(router)
+
+        assert 30 < waited_s <= 51
+        assert set(router._workers) == {"w-alive"}
+        lost.assert_called_once_with("worker_unavailable: worker stopped responding")
+
+    async def test_ends_at_its_limit_and_says_so_when_a_silent_worker_is_never_dropped(
+        self, time_traveler_no_patch_sleep: TimeTraveler
+    ) -> None:
+        router = _router(workers={"w-silent": 1.0})
+
+        assert await self._wait_s(router, sweeps=False) == pytest.approx(60, abs=0.2)
+        assert "No heartbeat from w-silent" in router.warning.call_args.args[0]
+
+    async def test_ends_at_once_when_a_cancellation_suspends_the_sweep(
+        self, time_traveler_no_patch_sleep: TimeTraveler
+    ) -> None:
+        router = _router(workers={"w-silent": 1.0})
+        router._begin_cancellation_window()
+
+        assert await self._wait_s(router) < 1
 
 
 @pytest.mark.asyncio

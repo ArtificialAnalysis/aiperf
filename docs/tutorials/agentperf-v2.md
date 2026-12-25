@@ -101,8 +101,10 @@ The run stops early, still writes its results, and exits with an error if:
   the limit), or
 - the server refuses a prompt as too long for its context.
 
-It also stops this way when one of AIPerf's own worker processes is lost while it holds requests. Its users would send
-nothing more, so the server would carry a smaller load.
+It also stops this way when one of AIPerf's own worker processes is lost while it holds requests or users. Its users
+would send nothing more, so the server would carry a smaller load. To notice this up to the end, a run waits after its
+last reply until each worker has given a sign of life, which takes up to about 5 seconds. The measured time ends before
+that.
 
 With `--failed-request-threshold`, the run is also cancelled once more requests have failed than it allows. It still
 writes its results, which say `was_cancelled: true`.

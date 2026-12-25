@@ -1176,6 +1176,7 @@ class TestEdgeCases:
             run_stop=None,
         )
         strategy.loop_slice_times.return_value = None
+        router.wait_until_workers_answer = AsyncMock()
 
         await r._wait_for_returning_complete(strategy)
 
@@ -1278,6 +1279,95 @@ class TestEdgeCases:
 
         assert 60 <= clock.time() - started_s < 120
         assert r._lifecycle.is_complete
+
+    @pytest.mark.parametrize(
+        "open_requests, lost",
+        [
+            param(0, False, id="healthy"),
+            param(0, True, id="lost-with-a-paused-user"),
+            param(1, True, id="lost-during-the-last-reply"),
+        ],
+    )  # fmt: skip
+    async def test_wait_for_workers_to_answer_at_the_end_of_a_loop_moves_no_end_time(
+        self,
+        conv_src: MagicMock,
+        pub: MagicMock,
+        router: MagicMock,
+        conc: MagicMock,
+        cancel: MagicMock,
+        cb: MagicMock,
+        time_traveler_no_patch_sleep: TimeTraveler,
+        open_requests: int,
+        lost: bool,
+    ) -> None:
+        """The phase ends with its last reply. A worker found lost after that is still named in the results."""
+        r = make_runner(cfg(), conv_src, pub, router, conc, cancel, cb)
+        r._progress._counter = MagicMock(
+            wraps=r._progress._counter, in_flight=open_requests
+        )
+        clock = asyncio.get_running_loop()
+        clock.call_later(3, setattr, r._progress._counter, "in_flight", 0)
+        strategy = MagicMock(
+            allows_pending_branch_handoff_after_sending_complete=True,
+            open_request_silence_seconds=900,
+            run_stop=None,
+        )
+        strategy.loop_slice_times.side_effect = lambda: strategy.run_stop
+        worker_lost = RunStop(reason="worker_lost", detail="") if lost else None
+
+        async def wait_until_workers_answer() -> None:
+            pub.publish_phase_complete.assert_not_awaited()
+            await asyncio.sleep(45)
+            strategy.run_stop = worker_lost
+
+        router.wait_until_workers_answer = AsyncMock(
+            side_effect=wait_until_workers_answer
+        )
+        r._lifecycle.start()
+        r._lifecycle.finish_loop()
+        r._lifecycle.mark_sending_complete()
+        started_s, started_ns = clock.time(), r._lifecycle.sending_complete_at_ns
+
+        await r._wait_for_returning_complete(strategy, phase_id="profiling")
+
+        assert clock.time() - started_s >= 45
+        published = pub.publish_phase_complete.await_args
+        for end_ns in (
+            published.args[0].requests_end_ns,
+            published.args[0].baseline_end_ns,
+        ):
+            assert (end_ns - started_ns) / 1e9 == approx(3 * open_requests, abs=0.5)
+        assert published.kwargs["loop_slice_times"] is worker_lost
+
+    @pytest.mark.parametrize(
+        "loop_finished, run_stop",
+        [
+            param(False, None, id="not-a-finished-loop"),
+            param(True, RunStop(reason="worker_lost", detail=""), id="already-stopped"),
+        ],
+    )  # fmt: skip
+    async def test_wait_for_returning_complete_asks_workers_only_when_a_loop_ends_as_complete(
+        self,
+        runner: PhaseRunner,
+        router: MagicMock,
+        loop_finished: bool,
+        run_stop: RunStop | None,
+    ) -> None:
+        router.wait_until_workers_answer = AsyncMock()
+        runner._lifecycle.start()
+        if loop_finished:
+            runner._lifecycle.finish_loop()
+        runner._lifecycle.mark_sending_complete()
+        strategy = MagicMock(
+            allows_pending_branch_handoff_after_sending_complete=True,
+            run_stop=run_stop,
+        )
+        strategy.loop_slice_times.return_value = None
+
+        await runner._wait_for_returning_complete(strategy)
+
+        router.wait_until_workers_answer.assert_not_awaited()
+        assert runner._lifecycle.is_complete
 
     async def test_accelerated_warmup_drain_cancels_paced_sends_first(
         self,
