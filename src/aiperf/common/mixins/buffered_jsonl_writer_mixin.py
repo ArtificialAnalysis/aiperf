@@ -5,6 +5,7 @@
 import asyncio
 import contextlib
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import ClassVar, Generic
 
@@ -100,6 +101,8 @@ class BufferedJSONLWriterMixin(AIPerfLifecycleMixin, Generic[BaseModelT]):
         # What went wrong with the first batch that could not be written. Never cleared: part of the batch can be in
         # the file, so writing it again leaves broken or repeated lines.
         self.failed_write: str | None = None
+        # Awaited after each failed write, with ``failed_write``.
+        self.on_failed_write: Callable[[str], Awaitable[None]] | None = None
         # Records that never reached the buffer. Unlike a failed flush, a later write cannot make this good.
         self._records_dropped = 0
 
@@ -190,10 +193,12 @@ class BufferedJSONLWriterMixin(AIPerfLifecycleMixin, Generic[BaseModelT]):
         # Drain detached batch writes first. Their tasks can finish and remove
         # themselves from the tracking set while we await, so snapshot in a
         # loop until no task remains.
-        while self._flush_tasks:
+        while tasks := list(self._flush_tasks):
             self._record_flush_failures(
-                await asyncio.gather(*list(self._flush_tasks), return_exceptions=True)
+                await asyncio.gather(*tasks, return_exceptions=True)
             )
+            # gather returns at once for tasks that have ended, before they remove themselves
+            self._flush_tasks.difference_update(tasks)
         if (in_flight := self._periodic_flush_in_flight) is not None:
             # Record rather than propagate the raw error: the barrier check
             # below turns it into the RuntimeError callers expect.
@@ -268,13 +273,18 @@ class BufferedJSONLWriterMixin(AIPerfLifecycleMixin, Generic[BaseModelT]):
                 if self.failed_write is None:
                     self.failed_write = f"Could not write {self.output_file}: {e}"
                 self.exception(f"Failed to flush buffer: {e!r}")
+                if self.on_failed_write is not None:
+                    await self.on_failed_write(self.failed_write)
                 raise
 
     @property
     def write_failed(self) -> bool:
-        """Whether the file may lack records: a record was dropped, or a write failed and no later one made it
-        good."""
-        return self._write_error is not None or self._records_dropped > 0
+        """Whether the file may lack records or hold broken ones: a record was dropped, or a write failed."""
+        return (
+            self.failed_write is not None
+            or self._write_error is not None
+            or self._records_dropped > 0
+        )
 
     def note_dropped_record(self) -> None:
         """Count a record that its writer could not hand to the buffer."""

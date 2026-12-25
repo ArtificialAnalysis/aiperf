@@ -60,6 +60,9 @@ from aiperf.post_processors.protocols import (
     RecordObserverProtocol,
     RecordProcessorProtocol,
 )
+from aiperf.post_processors.raw_record_writer_processor import (
+    RawRecordWriterProcessor,
+)
 from aiperf.post_processors.record_observer_context import RecordObserverContext
 from aiperf.records.dataset_gate import DatasetConfigCatchUp, await_dataset_configured
 from aiperf.records.inference_result_parser import InferenceResultParser
@@ -138,6 +141,7 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
         self._drop_agentic_overflow_records: bool = False
         # A scenario whose figures come from the per-request files has none to give once one cannot be written
         self._stops_on_failed_write: bool = False
+        self._failed_write_stop_requested: bool = False
         scenario_name = self.run.cfg.scenario
         if scenario_name is not None:
             try:
@@ -216,6 +220,15 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
             except Exception as e:
                 self.exception(f"Error creating record observer: {e!r}")
                 raise
+        self._watch_raw_export()
+
+    def _watch_raw_export(self) -> None:
+        """Have the raw export's writer tell of a write that failed, where that stops the run."""
+        for observer in self._observers:
+            if self._stops_on_failed_write and isinstance(
+                observer, RawRecordWriterProcessor
+            ):
+                observer.on_failed_write = self._stop_on_failed_write
 
     def _is_group_managed_mode(self) -> bool:
         """Check if a WorkerGroupManager owns this processor's pod lifecycle."""
@@ -586,30 +599,30 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
                     f"Failed to forward error record; dropping to avoid escaping handler: {forward_exc!r}"
                 )
 
-    async def _maybe_stop_on_failed_write(self) -> None:
-        """Ask the controller to stop a run whose raw export could not be written, where the scenario needs it."""
-        if not self._stops_on_failed_write:
+    async def _stop_on_failed_write(self, failed_write: str) -> None:
+        """Ask the controller to stop a run whose raw export could not be written, where the scenario needs it.
+
+        A stop that could not be requested is requested again at the next failed write.
+        """
+        if self._failed_write_stop_requested:
             return
-        failed_write = next(
-            filter(None, (getattr(o, "failed_write", None) for o in self._observers)),
-            None,
-        )
-        if failed_write is None:
-            return
-        self._stops_on_failed_write = False
+        self._failed_write_stop_requested = True
         self.error(f"{failed_write}. Stopping the run.")
         payload = {
             "origin_service_id": self.service_id,
             "reason": ProfileCancelReason.RESULTS_NOT_WRITTEN,
             "reason_detail": failed_write,
         }
+        requested = False
         try:
             await self.send_command_to_controller(
                 CommandType.PROFILE_CANCEL, payload=orjson.dumps(payload)
             )
-        except Exception as e:  # noqa: BLE001 - the record still has to be forwarded
+            requested = True
+        except Exception as e:  # noqa: BLE001 - the writer still has to finish
             self.warning(f"Failed to request PROFILE_CANCEL: {e!r}")
-            self._stops_on_failed_write = True
+        finally:
+            self._failed_write_stop_requested = requested
 
     async def _process_and_forward_record(
         self,
@@ -701,7 +714,6 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
                 self.error(
                     f"Error in observer {observer.__class__.__name__}: {result!r}"
                 )
-        await self._maybe_stop_on_failed_write()
 
         _trace_data, error = self._free_record_data(record, parsed_record)
 

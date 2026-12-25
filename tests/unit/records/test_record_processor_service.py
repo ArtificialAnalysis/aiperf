@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import orjson
@@ -565,23 +564,16 @@ class TestRecordProcessorLockstepGuard:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("needs_the_files", "asked"), [(True, 1), (False, 0)])
-async def test_first_failed_write_of_the_raw_export_asks_to_stop_the_run_once(
-    needs_the_files: bool, asked: int
-) -> None:
+async def test_failed_write_of_the_raw_export_asks_to_stop_the_run_once() -> None:
     failed_write = "Could not write raw.jsonl: [Errno 28] No space left on device"
     processor = MagicMock(spec=RecordProcessor)
     processor.service_id = "processor-1"
-    processor._stops_on_failed_write = needs_the_files
-    processor._observers = [object(), SimpleNamespace(failed_write=None)]
-    processor.send_command_to_controller = AsyncMock()
+    processor._failed_write_stop_requested = False
+    # The first request does not reach the controller, so the next failed write sends another.
+    processor.send_command_to_controller = AsyncMock(side_effect=[TimeoutError(), None])
 
-    await RecordProcessor._maybe_stop_on_failed_write(processor)
-    processor.send_command_to_controller.assert_not_awaited()
-
-    processor._observers[1].failed_write = failed_write
-    for _ in range(2):
-        await RecordProcessor._maybe_stop_on_failed_write(processor)
+    for _ in range(4):
+        await RecordProcessor._stop_on_failed_write(processor, failed_write)
 
     calls = processor.send_command_to_controller.await_args_list
     assert [(call.args[0], orjson.loads(call.kwargs["payload"])) for call in calls] == [
@@ -593,4 +585,4 @@ async def test_first_failed_write_of_the_raw_export_asks_to_stop_the_run_once(
                 "reason_detail": failed_write,
             },
         )
-    ] * asked
+    ] * 2

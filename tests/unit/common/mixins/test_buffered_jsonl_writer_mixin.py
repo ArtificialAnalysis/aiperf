@@ -283,7 +283,7 @@ class TestBufferedJSONLWriterMixin:
         await writer._close_file()
 
     @pytest.mark.asyncio
-    async def test_write_failed_flush_that_a_later_one_made_good_is_not_a_failure(
+    async def test_write_failed_flush_that_a_later_one_covered_up_is_not_forgotten(
         self, temp_output_file
     ) -> None:
         writer = BufferedJSONLWriterMixin[SampleRecord](
@@ -307,11 +307,55 @@ class TestBufferedJSONLWriterMixin:
 
         await writer.flush_buffer()
 
-        assert not writer.write_failed
-        # Part of a batch can be in the file before the disk is full, so the first failure is not forgotten.
+        # Part of the batch can have reached the file before the disk was full, and is then in it twice.
+        assert writer.write_failed
         assert writer.failed_write == (
             f"Could not write {temp_output_file}: temporary disk error"
         )
+        await writer._close_file()
+
+    @pytest.mark.asyncio
+    async def test_on_failed_write_is_told_of_the_last_write_too(
+        self, temp_output_file
+    ) -> None:
+        writer = BufferedJSONLWriterMixin[SampleRecord](
+            output_file=temp_output_file, batch_size=100
+        )
+        writer.on_failed_write = AsyncMock()
+        await writer.initialize()
+        writer._file_handle.write = AsyncMock(side_effect=OSError("disk full"))
+        await writer.buffered_write(SampleRecord(id=1, value="first"))
+        writer.on_failed_write.assert_not_awaited()
+
+        await writer._close_file()
+
+        writer.on_failed_write.assert_awaited_once_with(
+            f"Could not write {temp_output_file}: disk full"
+        )
+
+    @pytest.mark.asyncio
+    async def test_flush_buffer_ends_when_a_flush_task_has_not_removed_itself_yet(
+        self, temp_output_file
+    ) -> None:
+        writer = BufferedJSONLWriterMixin[SampleRecord](
+            output_file=temp_output_file, batch_size=1
+        )
+        await writer.initialize()
+        ended = asyncio.create_task(writer._flush_buffer([]))
+        await ended
+        writer._flush_tasks.add(ended)
+        gathers = 0
+
+        def give_up_after_ten(results: list) -> None:
+            nonlocal gathers
+            gathers += 1
+            assert gathers < 10, "flush_buffer never ends"
+
+        writer._record_flush_failures = give_up_after_ten
+
+        await writer.flush_buffer()
+
+        assert gathers == 1
         await writer._close_file()
 
     @pytest.mark.asyncio

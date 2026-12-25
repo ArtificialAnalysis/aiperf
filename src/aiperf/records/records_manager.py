@@ -989,10 +989,15 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         )
         self._failed_request_grace_floor = self._failed_request_grace_floors.get(0, 10)
         self._failed_request_abort_triggered = False
+        self._failed_write_stop_requested = False
         scenario = self.run.cfg.scenario
-        self._stops_on_failed_write = (
-            scenario is not None and get_scenario(scenario).require_request_records
-        )
+        requests_writer = self._stream_exporters.get(StreamExporterType.RECORD_EXPORT)
+        if (
+            requests_writer is not None
+            and scenario is not None
+            and get_scenario(scenario).require_request_records
+        ):
+            requests_writer.on_failed_write = self._stop_on_failed_write
         self._cancel_finalize_task: asyncio.Task | None = None
 
     def _build_routing_table(self) -> dict[str, list[Any]]:
@@ -1171,20 +1176,24 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             self._failed_request_abort_triggered = False
             return
 
-    async def _maybe_stop_on_failed_write(self) -> None:
-        """Stop a run whose per-request file could not be written, where the run's figures come from that file."""
-        if not self._stops_on_failed_write:
+    async def _stop_on_failed_write(self, failed_write: str) -> None:
+        """Stop a run whose per-request file could not be written, where the run's figures come from that file.
+
+        The last write can fail too, when the run is over: the exit code then still says so. A stop that could not be
+        requested is requested again at the next failed write.
+        """
+        if self._failed_write_stop_requested:
             return
-        writer = self._stream_exporters.get(StreamExporterType.RECORD_EXPORT)
-        failed_write = getattr(writer, "failed_write", None)
-        if failed_write is None:
-            return
-        self._stops_on_failed_write = False
+        self._failed_write_stop_requested = True
+        self._incomplete_reason = self._incomplete_reason or failed_write
         self.error(f"{failed_write}. Stopping the run.")
-        if not await self._request_profile_cancel(
-            ProfileCancelReason.RESULTS_NOT_WRITTEN, failed_write
-        ):
-            self._stops_on_failed_write = True
+        requested = False
+        try:
+            requested = await self._request_profile_cancel(
+                ProfileCancelReason.RESULTS_NOT_WRITTEN, failed_write
+            )
+        finally:
+            self._failed_write_stop_requested = requested
 
     async def _request_profile_cancel(
         self, reason: ProfileCancelReason, reason_detail: str
@@ -1317,7 +1326,6 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             phase_index=message.metadata.phase_index,
             profiling_index=message.metadata.profiling_index,
         )
-        await self._maybe_stop_on_failed_write()
 
         if (
             phase in self._complete_credit_phases
@@ -2684,7 +2692,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             return None
         requests_file = self.run.cfg.artifacts.profile_export_jsonl_file
         if getattr(writer, "write_failed", False):
-            self.error(f"Not scoring the run from {requests_file}: a write to it failed, so it may lack records")  # fmt: skip
+            self.error(f"Not scoring the run from {requests_file}: a write to it failed, so it may lack records or hold broken ones")  # fmt: skip
             return None
         try:
             # A writer that wrote no row removes its file: the run is then scored on no requests.

@@ -104,6 +104,9 @@ The run stops early, still writes its results, and exits with an error if:
 With `--failed-request-threshold`, the run is also cancelled once more requests have failed than it allows. It still
 writes its results, which say `was_cancelled: true`.
 
+The run is also cancelled when `profile_export.jsonl` or the raw export cannot be written, for example because the disk
+is full. The last message names the file and the reason. What was saved then lacks requests and cannot be used.
+
 ## Read the results
 
 The AgentPerf figures are in `profile_export_aiperf.json` in `--artifact-dir`. The console does not print them.

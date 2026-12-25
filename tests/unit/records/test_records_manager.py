@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import orjson
 import pytest
@@ -48,7 +48,6 @@ from aiperf.metrics.accumulator_models import AccumulatorMetricsSummary
 from aiperf.metrics.cache_reporting_hint import CACHE_REPORTING_HINT
 from aiperf.plugin.enums import (
     AccumulatorType,
-    StreamExporterType,
     TimingMode,
     UIType,
 )
@@ -385,7 +384,6 @@ class TestRecordsManagerMetricRecordDispatchErrors:
         manager._failed_request_thresholds = {}
         manager._failed_request_grace_floors = {}
         manager._failed_request_abort_triggered = False
-        manager._stops_on_failed_write = False
         manager._skipped_context_overflow_counts_by_phase = {
             CreditPhase.WARMUP: 0,
             CreditPhase.PROFILING: 0,
@@ -1149,7 +1147,6 @@ def _create_manager_for_timing_dispatch() -> RecordsManager:
     manager._failed_request_thresholds = {}
     manager._failed_request_grace_floors = {}
     manager._failed_request_abort_triggered = False
-    manager._stops_on_failed_write = False
     manager._skipped_context_overflow_counts_by_phase = {
         CreditPhase.WARMUP: 0,
         CreditPhase.PROFILING: 0,
@@ -2288,50 +2285,20 @@ FAILED_WRITE = (
 
 
 @pytest.mark.asyncio
-async def test_first_failed_write_of_the_per_request_file_stops_the_run_once() -> None:
-    manager = _create_manager_for_timing_dispatch()
-    manager._stops_on_failed_write = True
-    writer = SimpleNamespace(failed_write=None)
-    manager._stream_exporters = {StreamExporterType.RECORD_EXPORT: writer}
-    manager._request_profile_cancel = AsyncMock(return_value=True)
-
-    await manager._on_records(_metric_records_message())
-    manager._request_profile_cancel.assert_not_awaited()
-
-    writer.failed_write = FAILED_WRITE
-    for _ in range(3):
-        await manager._on_records(_metric_records_message())
-
-    manager._request_profile_cancel.assert_awaited_once_with(
-        ProfileCancelReason.RESULTS_NOT_WRITTEN, FAILED_WRITE
-    )
-
-
-@pytest.mark.asyncio
-async def test_stop_for_a_failed_write_that_was_not_sent_is_asked_for_again() -> None:
-    manager = _create_manager_for_timing_dispatch()
-    manager._stops_on_failed_write = True
-    manager._stream_exporters = {
-        StreamExporterType.RECORD_EXPORT: SimpleNamespace(failed_write=FAILED_WRITE)
-    }
-    manager._request_profile_cancel = AsyncMock(side_effect=[False, True])
-
-    for _ in range(3):
-        await manager._on_records(_metric_records_message())
-
-    assert manager._request_profile_cancel.await_count == 2
-
-
-@pytest.mark.asyncio
-async def test_failed_write_stops_no_run_whose_figures_do_not_come_from_the_file() -> (
+async def test_failed_write_of_the_per_request_file_stops_the_run_once_and_is_named() -> (
     None
 ):
     manager = _create_manager_for_timing_dispatch()
-    manager._stream_exporters = {
-        StreamExporterType.RECORD_EXPORT: SimpleNamespace(failed_write=FAILED_WRITE)
-    }
-    manager._request_profile_cancel = AsyncMock()
+    manager._failed_write_stop_requested = False
+    manager._incomplete_reason = None
+    # The first request does not reach the controller, so the next failed write sends another.
+    manager._request_profile_cancel = AsyncMock(side_effect=[False, True])
 
-    await manager._on_records(_metric_records_message())
+    for _ in range(4):
+        await manager._stop_on_failed_write(FAILED_WRITE)
 
-    manager._request_profile_cancel.assert_not_awaited()
+    assert (
+        manager._request_profile_cancel.await_args_list
+        == [call(ProfileCancelReason.RESULTS_NOT_WRITTEN, FAILED_WRITE)] * 2
+    )
+    assert manager._incomplete_reason == FAILED_WRITE
