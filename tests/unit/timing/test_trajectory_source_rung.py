@@ -46,6 +46,7 @@ def loop_for_rung(requests: int | None) -> TrajectorySource:
             rung_hours=RUNG_HOURS,
             set_hours=None,
             longest_pass_seconds=None,
+            measure_for_seconds=None,
             measure_wait_cap_seconds=None,
         ),
         loop_requests=requests,

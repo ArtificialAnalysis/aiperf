@@ -14,6 +14,7 @@ RULES = LoopRules(
 NO_SETTINGS = {
     "set_hours": None,
     "longest_pass_seconds": None,
+    "measure_for_seconds": None,
     "measure_wait_cap_seconds": None,
 }
 
@@ -62,11 +63,11 @@ def test_for_run_dataset_without_rungs_or_settings_keeps_the_scenario_rules() ->
 
 
 @pytest.mark.parametrize("rung_hours", [param(None, id="no-rung"), param(21.339, id="rung")])  # fmt: skip
-def test_for_run_wait_cap_setting_applies_with_or_without_a_rung(
+def test_for_run_time_settings_apply_with_or_without_a_rung(
     rung_hours: float | None,
 ) -> None:
-    settings = NO_SETTINGS | {"measure_wait_cap_seconds": 7200}
+    times = {"measure_wait_cap_seconds": 7200, "measure_for_seconds": 600}
 
-    rules = RULES.for_run(users=16, rung_hours=rung_hours, **settings)
+    rules = RULES.for_run(users=16, rung_hours=rung_hours, **NO_SETTINGS | times)
 
-    assert rules.measure_wait_cap_seconds == 7200
+    assert rules.model_dump(include=times.keys()) == times

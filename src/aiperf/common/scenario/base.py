@@ -30,7 +30,8 @@ class LoopRules(AIPerfBaseModel):
         default=None,
         gt=0,
         description="When set, measuring stops this long after it starts: no new requests go out, and the requests in "
-        "flight finish and count. Every request sent in that time is measured, whichever lane's slice holds it.",
+        "flight finish and count. Every request sent in that time is measured, whichever lane's slice holds it. "
+        "AIPERF_LOOP_MEASURE_FOR_SECONDS replaces it.",
     )
     open_request_silence_seconds: float | None = Field(
         default=None,
@@ -90,6 +91,7 @@ class LoopRules(AIPerfBaseModel):
         rung_hours: float | None,
         set_hours: float | None,
         longest_pass_seconds: float | None,
+        measure_for_seconds: float | None,
         measure_wait_cap_seconds: float | None,
     ) -> LoopRules:
         """The rules for one run.
@@ -101,6 +103,8 @@ class LoopRules(AIPerfBaseModel):
             ValueError: a loop setting differs from the dataset's rung, which earlier asked for another rung.
         """
         updates: dict[str, Any] = {}
+        if measure_for_seconds is not None:
+            updates["measure_for_seconds"] = measure_for_seconds
         if measure_wait_cap_seconds is not None:
             updates["measure_wait_cap_seconds"] = measure_wait_cap_seconds
         if rung_hours is None:

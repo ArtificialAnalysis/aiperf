@@ -242,7 +242,7 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
                 if run is not None and run.cfg.scenario is not None
                 else None
             )
-            # The dataset rung and the wait for first replies are set per run
+            # The dataset rung, the measuring time and the start limit are set per run
             dataset_source = self._dataset_metadata.source
             if loop is not None:
                 settings = Environment.LOOP
@@ -251,6 +251,7 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
                     rung_hours=dataset_source and dataset_source.rung_hours,
                     set_hours=settings.SET_HOURS,
                     longest_pass_seconds=settings.LONGEST_PASS_SECONDS,
+                    measure_for_seconds=settings.MEASURE_FOR_SECONDS,
                     measure_wait_cap_seconds=settings.MEASURE_WAIT_CAP_SECONDS,
                 )
             self._conversation_source = TrajectorySource(

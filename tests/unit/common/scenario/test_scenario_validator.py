@@ -822,3 +822,32 @@ def test_apply_scenario_export_level_that_writes_no_per_request_file_is_refused(
 
     with pytest.raises(ScenarioLockError, match="--export-level"):
         apply_scenario(run)
+
+
+@pytest.mark.parametrize(
+    "users,seconds,refused",
+    [
+        param(16, None, True, id="timed-run-with-no-time"),
+        param(16, "600", False, id="timed-run"),
+        param(15, None, False, id="whole-replay"),
+    ],
+)  # fmt: skip
+def test_apply_scenario_run_that_measures_for_a_set_time_needs_that_time(
+    monkeypatch: pytest.MonkeyPatch, users: int, seconds: str | None, refused: bool
+) -> None:
+    monkeypatch.delenv("AIPERF_LOOP_MEASURE_FOR_SECONDS", raising=False)
+    if seconds is not None:
+        monkeypatch.setenv("AIPERF_LOOP_MEASURE_FOR_SECONDS", seconds)
+    monkeypatch.setattr("aiperf.common.scenario.validator.Environment", _Environment())
+    run = _build_run(
+        scenario="agentperf-v2",
+        dataset={"name": "main", "type": "public", "dataset": "agentperf_v2"},
+        unsafe_override=True,
+        profiling_overrides={"concurrency": users},
+    )
+
+    if not refused:
+        assert apply_scenario(run).violations == []
+        return
+    with pytest.raises(ScenarioLockError, match="AIPERF_LOOP_MEASURE_FOR_SECONDS"):
+        apply_scenario(run)
