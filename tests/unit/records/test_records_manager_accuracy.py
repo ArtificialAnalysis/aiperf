@@ -64,6 +64,7 @@ def _records_manager_for_dispatch(dispatch_result: list) -> MagicMock:
     mgr._failed_request_thresholds = {}
     mgr._failed_request_grace_floors = {}
     mgr._maybe_trigger_failed_request_abort = AsyncMock()
+    mgr._maybe_stop_on_failed_write = AsyncMock()
     mgr._on_records = RecordsManager._on_records.__get__(mgr)
     return mgr
 

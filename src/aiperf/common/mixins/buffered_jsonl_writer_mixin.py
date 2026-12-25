@@ -97,6 +97,9 @@ class BufferedJSONLWriterMixin(AIPerfLifecycleMixin, Generic[BaseModelT]):
         # The latest write failure is surfaced at finalization if retries have
         # not recovered the buffered records.
         self._write_error: Exception | None = None
+        # What went wrong with the first batch that could not be written. Never cleared: part of the batch can be in
+        # the file, so writing it again leaves broken or repeated lines.
+        self.failed_write: str | None = None
         # Records that never reached the buffer. Unlike a failed flush, a later write cannot make this good.
         self._records_dropped = 0
 
@@ -262,6 +265,8 @@ class BufferedJSONLWriterMixin(AIPerfLifecycleMixin, Generic[BaseModelT]):
                 self._buffer = buffer_to_flush + self._buffer
                 if self._write_error is None:
                     self._write_error = e
+                if self.failed_write is None:
+                    self.failed_write = f"Could not write {self.output_file}: {e}"
                 self.exception(f"Failed to flush buffer: {e!r}")
                 raise
 

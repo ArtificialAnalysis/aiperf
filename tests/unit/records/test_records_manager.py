@@ -13,7 +13,7 @@ from pytest import param
 
 from aiperf.common.accumulator_protocols import ExportContext
 from aiperf.common.control_structs import Command
-from aiperf.common.enums import CommandType, CreditPhase
+from aiperf.common.enums import CommandType, CreditPhase, ProfileCancelReason
 from aiperf.common.environment import Environment
 from aiperf.common.messages import BaseServiceErrorMessage
 from aiperf.common.messages.inference_messages import (
@@ -46,7 +46,12 @@ from aiperf.credit.messages import (
 from aiperf.metrics.accumulator import MetricsAccumulator
 from aiperf.metrics.accumulator_models import AccumulatorMetricsSummary
 from aiperf.metrics.cache_reporting_hint import CACHE_REPORTING_HINT
-from aiperf.plugin.enums import AccumulatorType, TimingMode, UIType
+from aiperf.plugin.enums import (
+    AccumulatorType,
+    StreamExporterType,
+    TimingMode,
+    UIType,
+)
 from aiperf.records import records_manager as records_manager_module
 from aiperf.records import records_manager_processing
 from aiperf.records.error_tracker import ErrorTracker
@@ -380,6 +385,7 @@ class TestRecordsManagerMetricRecordDispatchErrors:
         manager._failed_request_thresholds = {}
         manager._failed_request_grace_floors = {}
         manager._failed_request_abort_triggered = False
+        manager._stops_on_failed_write = False
         manager._skipped_context_overflow_counts_by_phase = {
             CreditPhase.WARMUP: 0,
             CreditPhase.PROFILING: 0,
@@ -1143,6 +1149,7 @@ def _create_manager_for_timing_dispatch() -> RecordsManager:
     manager._failed_request_thresholds = {}
     manager._failed_request_grace_floors = {}
     manager._failed_request_abort_triggered = False
+    manager._stops_on_failed_write = False
     manager._skipped_context_overflow_counts_by_phase = {
         CreditPhase.WARMUP: 0,
         CreditPhase.PROFILING: 0,
@@ -2273,3 +2280,58 @@ async def test_a_failed_abort_request_clears_the_latch_so_a_later_record_retries
     assert manager._failed_request_abort_triggered is False, (
         "a cancel that could not be sent must leave the abort retryable"
     )
+
+
+FAILED_WRITE = (
+    "Could not write profile_export.jsonl: [Errno 28] No space left on device"
+)
+
+
+@pytest.mark.asyncio
+async def test_first_failed_write_of_the_per_request_file_stops_the_run_once() -> None:
+    manager = _create_manager_for_timing_dispatch()
+    manager._stops_on_failed_write = True
+    writer = SimpleNamespace(failed_write=None)
+    manager._stream_exporters = {StreamExporterType.RECORD_EXPORT: writer}
+    manager._request_profile_cancel = AsyncMock(return_value=True)
+
+    await manager._on_records(_metric_records_message())
+    manager._request_profile_cancel.assert_not_awaited()
+
+    writer.failed_write = FAILED_WRITE
+    for _ in range(3):
+        await manager._on_records(_metric_records_message())
+
+    manager._request_profile_cancel.assert_awaited_once_with(
+        ProfileCancelReason.RESULTS_NOT_WRITTEN, FAILED_WRITE
+    )
+
+
+@pytest.mark.asyncio
+async def test_stop_for_a_failed_write_that_was_not_sent_is_asked_for_again() -> None:
+    manager = _create_manager_for_timing_dispatch()
+    manager._stops_on_failed_write = True
+    manager._stream_exporters = {
+        StreamExporterType.RECORD_EXPORT: SimpleNamespace(failed_write=FAILED_WRITE)
+    }
+    manager._request_profile_cancel = AsyncMock(side_effect=[False, True])
+
+    for _ in range(3):
+        await manager._on_records(_metric_records_message())
+
+    assert manager._request_profile_cancel.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_failed_write_stops_no_run_whose_figures_do_not_come_from_the_file() -> (
+    None
+):
+    manager = _create_manager_for_timing_dispatch()
+    manager._stream_exporters = {
+        StreamExporterType.RECORD_EXPORT: SimpleNamespace(failed_write=FAILED_WRITE)
+    }
+    manager._request_profile_cancel = AsyncMock()
+
+    await manager._on_records(_metric_records_message())
+
+    manager._request_profile_cancel.assert_not_awaited()

@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import orjson
 import pytest
 from pytest import param
 
 from aiperf.accuracy.models import AccuracyRecordsData
-from aiperf.common.enums import CreditPhase, ExportLevel
+from aiperf.common.enums import CommandType, CreditPhase, ExportLevel
 from aiperf.common.messages import (
     BaseServiceErrorMessage,
     MetricRecordsData,
@@ -560,3 +562,35 @@ class TestRecordProcessorLockstepGuard:
         await RecordProcessor._on_inference_results(mock_self, MagicMock())
 
         mock_self._forward_failed_record.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("needs_the_files", "asked"), [(True, 1), (False, 0)])
+async def test_first_failed_write_of_the_raw_export_asks_to_stop_the_run_once(
+    needs_the_files: bool, asked: int
+) -> None:
+    failed_write = "Could not write raw.jsonl: [Errno 28] No space left on device"
+    processor = MagicMock(spec=RecordProcessor)
+    processor.service_id = "processor-1"
+    processor._stops_on_failed_write = needs_the_files
+    processor._observers = [object(), SimpleNamespace(failed_write=None)]
+    processor.send_command_to_controller = AsyncMock()
+
+    await RecordProcessor._maybe_stop_on_failed_write(processor)
+    processor.send_command_to_controller.assert_not_awaited()
+
+    processor._observers[1].failed_write = failed_write
+    for _ in range(2):
+        await RecordProcessor._maybe_stop_on_failed_write(processor)
+
+    calls = processor.send_command_to_controller.await_args_list
+    assert [(call.args[0], orjson.loads(call.kwargs["payload"])) for call in calls] == [
+        (
+            CommandType.PROFILE_CANCEL,
+            {
+                "origin_service_id": "processor-1",
+                "reason": "results_not_written",
+                "reason_detail": failed_write,
+            },
+        )
+    ] * asked

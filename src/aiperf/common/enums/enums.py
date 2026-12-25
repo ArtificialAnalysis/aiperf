@@ -119,6 +119,7 @@ class ProfileCancelReason(CaseInsensitiveStrEnum):
     WARMUP_FAILURE = "warmup_failure"
     FAILED_REQUEST_THRESHOLD = "failed_request_threshold"
     PROGRESS_STALL = "progress_stall"
+    RESULTS_NOT_WRITTEN = "results_not_written"
 
     @property
     def is_abort(self) -> bool:

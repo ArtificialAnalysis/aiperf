@@ -5,6 +5,8 @@ import contextlib
 import os
 from typing import TYPE_CHECKING, Any
 
+import orjson
+
 from aiperf.common.base_component_service import BaseComponentService
 from aiperf.common.control_structs import Command
 from aiperf.common.enums import (
@@ -13,6 +15,7 @@ from aiperf.common.enums import (
     CreditPhase,
     ExportLevel,
     MessageType,
+    ProfileCancelReason,
 )
 from aiperf.common.environment import Environment
 from aiperf.common.exceptions import PostProcessorDisabled
@@ -133,6 +136,8 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
         # so the overflow event is intentionally tolerated and kept out of every
         # user-facing metric while the run still terminates cleanly.
         self._drop_agentic_overflow_records: bool = False
+        # A scenario whose figures come from the per-request files has none to give once one cannot be written
+        self._stops_on_failed_write: bool = False
         scenario_name = self.run.cfg.scenario
         if scenario_name is not None:
             try:
@@ -140,6 +145,7 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
                 self._drop_agentic_overflow_records = (
                     str(spec.timing_mode) == "agentic_replay"
                 )
+                self._stops_on_failed_write = spec.require_request_records
             except Exception:
                 # Unknown scenario names are validated elsewhere; record
                 # processing degrades to default error-emission behavior here.
@@ -580,6 +586,31 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
                     f"Failed to forward error record; dropping to avoid escaping handler: {forward_exc!r}"
                 )
 
+    async def _maybe_stop_on_failed_write(self) -> None:
+        """Ask the controller to stop a run whose raw export could not be written, where the scenario needs it."""
+        if not self._stops_on_failed_write:
+            return
+        failed_write = next(
+            filter(None, (getattr(o, "failed_write", None) for o in self._observers)),
+            None,
+        )
+        if failed_write is None:
+            return
+        self._stops_on_failed_write = False
+        self.error(f"{failed_write}. Stopping the run.")
+        payload = {
+            "origin_service_id": self.service_id,
+            "reason": ProfileCancelReason.RESULTS_NOT_WRITTEN,
+            "reason_detail": failed_write,
+        }
+        try:
+            await self.send_command_to_controller(
+                CommandType.PROFILE_CANCEL, payload=orjson.dumps(payload)
+            )
+        except Exception as e:  # noqa: BLE001 - the record still has to be forwarded
+            self.warning(f"Failed to request PROFILE_CANCEL: {e!r}")
+            self._stops_on_failed_write = True
+
     async def _process_and_forward_record(
         self,
         message: InferenceResultsMessage,
@@ -670,6 +701,7 @@ class RecordProcessor(PullClientMixin, BaseComponentService):
                 self.error(
                     f"Error in observer {observer.__class__.__name__}: {result!r}"
                 )
+        await self._maybe_stop_on_failed_write()
 
         _trace_data, error = self._free_record_data(record, parsed_record)
 

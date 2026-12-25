@@ -989,6 +989,10 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         )
         self._failed_request_grace_floor = self._failed_request_grace_floors.get(0, 10)
         self._failed_request_abort_triggered = False
+        scenario = self.run.cfg.scenario
+        self._stops_on_failed_write = (
+            scenario is not None and get_scenario(scenario).require_request_records
+        )
         self._cancel_finalize_task: asyncio.Task | None = None
 
     def _build_routing_table(self) -> dict[str, list[Any]]:
@@ -1167,6 +1171,21 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             self._failed_request_abort_triggered = False
             return
 
+    async def _maybe_stop_on_failed_write(self) -> None:
+        """Stop a run whose per-request file could not be written, where the run's figures come from that file."""
+        if not self._stops_on_failed_write:
+            return
+        writer = self._stream_exporters.get(StreamExporterType.RECORD_EXPORT)
+        failed_write = getattr(writer, "failed_write", None)
+        if failed_write is None:
+            return
+        self._stops_on_failed_write = False
+        self.error(f"{failed_write}. Stopping the run.")
+        if not await self._request_profile_cancel(
+            ProfileCancelReason.RESULTS_NOT_WRITTEN, failed_write
+        ):
+            self._stops_on_failed_write = True
+
     async def _request_profile_cancel(
         self, reason: ProfileCancelReason, reason_detail: str
     ) -> bool:
@@ -1298,6 +1317,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             phase_index=message.metadata.phase_index,
             profiling_index=message.metadata.profiling_index,
         )
+        await self._maybe_stop_on_failed_write()
 
         if (
             phase in self._complete_credit_phases

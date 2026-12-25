@@ -308,6 +308,10 @@ class TestBufferedJSONLWriterMixin:
         await writer.flush_buffer()
 
         assert not writer.write_failed
+        # Part of a batch can be in the file before the disk is full, so the first failure is not forgotten.
+        assert writer.failed_write == (
+            f"Could not write {temp_output_file}: temporary disk error"
+        )
         await writer._close_file()
 
     @pytest.mark.asyncio
