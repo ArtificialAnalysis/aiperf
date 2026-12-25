@@ -28,7 +28,6 @@ from aiperf.common.models.record_models import (
     ToolCallResponseData,
     find_last_non_empty_usage,
     first_content_chunk_completion_tokens,
-    from_first_token,
 )
 from aiperf.common.scenario import is_context_overflow_response
 from aiperf.common.tokenizer import Tokenizer
@@ -203,16 +202,18 @@ class InferenceResultParser(CommunicationMixin):
             return self.tokenizers[model]
 
     def first_content_perf_ns(self, request_record: RequestRecord) -> int | None:
-        """When a request's first token arrived, read from its raw messages; None if no message had content.
+        """When a failed request's first token arrived, read from its raw messages; None if it got no visible text.
 
         A failed request's messages are not parsed into the record, so its first token is found here. A reply that
         was read in full and only then found at fault has had its raw messages freed: what was read of it is kept.
         """
+
+        def visible(parsed: ParsedResponse) -> bool:
+            return bool(parsed.data) and not parsed.data.get_text().isspace()
+
         read_already = getattr(request_record, "_parsed_responses_cache", None)
         if read_already is not None:
-            content = from_first_token([p for p in read_already if p.data])
-            return content[0].perf_ns if content else None
-        white_space_perf_ns: int | None = None
+            return next((p.perf_ns for p in read_already if visible(p)), None)
         for response in request_record.responses or []:
             try:
                 parsed = self.endpoint.parse_response(response)
@@ -221,13 +222,9 @@ class InferenceResultParser(CommunicationMixin):
                     lambda e=e: f"Passing over an unreadable message of a failed request: {e!r}"
                 )
                 continue
-            if parsed is None or not parsed.data:
-                continue
-            if not parsed.data.get_text().isspace():
+            if parsed is not None and visible(parsed):
                 return parsed.perf_ns
-            if white_space_perf_ns is None:
-                white_space_perf_ns = parsed.perf_ns
-        return white_space_perf_ns
+        return None
 
     async def parse_request_record(
         self, request_record: RequestRecord

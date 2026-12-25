@@ -77,9 +77,8 @@ def test_white_space_before_the_first_token_starts_no_measure() -> None:
     assert results[DecodeDurationMetric.tag] == [400]
     assert results[FullDecodeDurationMetric.tag] == [600]
     assert results[InterChunkLatencyMetric.tag] == [[100, 100, 200]]
-    # Three of the five tokens came after the first one: the space came before it.
-    assert results[InterTokenLatencyMetric.tag] == pytest.approx([400 / 3])
-    assert results[FullResponseInterTokenLatencyMetric.tag] == pytest.approx([600 / 3])
+    assert results[InterTokenLatencyMetric.tag] == pytest.approx([400 / 4])
+    assert results[FullResponseInterTokenLatencyMetric.tag] == pytest.approx([600 / 4])
 
 
 def test_reply_of_white_space_alone_starts_with_its_first_piece() -> None:
@@ -95,6 +94,50 @@ def test_reply_of_white_space_alone_starts_with_its_first_piece() -> None:
     assert results[TimeToFirstOutputTokenMetric.tag] == [10]
     assert results[InterChunkLatencyMetric.tag] == [[20]]
     assert results[InterTokenLatencyMetric.tag] == [20]
+
+
+def test_many_pieces_of_white_space_do_not_change_the_token_count() -> None:
+    """A server can send them without counting them as tokens."""
+    record = reply(
+        *((at, text(" ")) for at in range(20)),
+        *((500 + 50 * i, text("word")) for i in range(20)),
+        end=1500,
+    )
+    record.token_counts.output = 20
+
+    results = run_simple_metrics_pipeline([record], InterTokenLatencyMetric.tag)
+
+    assert results[InterTokenLatencyMetric.tag] == [50]
+
+
+def test_white_space_and_then_one_piece_shows_no_time_between_tokens() -> None:
+    pieces = (500, ReasoningResponseData(reasoning="Hi"))
+    tags = (InterTokenLatencyMetric.tag, FullResponseInterTokenLatencyMetric.tag)
+
+    after_white_space = run_simple_metrics_pipeline(
+        [reply((10, text(" ")), pieces, end=505)], TTFTMetric.tag, *tags
+    )
+
+    assert after_white_space[TTFTMetric.tag] == [500]
+    assert not after_white_space.keys() & set(tags)
+
+
+def test_output_before_the_first_token_gives_no_time_to_first_output_token() -> None:
+    thinking = ReasoningResponseData(reasoning="Let")
+
+    no_output = run_simple_metrics_pipeline(
+        [reply((10, text("\n")), (400, thinking), end=500)],
+        TTFTMetric.tag,
+        TimeToFirstOutputTokenMetric.tag,
+    )
+    white_space_output = run_simple_metrics_pipeline(
+        [reply((10, text("\n")), (400, thinking), (450, text("\n")), end=500)],
+        TimeToFirstOutputTokenMetric.tag,
+    )
+
+    assert no_output[TTFTMetric.tag] == [400]
+    assert TimeToFirstOutputTokenMetric.tag not in no_output
+    assert white_space_output[TimeToFirstOutputTokenMetric.tag] == [450]
 
 
 def test_visible_text_beside_white_space_in_one_piece_counts() -> None:

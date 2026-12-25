@@ -1541,10 +1541,10 @@ class TestFirstContentPerfNs:
 
     @pytest.mark.parametrize("read_already", [False, True])
     @pytest.mark.parametrize(
-        ("texts", "found_at"), [((" ", "\n", "Hi"), 30), ((" ", "\n", "\t"), 10)]
+        ("texts", "found_at"), [((" ", "\n", "Hi"), 30), ((" ", "\n", "\t"), None)]
     )
-    def test_white_space_gives_the_time_only_when_there_is_nothing_else(
-        self, texts: tuple[str, ...], found_at: int, read_already: bool
+    def test_white_space_alone_never_gives_the_time(
+        self, texts: tuple[str, ...], found_at: int | None, read_already: bool
     ) -> None:
         parsed = {
             at: ParsedResponse(perf_ns=at, data=TextResponseData(text=text))

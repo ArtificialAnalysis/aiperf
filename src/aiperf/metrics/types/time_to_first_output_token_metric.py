@@ -64,7 +64,7 @@ class TimeToFirstOutputTokenMetric(BaseRecordMetric[int]):
         """
         outputs = [
             (text, response.perf_ns)
-            for response in record.content_responses
+            for response in record.token_responses
             if (text := _output_text(response.data))
         ]
         if not outputs:
@@ -81,10 +81,8 @@ class TimeToFirstOutputTokenMetric(BaseRecordMetric[int]):
 def _output_text(data: BaseResponseData) -> str | None:
     """The text of a response that is not reasoning, which one can hold beside its reasoning."""
     match data:
-        case TextResponseData():
-            return data.text
+        case TextResponseData() | ToolCallResponseData():
+            return data.get_text()
         case ReasoningResponseData():
             return data.content
-        case ToolCallResponseData():
-            return data.tool_call_text
     return None
