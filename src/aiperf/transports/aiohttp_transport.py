@@ -249,6 +249,9 @@ class AioHttpTransport(BaseTransport):
             return 0
         return self.aiohttp_client.stream_chunks_received
 
+    def silent_ns(self, task: asyncio.Task) -> int | None:
+        return self.aiohttp_client.silent_ns(task) if self.aiohttp_client else None
+
     @on_init
     async def _init_aiohttp_client(self) -> None:
         """Initialize the AioHttpClient and lease manager if sticky-user-sessions strategy is used."""

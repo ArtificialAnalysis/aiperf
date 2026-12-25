@@ -32,6 +32,13 @@ class LoopRules(AIPerfBaseModel):
         description="When set, measuring stops this long after it starts: no new requests go out, and the requests in "
         "flight finish and count. Every request sent in that time is measured, whichever lane's slice holds it.",
     )
+    open_request_silence_seconds: float | None = Field(
+        default=None,
+        gt=0,
+        description="When set, a request still open once measuring has ended is given up when nothing has arrived for "
+        "this long since then, and recorded as failed. The run then ends as usual. A reply that still streams is left to finish. "
+        "None waits as long as it takes.",
+    )
     settle_seconds: float = Field(
         default=0,
         ge=0,

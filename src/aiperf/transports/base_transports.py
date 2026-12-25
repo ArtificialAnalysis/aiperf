@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from typing import Protocol, runtime_checkable
@@ -145,6 +146,13 @@ class BaseTransport(AIPerfLifecycleMixin, ABC):
         do not stream report 0, which leaves the watchdog on completions alone.
         """
         return 0
+
+    def silent_ns(self, task: asyncio.Task) -> int | None:
+        """How long nothing has arrived for the open request that ``task`` sent.
+
+        None when it has none open, or when the transport cannot tell.
+        """
+        return None
 
     def build_headers(self, request_info: RequestInfo) -> dict[str, str]:
         """Compose final headers from universal, endpoint, and transport sources.

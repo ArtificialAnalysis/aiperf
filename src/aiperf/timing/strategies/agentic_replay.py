@@ -265,6 +265,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.measuring_started_at: float | None = None
         self.measuring_started_wall_ns: int | None = None
         self.measured_window_ns: tuple[int, int] | None = None
+        self.first_replies_wall_ns: int | None = None
         # When measuring ended and what ended it; the first ending counts
         self.measuring_ended: tuple[int, str] | None = None
         self.lanes_measured_to_stop: list[int] = []
@@ -403,6 +404,15 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         a finished loop leaves them paused, as nothing after it is measured."""
         return self.wants_returns_after_sending_complete or (
             self._is_loop and self.lifecycle.loop_finished
+        )
+
+    @property
+    def open_request_silence_seconds(self) -> float | None:
+        """Once the loop has finished, how long nothing may arrive for an open request. None has no limit."""
+        return (
+            self.conversation_source.loop_rules.open_request_silence_seconds
+            if self._is_loop
+            else None
         )
 
     def _lane_root_corr(self, snapshot: TrajectorySnapshot) -> str | None:
@@ -1107,6 +1117,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             or self.lanes_retrying_first_request
         ):
             return
+        self.first_replies_wall_ns = self.lifecycle.now_ns()
         held = self.credit_issuer.replay_gate.release()
         self.info(
             f"Loop: every lane has had a successful first reply, "
@@ -1296,6 +1307,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             loop_run=LoopRun(
                 lanes=len(source.trajectories),
                 window=window,
+                first_replies_ns=self.first_replies_wall_ns,
                 idle_skips=self._idle_skips,
             ),
         )

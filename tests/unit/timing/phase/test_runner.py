@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from pytest import param
+from pytest import approx, param
 
 from aiperf.common.enums import BaselineKind, ConversationBranchMode, CreditPhase
 from aiperf.common.environment import Environment
@@ -16,6 +16,7 @@ from aiperf.common.models import (
     TurnMetadata,
 )
 from aiperf.common.models.branch import ConversationBranchInfo
+from aiperf.common.models.run_check_models import RunStop
 from aiperf.common.monotonic_clock import MonotonicClock
 from aiperf.config.flags.cli_config import CLIConfig
 from aiperf.config.rate_series import RateSeriesConfig
@@ -29,6 +30,7 @@ from aiperf.plugin.enums import (
 )
 from aiperf.timing.config import CreditPhaseConfig
 from aiperf.timing.phase.runner import PhaseRunner
+from tests.harness.time_traveler import TimeTraveler
 from tests.unit.conftest import make_run_from_cli
 
 pytestmark = pytest.mark.looptime
@@ -1125,6 +1127,91 @@ class TestEdgeCases:
         router.cancel_all_credits.assert_awaited_once()
         assert r._progress.all_credits_returned_event.is_set()
         r._concurrency_manager.release_stuck_slots.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "duration_s, silent_after_s, comes_back, ends_after_s",
+        [
+            param(None, 1800, True, 2700, id="once-silent"),
+            param(None, -720, True, 900, id="silent-since-before-the-end"),
+            param(1200, 1800, True, 1200, id="time-is-up"),
+            param(1200, 1800, False, 1200, id="never-comes-back"),
+        ],
+    )  # fmt: skip
+    async def test_wait_for_returning_complete_after_a_loop_gives_up_on_silent_requests(
+        self,
+        conv_src: MagicMock,
+        pub: MagicMock,
+        router: MagicMock,
+        conc: MagicMock,
+        cancel: MagicMock,
+        cb: MagicMock,
+        time_traveler_no_patch_sleep: TimeTraveler,
+        duration_s: float | None,
+        silent_after_s: float,
+        comes_back: bool,
+        ends_after_s: float,
+    ) -> None:
+        """The phase then completes as usual, so the run's results are written."""
+        r = make_runner(cfg(dur=duration_s), conv_src, pub, router, conc, cancel, cb)
+        r._progress._counter = MagicMock(wraps=r._progress._counter, in_flight=1)
+        clock = asyncio.get_running_loop()
+        started_s = clock.time()
+
+        async def give_up(silent_for_seconds: float) -> None:
+            # The one open request streams until then, and falls silent.
+            silent_s = max(0, clock.time() - started_s - silent_after_s)
+            if comes_back and silent_s >= silent_for_seconds:
+                r._progress._counter.in_flight = 0
+
+        router.give_up_on_silent_requests = AsyncMock(side_effect=give_up)
+        r._lifecycle.start()
+        r._lifecycle.finish_loop()
+        r._lifecycle.mark_sending_complete()
+        strategy = MagicMock(
+            allows_pending_branch_handoff_after_sending_complete=True,
+            open_request_silence_seconds=900,
+            run_stop=None,
+        )
+        strategy.loop_slice_times.return_value = None
+
+        await r._wait_for_returning_complete(strategy)
+
+        assert clock.time() - started_s == approx(ends_after_s, abs=30)
+        router.cancel_all_credits.assert_not_awaited()
+        assert r._progress.all_credits_returned_event.is_set()
+        assert r._lifecycle.is_complete and not r._lifecycle.was_cancelled
+        pub.publish_phase_complete.assert_awaited_once()
+
+    async def test_wait_for_returning_complete_after_a_stopped_loop_does_not_wait_out_the_silence(
+        self,
+        conv_src: MagicMock,
+        pub: MagicMock,
+        router: MagicMock,
+        conc: MagicMock,
+        cancel: MagicMock,
+        cb: MagicMock,
+        time_traveler_no_patch_sleep: TimeTraveler,
+    ) -> None:
+        r = make_runner(cfg(), conv_src, pub, router, conc, cancel, cb)
+        # The stop has cancelled every request, and one never comes back.
+        r._progress._counter = MagicMock(wraps=r._progress._counter, in_flight=1)
+        r._lifecycle.start()
+        r._lifecycle.finish_loop()
+        r._lifecycle.mark_sending_complete()
+        strategy = MagicMock(
+            allows_pending_branch_handoff_after_sending_complete=True,
+            open_request_silence_seconds=900,
+            run_stop=RunStop(reason="first_reply_cap", detail=""),
+        )
+        strategy.loop_slice_times.return_value = None
+        clock = asyncio.get_running_loop()
+        started_s = clock.time()
+
+        await r._wait_for_returning_complete(strategy)
+
+        assert clock.time() - started_s < 60
+        assert r._lifecycle.is_complete
+        pub.publish_phase_complete.assert_awaited_once()
 
     async def test_accelerated_warmup_drain_cancels_paced_sends_first(
         self,

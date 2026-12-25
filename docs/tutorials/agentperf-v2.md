@@ -85,7 +85,8 @@ The sessions sit end to end on one timeline, and the users start evenly spaced a
    fails sends its next request in its place.
 2. The held requests go out together, so the server is slow for a while. From 16 users, measuring starts 15 minutes
    later, and every request sent in the next 45 minutes is measured. Then no new requests go out, and those in flight
-   finish and count. Such a run takes 75 to 100 minutes.
+   finish and count. One for which nothing arrives in the next 15 minutes is given up and recorded as failed. Such a run
+   takes 75 to 105 minutes, or longer when a long reply is still streaming, up to `--benchmark-duration`.
 3. Below 16 users, measuring starts at once. Each user is measured over its own stretch, from its place on the timeline
    to the next user's, which can take hours. A user that finishes keeps replaying, so the load does not drop. What it
    sends after that counts in the speed and the throughput, as everything in flight does, and not in the latency
@@ -116,6 +117,7 @@ The same file says how the run went:
   (see `run_stop`) or `run_limit` (`--benchmark-duration`, or the run was cancelled). Do not compare a `run_limit` run
   with a finished one.
 - `measuring_start_s` is the time from the first request to the start of measuring.
+- `loop_run.first_replies_ns` is when every user had had a successful first reply. The 15-minute wait counts from it.
 - `metadata.dataset.hf_revision` is the dataset version the run replayed.
 - `metadata.submission_valid` is not the AgentPerf verdict.
 

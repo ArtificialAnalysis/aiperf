@@ -51,3 +51,6 @@ endpoint, for datasets that leave an unhoisted ``role: system`` in
 the loader, and a drift between them would silently change request bytes and
 prefix-cache behavior.
 """
+
+GIVE_UP = "give up"
+"""Message of the cancellation that ends an open request early and still records it, as failed."""

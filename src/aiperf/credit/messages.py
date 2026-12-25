@@ -300,9 +300,12 @@ class CancelCredits(Struct, frozen=True, kw_only=True, tag_field="t", tag="cc"):
 
     Attributes:
         credit_ids: Set of credit IDs to cancel.
+        silent_for_seconds: Give up on those alone for which nothing has arrived for this long. Each returns as
+            failed, with its record. None cancels every one, and a cancelled request leaves no record.
     """
 
     credit_ids: set[int]
+    silent_for_seconds: float | None = None
 
 
 # Union type for decoding router -> worker messages

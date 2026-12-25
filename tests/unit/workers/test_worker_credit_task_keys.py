@@ -14,6 +14,7 @@ import asyncio
 import pytest
 from pytest import param
 
+from aiperf.common.constants import NANOS_PER_SECOND
 from aiperf.common.enums import CreditPhase
 from aiperf.credit.messages import CancelCredits
 from aiperf.credit.structs import Credit, CreditContext
@@ -151,6 +152,32 @@ async def test_on_cancel_credits_message_cancels_every_phase_holding_the_id(
     assert profiling_task.cancelling() or profiling_task.cancelled()
     assert not (untouched_task.cancelling() or untouched_task.cancelled())
     untouched_task.cancel()
+
+
+@pytest.mark.asyncio
+async def test_on_cancel_credits_message_for_silent_requests_leaves_those_that_stream(
+    mock_worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _never_finishes(credit_context: CreditContext) -> None:
+        await asyncio.Event().wait()
+
+    mock_worker._on_credit_drop_message_task = _never_finishes
+    credits = {name: _credit(i) for i, name in enumerate(("silent", "streams", "unsent"))}  # fmt: skip
+    for credit in credits.values():
+        mock_worker._schedule_credit_drop_task(credit)
+    tasks = {name: mock_worker.credit_tasks[_credit_task_key(credit)] for name, credit in credits.items()}  # fmt: skip
+    silent_ns = {tasks["silent"]: 901 * NANOS_PER_SECOND, tasks["streams"]: 1}
+    monkeypatch.setattr(
+        mock_worker.inference_client.transport, "silent_ns", silent_ns.get
+    )
+
+    await mock_worker._on_cancel_credits_message(
+        CancelCredits(credit_ids={0, 1, 2}, silent_for_seconds=900)
+    )
+
+    assert [name for name, task in tasks.items() if task.cancelling()] == ["silent"]
+    for task in tasks.values():
+        task.cancel()
 
 
 @pytest.mark.asyncio
