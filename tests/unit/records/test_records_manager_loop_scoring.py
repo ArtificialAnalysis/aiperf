@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import orjson
 import pytest
 
-from aiperf.common.models.loop_slice_times import LoopRun
+from aiperf.common.models.loop_slice_times import LoopRun, MeasuringWindow
 from aiperf.plugin.enums import StreamExporterType
 from aiperf.records.records_manager import RecordsManager
 
@@ -31,7 +31,10 @@ def make_manager(tmp_path: Path, writer: MagicMock | None) -> MagicMock:
     requests_file = tmp_path / "profile_export.jsonl"
     requests_file.write_bytes(orjson.dumps(REPLY) + b"\n")
     manager = MagicMock()
-    manager.loop_run = LoopRun(lanes=1)
+    manager.loop_run = LoopRun(
+        lanes=1,
+        window=MeasuringWindow(start_ns=0, end_ns=100 * S, ended_by="slices"),
+    )
     manager.run.cfg.artifacts.profile_export_jsonl_file = requests_file
     manager._stream_exporters = (
         {} if writer is None else {StreamExporterType.RECORD_EXPORT: writer}

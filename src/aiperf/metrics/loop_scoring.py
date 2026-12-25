@@ -34,7 +34,8 @@ class RequestRow:
 
     lane: int | None
     measured: bool
-    """In its lane's slice after measuring started; False for a request sent for load."""
+    """In its lane's slice after measuring started; False for a request sent for load. The latency figures count only
+    measured requests; the speed and the throughput count every request in flight in the measuring window."""
     start_ns: int
     end_ns: int
     first_token_ns: int | None
@@ -68,7 +69,10 @@ class RequestRow:
             return None
         failed = row.get("error") is not None
         start_ns = metadata["request_start_ns"]
-        end_ns = metadata["request_end_ns"]
+        # The user waits until the server closes the reply, which can be after its last data.
+        end_ns = max(
+            metadata["request_end_ns"], metadata.get("response_body_eof_ns") or 0
+        )
         if failed:
             # request_end_ns is a failed request's last response; files written before request_failed_ns lack it.
             end_ns = metadata.get("request_failed_ns") or end_ns
@@ -154,24 +158,29 @@ def tokens_inside(row: RequestRow, start_ns: int, end_ns: int) -> float:
     return row.output_tokens * max(0, inside_ns) / (row.end_ns - row.first_token_ns)
 
 
-def pooled_speed(rows: Iterable[RequestRow]) -> PooledSpeed:
-    """Pooled speed over each lane's measured requests, whole, with each lane's share.
+def pooled_speed(rows: Iterable[RequestRow], loop_run: LoopRun | None) -> PooledSpeed:
+    """Pooled speed over the measuring window, on all traffic, with each lane's share.
 
-    When a lane has several requests in flight at once, each one's waiting counts.
+    Every request in flight in the window counts, for the part of it inside: its waiting there, and its output tokens
+    there, spread as ``window_throughput`` spreads them. When a lane has several requests in flight at once, each
+    one's waiting counts. No requests count when measuring never started.
     """
-    slice_total = _Tally()
-    slice_by_lane: dict[int, _Tally] = defaultdict(_Tally)
-    for row in rows:
-        if row.measured:
-            waiting_ns = row.end_ns - row.start_ns
-            slice_total.add(row.output_tokens, waiting_ns)
-            if row.lane is not None:
-                slice_by_lane[row.lane].add(row.output_tokens, waiting_ns)
+    window = loop_run.window if loop_run else None
+    total = _Tally()
+    by_lane: dict[int, _Tally] = defaultdict(_Tally)
+    for row in rows if window else ():
+        waiting_ns = min(row.end_ns, window.end_ns) - max(row.start_ns, window.start_ns)
+        if waiting_ns <= 0:
+            continue
+        tokens = tokens_inside(row, window.start_ns, window.end_ns)
+        total.add(tokens, waiting_ns)
+        if row.lane is not None:
+            by_lane[row.lane].add(tokens, waiting_ns)
     return PooledSpeed(
-        slice_requests=slice_total.count(),
+        slice_requests=total.count(),
         agents=[
-            AgentSpeed(lane=lane, slice_requests=slice_by_lane[lane].count())
-            for lane in sorted(slice_by_lane)
+            AgentSpeed(lane=lane, slice_requests=by_lane[lane].count())
+            for lane in sorted(by_lane)
         ],
     )
 
