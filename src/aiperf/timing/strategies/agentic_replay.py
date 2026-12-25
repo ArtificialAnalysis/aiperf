@@ -1133,7 +1133,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
     def _release_if_first_requests_back(self) -> None:
         """Once every lane's first request is answered, start measuring and send the turns held until then."""
         if (
-            self.dispatching_first_requests
+            self.run_stop is not None
+            or self.dispatching_first_requests
             or self.first_requests_out
             or self.lanes_retrying_first_request
         ):

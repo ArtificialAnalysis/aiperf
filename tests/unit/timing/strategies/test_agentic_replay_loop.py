@@ -595,6 +595,23 @@ async def test_wait_cap_stops_only_a_run_in_which_a_first_token_is_missing() -> 
 
 
 @pytest.mark.asyncio
+async def test_run_stopped_while_first_requests_go_out_does_not_start_to_settle() -> (
+    None
+):
+    strategy = strategy_with_first_requests_out()
+    strategy.dispatching_first_requests = True
+    for lane in (0, 1):
+        await strategy.handle_first_token(first_token_of(lane))
+    strategy.stop_run("context_overflow", "The server refused a prompt as too long.")
+
+    strategy.dispatching_first_requests = False
+    strategy._release_if_first_requests_back()
+
+    assert waits_for_first_requests(strategy)
+    strategy.credit_issuer.replay_gate.release.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_run_too_small_for_a_measuring_time_waits_for_the_end_of_every_first_reply() -> (
     None
 ):
