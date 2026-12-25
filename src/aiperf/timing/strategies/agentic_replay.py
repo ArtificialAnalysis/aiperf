@@ -1262,6 +1262,21 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.credit_issuer.cancel_in_flight()
         )
 
+    def stop_for_lost_worker(self, reason: str) -> bool:
+        """Stop a loop run that lost a worker with open work. False when this is not a loop run's measured phase.
+
+        The requests that worker held never come back when it is dead, so their users send nothing more and the server
+        carries a smaller load. One that was only stuck could not time its replies.
+        """
+        if not self._is_loop or self.config.phase != CreditPhase.PROFILING:
+            return False
+        self.stop_run(
+            "worker_lost",
+            f"Loop: a worker process of AIPerf was lost with open requests or sessions ({reason}); ending the run. "
+            f"This is a fault of the client, not of the server",
+        )
+        return True
+
     def _end_measuring(self, ended_by: str, at_ns: int | None = None) -> None:
         """Note when measuring ended and why, unless it already has.
 

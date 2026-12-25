@@ -148,6 +148,37 @@ async def test_stop_run_second_stop_keeps_first_reason() -> None:
 
 
 @pytest.mark.asyncio
+async def test_lost_worker_stops_a_loop_run_and_is_named_as_the_reason() -> None:
+    strategy = make_loop_strategy()
+
+    assert strategy.stop_for_lost_worker("worker stopped responding")
+    await strategy._stop_task
+
+    strategy.credit_issuer.stop_issuing.assert_called_once()
+    strategy.credit_issuer.cancel_in_flight.assert_awaited_once()
+    run_stop = strategy.loop_slice_times().run_stop
+    assert run_stop.reason == "worker_lost"
+    assert "worker stopped responding" in run_stop.detail
+
+
+@pytest.mark.parametrize(
+    ("is_loop", "phase"),
+    [(False, CreditPhase.PROFILING), (True, CreditPhase.WARMUP)],
+)
+def test_lost_worker_stops_nothing_but_the_measured_phase_of_a_loop(
+    is_loop: bool, phase: CreditPhase
+) -> None:
+    strategy = make_loop_strategy()
+    strategy._is_loop = is_loop
+    strategy.config.phase = phase
+
+    assert not strategy.stop_for_lost_worker("worker stopped responding")
+
+    strategy.credit_issuer.stop_issuing.assert_not_called()
+    assert strategy.run_stop is None
+
+
+@pytest.mark.asyncio
 async def test_observe_credit_return_first_request_cancelled_by_stop_is_not_retried() -> (
     None
 ):

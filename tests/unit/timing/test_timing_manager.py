@@ -404,6 +404,7 @@ class TestTimingManagerWorkerFloor:
         from aiperf.plugin.enums import ServiceRunType
 
         manager = configured_manager
+        manager._phase_orchestrator.stop_for_lost_worker.return_value = False
         assert (
             manager.run.cfg.runtime.service_run_type == ServiceRunType.MULTIPROCESSING
         )
@@ -419,6 +420,25 @@ class TestTimingManagerWorkerFloor:
         manager.phase_publisher.request_profile_cancel.assert_not_awaited()
         manager._phase_orchestrator.cancel.assert_not_awaited()
         manager._publish_phase_failure_and_wait.assert_not_awaited()
+        manager._kill.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_worker_loss_callback_stops_a_loop_run_in_local_mode(
+        self, configured_manager: TimingManager
+    ) -> None:
+        """The loop's own stop writes the results, so nothing else may end the run."""
+        manager = configured_manager
+        manager._profiling_active = True
+        stop = manager._phase_orchestrator.stop_for_lost_worker = MagicMock(
+            return_value=True
+        )
+        manager._kill = AsyncMock()
+
+        for _ in range(2):
+            manager.sticky_router._on_worker_lost("worker_unavailable: worker stopped")
+
+        stop.assert_called_once_with("worker_unavailable: worker stopped")
+        assert manager._worker_loss_abort_task is None
         manager._kill.assert_not_awaited()
 
 

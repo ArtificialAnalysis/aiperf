@@ -253,6 +253,7 @@ class PhaseRunner(TaskManagerMixin):
         self._execution_task: asyncio.Task | None = None
         self._progress_task: asyncio.Task | None = None
         self._return_wait_task: asyncio.Task | None = None
+        self._strategy: TimingStrategyProtocol | None = None
         self._router_phase_started = False
         self._was_cancelled = False
         self._cancel_event = asyncio.Event()
@@ -602,7 +603,7 @@ class PhaseRunner(TaskManagerMixin):
         Returns:
             CreditPhaseStats snapshot of final phase state.
         """
-        strategy = self._build_strategy()
+        strategy = self._strategy = self._build_strategy()
         try:
             self._register_strategy_with_callback_handler(strategy)
             self._wire_join_schedule_target(strategy)
@@ -614,6 +615,11 @@ class PhaseRunner(TaskManagerMixin):
             raise e
         finally:
             self._detach_orchestrator_and_cleanup(strategy)
+
+    def stop_for_lost_worker(self, reason: str) -> bool:
+        """Have a strategy that stops for a lost worker do so. False when this phase's does not."""
+        stop = getattr(self._strategy, "stop_for_lost_worker", None)
+        return stop is not None and stop(reason)
 
     def _wire_join_schedule_target(self, strategy: TimingStrategyProtocol) -> None:
         """Let the orchestrator honour recorded timestamps on gated turns.
@@ -1226,9 +1232,7 @@ class PhaseRunner(TaskManagerMixin):
         if strategy.run_stop is not None:
             await self._wait_for_cancelled_loop_requests()
         elif self._lifecycle.loop_finished:
-            await self._wait_for_open_loop_requests(
-                strategy.open_request_silence_seconds
-            )
+            await self._wait_for_open_loop_requests(strategy)
         else:
             await self._wait_for_accelerated_warmup_handoff()
 
@@ -1247,13 +1251,17 @@ class PhaseRunner(TaskManagerMixin):
             self._release_stuck_slots()
         self._progress.all_credits_returned_event.set()
 
-    async def _wait_for_open_loop_requests(self, silence_limit: float | None) -> None:
+    async def _wait_for_open_loop_requests(
+        self, strategy: TimingStrategyProtocol
+    ) -> None:
         """Wait for the requests still open when a loop finished.
 
         One for which nothing has arrived for ``silence_limit`` seconds since then is given up on. It comes back as a
         failed one, with its record, so the phase completes as usual. A reply that still streams is left to finish, until the
-        phase's time is up. Then the phase completes without any request that does not come back.
+        phase's time is up. Then the phase completes without any request that does not come back. So it does when the
+        run is stopped meanwhile.
         """
+        silence_limit = strategy.open_request_silence_seconds
         if silence_limit is not None:
             self.info(
                 f"Loop: waiting for {self._progress.in_flight} open requests, and giving up on one once nothing has "
@@ -1268,6 +1276,9 @@ class PhaseRunner(TaskManagerMixin):
                     timeout=_OPEN_REQUEST_CHECK_SECONDS,
                 )
             except TimeoutError:
+                if strategy.run_stop is not None:
+                    await self._wait_for_cancelled_loop_requests()
+                    return
                 if self._lifecycle.time_left_in_seconds(include_grace_period=True) == 0:
                     await self._credit_router.give_up_on_silent_requests(0)
                     await self._wait_for_cancelled_loop_requests()

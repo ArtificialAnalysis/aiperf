@@ -101,6 +101,9 @@ The run stops early, still writes its results, and exits with an error if:
   the limit), or
 - the server refuses a prompt as too long for its context.
 
+It also stops this way when one of AIPerf's own worker processes is lost while it holds requests. Its users would send
+nothing more, so the server would carry a smaller load.
+
 With `--failed-request-threshold`, the run is also cancelled once more requests have failed than it allows. It still
 writes its results, which say `was_cancelled: true`.
 

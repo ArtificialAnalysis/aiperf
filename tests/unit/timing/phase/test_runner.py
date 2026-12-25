@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import asyncio
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -30,6 +31,8 @@ from aiperf.plugin.enums import (
 )
 from aiperf.timing.config import CreditPhaseConfig
 from aiperf.timing.phase.runner import PhaseRunner
+from aiperf.timing.phase_orchestrator import PhaseOrchestrator
+from aiperf.timing.strategies.core import TimingStrategyProtocol
 from tests.harness.time_traveler import TimeTraveler
 from tests.unit.conftest import make_run_from_cli
 
@@ -1212,6 +1215,69 @@ class TestEdgeCases:
         assert clock.time() - started_s < 60
         assert r._lifecycle.is_complete
         pub.publish_phase_complete.assert_awaited_once()
+
+    async def test_stop_for_lost_worker_reaches_the_strategies_that_have_one(
+        self,
+        conv_src: MagicMock,
+        pub: MagicMock,
+        router: MagicMock,
+        conc: MagicMock,
+        cancel: MagicMock,
+        cb: MagicMock,
+    ) -> None:
+        loop, other, not_built = (
+            make_runner(cfg(), conv_src, pub, router, conc, cancel, cb)
+            for _ in range(3)
+        )
+        loop._strategy = MagicMock()
+        loop._strategy.stop_for_lost_worker.return_value = True
+        other._strategy = MagicMock(spec=TimingStrategyProtocol)
+
+        def stop(*runners: PhaseRunner) -> bool:
+            orchestrator = SimpleNamespace(_active_runners=list(runners))
+            return PhaseOrchestrator.stop_for_lost_worker(orchestrator, "gone")
+
+        assert stop(other, loop)
+        loop._strategy.stop_for_lost_worker.assert_called_once_with("gone")
+        assert not stop(other, not_built)
+        assert not stop()
+
+    async def test_wait_for_open_requests_after_a_loop_ends_when_the_run_is_stopped_meanwhile(
+        self,
+        conv_src: MagicMock,
+        pub: MagicMock,
+        router: MagicMock,
+        conc: MagicMock,
+        cancel: MagicMock,
+        cb: MagicMock,
+        time_traveler_no_patch_sleep: TimeTraveler,
+    ) -> None:
+        """A worker lost while its last request is open: that request never comes back."""
+        r = make_runner(cfg(), conv_src, pub, router, conc, cancel, cb)
+        r._progress._counter = MagicMock(wraps=r._progress._counter, in_flight=1)
+        r._lifecycle.start()
+        r._lifecycle.finish_loop()
+        r._lifecycle.mark_sending_complete()
+        strategy = MagicMock(
+            allows_pending_branch_handoff_after_sending_complete=True,
+            open_request_silence_seconds=900,
+            run_stop=None,
+        )
+        strategy.loop_slice_times.return_value = None
+        clock = asyncio.get_running_loop()
+        started_s = clock.time()
+        clock.call_later(
+            60,
+            setattr,
+            strategy,
+            "run_stop",
+            RunStop(reason="worker_lost", detail=""),
+        )
+
+        await r._wait_for_returning_complete(strategy)
+
+        assert 60 <= clock.time() - started_s < 120
+        assert r._lifecycle.is_complete
 
     async def test_accelerated_warmup_drain_cancels_paced_sends_first(
         self,

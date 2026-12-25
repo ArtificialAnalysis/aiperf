@@ -400,6 +400,11 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
             if progress is not None:
                 progress.record_fatal_error(error)
 
+    def stop_for_lost_worker(self, reason: str) -> bool:
+        """Stop a running loop that lost a worker. False when none is running."""
+        stopped = [r.stop_for_lost_worker(reason) for r in self._active_runners]
+        return any(stopped)
+
     def _on_seamless_phase_error(self, error: BaseException) -> None:
         """Capture a fatal failure surfaced by a seamless phase's detached
         return-wait task so ``_execute_phases`` re-raises it. First error wins."""

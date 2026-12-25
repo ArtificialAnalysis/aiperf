@@ -478,10 +478,22 @@ class TimingManager(BaseComponentService):
         risk, so local mode defers to the worker-count-changed callback,
         which already fires from the same unregister path and applies the
         ``MIN_ALIVE_FRACTION`` floor with its ``STALE_TIME`` grace period.
+
+        A loop run is stopped in local mode too, with its results written and
+        the reason in them: it measures a fixed number of users, and must not
+        go on with fewer. A worker that was only starved has then not answered
+        for so long that its request times cannot be trusted either.
         """
         if not self._profiling_active or self._worker_floor_abort_started:
             return
         if self.run.cfg.runtime.service_run_type != ServiceRunType.KUBERNETES:
+            if (
+                self._phase_orchestrator is not None
+                and self._phase_orchestrator.stop_for_lost_worker(reason)
+            ):
+                self._worker_floor_abort_started = True
+                self._cancel_worker_floor_abort_task()
+                return
             self.warning(
                 f"Worker lost outside Kubernetes ({reason}); deferring to the "
                 f"worker-floor grace period instead of an immediate abort"
