@@ -24,9 +24,11 @@ from collections import defaultdict
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pytest import param
 
 from aiperf.common.enums import CreditPhase
 from aiperf.common.environment import Environment
+from aiperf.config.resolution.plan import BenchmarkRun
 from aiperf.credit.messages import (
     CreditReturn,
     WorkerConnected,
@@ -65,6 +67,7 @@ def _router(*, workers: dict[str, float], in_flight: int = 1, heartbeat: bool = 
     router._sticky_sessions = {}
     router._terminally_lost_workers = set()
     router._gracefully_shutdown_workers = set()
+    router._is_loop_run = False
     router._connected_workers = set()
     router._workers_cache = []
     router._min_load = 0
@@ -347,6 +350,47 @@ class TestTerminalWorkerLossNotification:
         await router._handle_router_message("w-1", WorkerShutdown(worker_id="w-1"))
 
         lost.assert_called_once_with("worker_unavailable: worker shut down")
+
+    @pytest.mark.parametrize(
+        "scenario, credits_complete, is_lost",
+        [
+            param("agentperf-v2", False, True, id="during-a-loop-run"),
+            param("agentperf-v2", True, False, id="after-the-end-of-a-loop-run"),
+            param(None, False, False, id="during-another-run"),
+        ],
+    )  # fmt: skip
+    async def test_worker_shutdown_with_an_open_final_turn_is_a_loss_only_during_a_loop_run(
+        self,
+        benchmark_run: BenchmarkRun,
+        scenario: str | None,
+        credits_complete: bool,
+        is_lost: bool,
+    ) -> None:
+        """Sending a session's final turn releases its sticky session, so only the open request is left to tell."""
+        benchmark_run.cfg.scenario = scenario
+        router = StickyCreditRouter(run=benchmark_run, service_id="test-router")
+        router._router_client = MagicMock(send_to=AsyncMock())
+        router._register_worker("w-1")
+        lost = MagicMock()
+        router.set_worker_lost_callback(lost)
+        await router.send_credit(
+            Credit(
+                id=1,
+                phase=CreditPhase.PROFILING,
+                conversation_id="c1",
+                x_correlation_id="x1",
+                turn_index=1,
+                num_turns=2,
+                issued_at_ns=0,
+            )
+        )
+        assert not router._workers["w-1"].active_session_ids
+        if credits_complete:
+            router.mark_credits_complete()
+
+        await router._handle_router_message("w-1", WorkerShutdown(worker_id="w-1"))
+
+        assert lost.called == is_lost
 
     def test_stale_sweep_reports_one_terminal_loss_for_multiple_workers(self) -> None:
         router = _router(workers={"w-1": 120.0, "w-2": 120.0})

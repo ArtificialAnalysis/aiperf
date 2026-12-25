@@ -32,6 +32,7 @@ from aiperf.common.protocols import (
     StreamingPullClientProtocol,
     StreamingRouterClientProtocol,
 )
+from aiperf.common.scenario import get_scenario
 from aiperf.config.comm import BaseZMQCommunicationConfig, ZMQDualBindConfig
 from aiperf.credit.messages import (
     CancelCredits,
@@ -350,6 +351,13 @@ class StickyCreditRouter(CommunicationMixin):
         super().__init__(run=run, service_id=service_id, **kwargs)
 
         self._init_credit_channels(run.cfg.comm_config)
+
+        # A loop run must not go on without any of its users, so it is stopped when a worker shuts down
+        # with an open request, even if that request's return may still be on its way.
+        self._is_loop_run = (
+            run.cfg.scenario is not None
+            and get_scenario(run.cfg.scenario).loop is not None
+        )
 
         self._on_return_callback: (
             Callable[[str, CreditReturn], Awaitable[None]] | None
@@ -1012,12 +1020,13 @@ class StickyCreditRouter(CommunicationMixin):
                 # WorkerShutdown is sent only after the worker has emitted all
                 # returns, but the return PULL and lifecycle DEALER channels are
                 # unordered. Keep draining single-turn returns that were already
-                # sent; active sticky sessions remain an immediate terminal loss.
+                # sent; active sticky sessions remain an immediate terminal loss,
+                # and so do the open requests of a loop run.
                 self._gracefully_shutdown_workers.add(worker_id)
                 self._unregister_worker(
                     worker_id,
                     reason="worker shut down",
-                    in_flight_credits_are_lost=False,
+                    in_flight_credits_are_lost=self._is_loop_run,
                 )
             case _:
                 self.warning(f"Unknown message type: {type(message).__name__}")

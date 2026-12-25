@@ -1236,9 +1236,7 @@ class PhaseRunner(TaskManagerMixin):
         else:
             await self._wait_for_accelerated_warmup_handoff()
 
-    async def _notice_lost_workers(
-        self, strategy: TimingStrategyProtocol | None
-    ) -> None:
+    async def _notice_lost_workers(self, strategy: TimingStrategyProtocol) -> None:
         """Before a loop run ends as complete, wait for a sign of life of each worker. One that gives none stops the run.
 
         Without this, a worker lost shortly before the end goes unnoticed when its users had no request open. The
