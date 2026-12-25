@@ -209,12 +209,17 @@ class FirstToken(Struct, frozen=True, kw_only=True, tag_field="t", tag="ft"):
         ttft_ns: Time to first token in nanoseconds (duration from request start).
         phase_index: Concrete phase instance index used with ``phase`` to build the
             runtime key that locates the registered phase handler and prefill slot.
+        x_correlation_id: Conversation instance of the request, for a strategy that waits
+            for the first token of one it sent.
+        turn_index: The request's turn in that conversation.
     """
 
     credit_id: int
     phase: CreditPhase
     ttft_ns: int
     phase_index: int | None = None
+    x_correlation_id: str | None = None
+    turn_index: int | None = None
 
 
 class StreamingContent(Struct, frozen=True, kw_only=True, tag_field="t", tag="sc"):

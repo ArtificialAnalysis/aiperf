@@ -100,6 +100,7 @@ if TYPE_CHECKING:
     from aiperf.common.loop_scheduler import LoopScheduler
     from aiperf.config.resolution.plan import BenchmarkRun
     from aiperf.credit.issuer import CreditIssuer
+    from aiperf.credit.messages import FirstToken
     from aiperf.credit.structs import Credit
     from aiperf.timing.branch_orchestrator import BranchOrchestrator
     from aiperf.timing.config import CreditPhaseConfig
@@ -256,10 +257,12 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self._lanes_in_slice: set[int] = set()
         self._first_measured: dict[int, tuple[str, int]] = {}
         self._idle_skips: list[tuple[int, float]] = []
-        # The measuring window: whether the phase's first requests are still going out, those still out, the lanes
-        # whose first request failed, and when measuring started and stopped
+        # The measuring window: whether the phase's first requests are still going out, those still waited for, those
+        # answered by a first token whose reply has not ended, the lanes whose first request failed, and when
+        # measuring started and stopped
         self.dispatching_first_requests = False
         self.first_requests_out: set[tuple[str, int]] = set()
+        self.first_replies_open: set[tuple[str, int]] = set()
         self.lanes_retrying_first_request: set[int | None] = set()
         self.phase_started_at: float | None = None
         self.measuring_started_at: float | None = None
@@ -276,6 +279,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.lanes_scheduled_past: set[int] = set()
         self.late_measured_turns = 0
         self._measures_for_a_set_time = False
+        self._settles_from_first_tokens = False
         self._settle_timer: asyncio.TimerHandle | None = None
         self._settled = False
         self._stop_on_length_refusal = False
@@ -286,6 +290,9 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self._measures_for_a_set_time = (
                 rules.measure_for_seconds is not None
                 and lanes >= (rules.measure_for_from_users or 1)
+            )
+            self._settles_from_first_tokens = (
+                self._measures_for_a_set_time and rules.settle_from_first_tokens
             )
             if not self._measures_for_a_set_time:
                 self._lanes_in_slice = set(range(lanes))
@@ -1109,8 +1116,22 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.first_requests_out.add((turn.x_correlation_id, turn.turn_index))
         return True
 
+    async def handle_first_token(self, first_token: FirstToken) -> None:
+        """Count a first request as answered at its first token, in a run that settles from there: the server has
+        read it. Its reply stays noted until the wait ends, so that one that fails before then is replaced."""
+        first_request = (first_token.x_correlation_id, first_token.turn_index)
+        if (
+            not self._settles_from_first_tokens
+            or first_request not in self.first_requests_out
+            or self.run_stop is not None
+        ):
+            return
+        self.first_requests_out.discard(first_request)
+        self.first_replies_open.add(first_request)
+        self._release_if_first_requests_back()
+
     def _release_if_first_requests_back(self) -> None:
-        """Once every lane has had a successful first reply, start measuring and send the turns held until then."""
+        """Once every lane's first request is answered, start measuring and send the turns held until then."""
         if (
             self.dispatching_first_requests
             or self.first_requests_out
@@ -1119,8 +1140,13 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             return
         self.first_replies_wall_ns = self.lifecycle.now_ns()
         held = self.credit_issuer.replay_gate.release()
+        answered = "a successful first reply"
+        if self._settles_from_first_tokens:
+            answered = f"a first token, with {len(self.first_replies_open)} first replies still being written"
+        # From here on, one that fails is a failed request like any other
+        self.first_replies_open.clear()
         self.info(
-            f"Loop: every lane has had a successful first reply, "
+            f"Loop: every lane has had {answered}, "
             f"{time.monotonic() - self.phase_started_at:.0f} s into the phase; sending the {len(held)} turns held "
             f"until then"
         )
@@ -1151,7 +1177,14 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         if self._measures_for_a_set_time:
             if self._measuring():
                 return _struct_replace(turn, slice_lane=lane, lane=lane)
-            return _struct_replace(turn, outside_slice=True, lane=lane)
+            first_request = (turn.x_correlation_id, turn.turn_index)
+            return _struct_replace(
+                turn,
+                outside_slice=True,
+                lane=lane,
+                reports_first_token=self._settles_from_first_tokens
+                and first_request in self.first_requests_out,
+            )
         measurable = source.in_slice(lane, timestamp_ms)
         if measurable and not self._measuring():
             self.early_slice_turns += 1
@@ -1169,8 +1202,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         return _struct_replace(turn, outside_slice=True, lane=lane)
 
     def _measuring(self) -> bool:
-        """Whether measuring has started: once every lane has had a successful first reply, where the loop asks for
-        that, and a run with a measuring time has settled. Logs when it starts and schedules the stop of such a run."""
+        """Whether measuring has started: once every lane's first request is answered, where the loop asks for that,
+        and a run with a measuring time has settled. Logs when it starts and schedules the stop of such a run."""
         if self.measuring_started_at is not None:
             return True
         if (
@@ -1233,13 +1266,16 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self.credit_issuer.signal_sending_complete()
 
     def _end_if_not_settled(self) -> None:
-        """Stop the run when some lane has still not had a successful first reply at the loop's wait cap."""
+        """Stop the run when some lane's first request is still not answered at the loop's wait cap."""
         if self.lifecycle.is_sending_complete or not (
             self.first_requests_out or self.lanes_retrying_first_request
         ):
             return
+        out = (
+            "without a first token" if self._settles_from_first_tokens else "still out"
+        )
         message = (
-            f"Loop: not settled: {len(self.first_requests_out)} first requests still out and "
+            f"Loop: not settled: {len(self.first_requests_out)} first requests {out} and "
             f"{len(self.lanes_retrying_first_request)} lanes waiting to retry a failed first request "
             f"{self.conversation_source.loop_rules.measure_wait_cap_seconds:.0f} s into the phase; ending the run "
             f"(raise AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS to wait longer)"
@@ -1424,8 +1460,12 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             )
         first_request = (credit.x_correlation_id, credit.turn_index)
         # After a stop, no first request is retried.
-        if first_request in self.first_requests_out and self.run_stop is None:
+        if self.run_stop is None and (
+            first_request in self.first_requests_out
+            or first_request in self.first_replies_open
+        ):
             self.first_requests_out.discard(first_request)
+            self.first_replies_open.discard(first_request)
             if failed:
                 lane = self._lane_of(
                     credit.effective_root_correlation_id, credit.x_correlation_id

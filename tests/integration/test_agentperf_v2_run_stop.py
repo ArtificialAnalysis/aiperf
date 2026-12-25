@@ -79,3 +79,44 @@ async def test_first_reply_cap_writes_result_with_reason(
     assert result.json.metadata["changed_settings"][
         "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS"
     ] == {"value": 2.0, "default": 1800}
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_first_replies_longer_than_the_cap_do_not_stop_a_timed_run(
+    cli: AIPerfCLI,
+    mock_server_factory,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dataset = tmp_path / "loop.dag.jsonl"
+    write_loop_dataset(dataset, sessions=32, first_turns_reach_cap=True)
+    monkeypatch.setenv("AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS", "4")
+    monkeypatch.setenv("AIPERF_LOOP_MEASURE_FOR_SECONDS", "5")
+
+    # A first token comes at once and a whole reply takes 8 s, so at the 4 s cap no first reply has ended.
+    async with mock_server_factory(ttft=100, itl=500, workers=1) as server:
+        result = await cli.run(
+            f"""
+            aiperf profile
+                --scenario agentperf-v2
+                --input-file {dataset}
+                --custom-dataset-type dag_jsonl
+                --model test-model
+                --url {server.url}
+                --endpoint-type chat
+                --streaming
+                --use-server-token-count
+                --concurrency 16
+                --benchmark-duration 15
+                --ui none
+            """,
+            timeout=120.0,
+            assert_success=False,
+        )
+
+    # The run is cut off while the server settles, before it measures, so only the log and the requests tell.
+    assert "every lane has had a first token, with 16 first replies" in result.log
+    assert "not settled" not in result.log
+    assert len(result.jsonl) >= 16
+    assert all(row.error is None for row in result.jsonl)

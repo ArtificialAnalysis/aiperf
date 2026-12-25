@@ -1799,7 +1799,8 @@ class Worker(BaseComponentService, ProcessHealthMixin):
         """Observe content for prefill release and scenario coverage when needed.
 
         Detecting content requires parsing each SSE chunk, so this overhead is
-        skipped unless prefill concurrency limiting or profile coverage needs it.
+        skipped unless prefill concurrency limiting, a strategy that waits for this
+        request's first token, or profile coverage needs it.
         Coverage keeps the callback active after the first token so cancellation
         cannot discard the last content timestamp along with the request record.
 
@@ -1811,10 +1812,13 @@ class Worker(BaseComponentService, ProcessHealthMixin):
             self._streaming_coverage_enabled
             and credit_context.credit.phase == CreditPhase.PROFILING
         )
-        if not self._prefill_concurrency_enabled and not track_coverage:
+        credit = credit_context.credit
+        report_first_token = (
+            self._prefill_concurrency_enabled or credit.reports_first_token
+        )
+        if not report_first_token and not track_coverage:
             return None
 
-        credit = credit_context.credit
         last_report_perf_ns: int | None = None
 
         async def on_content(
@@ -1844,10 +1848,7 @@ class Worker(BaseComponentService, ProcessHealthMixin):
                         )
                     )
                     last_report_perf_ns = message.perf_ns
-            if (
-                self._prefill_concurrency_enabled
-                and not credit_context.first_token_sent
-            ):
+            if report_first_token and not credit_context.first_token_sent:
                 await self._await_transport_start(credit_context)
                 await self.credit_return_push_client.send(
                     FirstToken(
@@ -1855,6 +1856,8 @@ class Worker(BaseComponentService, ProcessHealthMixin):
                         phase=credit.phase,
                         phase_index=credit.phase_index,
                         ttft_ns=ttft_ns,
+                        x_correlation_id=credit.x_correlation_id,
+                        turn_index=credit.turn_index,
                     )
                 )
                 credit_context.first_token_sent = True

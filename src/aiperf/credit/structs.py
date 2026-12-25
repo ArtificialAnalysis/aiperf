@@ -109,6 +109,8 @@ class Credit(
     """The loop lane this request is measured for; None when it is not measured."""
     lane: int | None = None
     """The loop lane that sent this request, measured or not; None off the loop."""
+    reports_first_token: bool = False
+    """True when the strategy waits for this request's first token, so the worker reports it."""
 
     @property
     def is_final_turn(self) -> bool:
@@ -227,6 +229,8 @@ class TurnToSend(Struct, frozen=True):
     """The loop lane this request is measured for; None when it is not measured."""
     lane: int | None = None
     """The loop lane that sent this request, measured or not; None off the loop."""
+    reports_first_token: bool = False
+    """True when the strategy waits for this request's first token, so the worker reports it."""
 
     @property
     def is_final_turn(self) -> bool:
