@@ -8,12 +8,15 @@ from collections.abc import Callable
 from multiprocessing import Process
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from aiperf.common.constants import NANOS_PER_SECOND
+from aiperf.common.enums import LifecycleState
 from aiperf.common.environment import Environment
 from aiperf.common.exceptions import AIPerfError
+from aiperf.common.service_registry import ServiceRegistry, liveness_clock_ns
 from aiperf.controller.multiprocess_service_manager import (
     MultiProcessRunInfo,
     MultiProcessServiceManager,
@@ -792,6 +795,32 @@ class TestShutdownAllServicesWaitsForExit:
         await service_manager.shutdown_all_services()
 
         api.kill.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_shutdown_all_services_stopped_service_is_not_reaped_during_a_long_export(
+        self,
+        service_manager: MultiProcessServiceManager,
+    ) -> None:
+        """Results are exported after the services stop, and that can take minutes."""
+        process = MagicMock(spec=Process)
+        process.is_alive.return_value = False
+        service_manager.multi_process_info = [self._info(process)]
+        service_manager.on_service_reaped = AsyncMock()
+        service_manager.activate_heartbeat_monitoring()
+        an_hour_ago = liveness_clock_ns() - 3600 * NANOS_PER_SECOND
+        ServiceRegistry.register(
+            "svc",
+            ServiceType.DATASET_MANAGER,
+            first_seen_ns=an_hour_ago,
+            state=LifecycleState.RUNNING,
+        )
+
+        await service_manager.shutdown_all_services(exclude=(ServiceType.API,))
+        for _ in range(Environment.SERVICE.HEARTBEAT_STALE_CONFIRMATION_TICKS):
+            await service_manager._monitor_heartbeats()
+
+        service_manager.on_service_reaped.assert_not_awaited()
+        assert ServiceRegistry.is_registered("svc")
 
     @pytest.mark.asyncio
     async def test_shutdown_all_services_cancelled_during_join_kills_survivors(

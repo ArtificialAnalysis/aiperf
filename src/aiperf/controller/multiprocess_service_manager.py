@@ -163,6 +163,9 @@ class MultiProcessServiceManager(BaseServiceManager):
         controller keeps the API serving until results are published.
         """
         self.debug("Stopping all service processes")
+        # The export that follows can take minutes, and the watchdog would report
+        # the services stopped here as dead.
+        self._shutdown_complete = True
 
         targets = [
             info for info in self.multi_process_info if info.service_type not in exclude
