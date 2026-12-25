@@ -410,6 +410,8 @@ NUMERIC_BOUNDS_WHITELIST: set[str] = {
     # are enforced by the field_validator on each component.
     "VLLMRatioConfig.range_ratio",
     "SGLangRatioConfig.range_ratio",
+    # ServerMetricsEndpointInfo.fetch_gaps: pairs of NonNegativeInt timestamps.
+    "ServerMetricsEndpointInfo.fetch_gaps",
 }
 
 
