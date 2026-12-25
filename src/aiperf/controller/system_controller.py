@@ -2828,8 +2828,10 @@ class SystemController(
         results = self._profile_results and self._profile_results.results
         if not results:
             return False
+        # A loop run's figures come from its per-request file, not from its summary.
+        summary_failed = results.loop_run is not None and not results.is_complete
         # A run stopped early has a verdict to write though nothing was measured.
-        return bool(results.records or results.run_stop)
+        return bool(results.records or results.run_stop or summary_failed)
 
     async def _report_post_shutdown_results_and_errors(self) -> None:
         """Print benchmark results and/or exit errors before final shutdown.

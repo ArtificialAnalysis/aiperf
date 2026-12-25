@@ -37,6 +37,11 @@ class LoopRun(AIPerfBaseModel):
         "run with a measuring time settles from then on. None when some lane never had one, or when the loop does not "
         "wait for them.",
     )
+    requests: NonNegativeInt | None = Field(
+        default=None,
+        description="Requests that the phase sent, measured or not, without cancelled ones. The per-request file has "
+        "one row for each that came back, good or failed.",
+    )
     idle_skips: list[tuple[NonNegativeInt, NonNegativeFloat]] = Field(
         default_factory=list,
         description="Each idle skip of the phase as (nanoseconds on the request times' clock, seconds skipped): time with no "

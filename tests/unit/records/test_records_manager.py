@@ -33,6 +33,7 @@ from aiperf.common.models import (
     TimesliceResult,
 )
 from aiperf.common.models.error_models import ErrorDetails
+from aiperf.common.models.loop_slice_times import LoopRun, LoopSliceTimes
 from aiperf.common.models.record_models import MetricRecordMetadata
 from aiperf.common.types import MetricTagT
 from aiperf.credit.messages import (
@@ -1269,6 +1270,35 @@ class TestRecordsManagerTimingDispatch:
 
         manager._records_tracker.update_phase_info.assert_called_once_with(stats)
         manager._dispatch_record.assert_awaited_once_with(stats, warn_if_unrouted=False)
+
+    @pytest.mark.asyncio
+    async def test_loop_run_counts_a_request_that_never_came_back(self) -> None:
+        """The per-request file then has fewer rows than the count, which shows that one was lost."""
+        manager = _create_manager_for_timing_dispatch()
+        manager._metric_record_accumulators = []
+        stats = _create_credit_phase_stats().model_copy(
+            update={
+                "requests_sent": 10,
+                "requests_completed": 7,
+                "requests_cancelled": 2,
+                "final_requests_completed": 7,
+            }
+        )
+        manager._records_tracker.create_stats_for_phase.return_value = MagicMock(
+            total_records=7, final_requests_completed=7
+        )
+
+        await manager._on_credit_phase_complete(
+            CreditPhaseCompleteMessage(
+                service_id="timing-manager",
+                stats=stats,
+                loop_slice_times=LoopSliceTimes(
+                    edge_ms=[0.0], loop_run=LoopRun(lanes=1)
+                ),
+            )
+        )
+
+        assert manager.loop_run is not None and manager.loop_run.requests == 8
 
     @pytest.mark.asyncio
     async def test_on_credit_phase_complete_with_pending_final_count_does_not_raise(

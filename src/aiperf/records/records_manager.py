@@ -1715,6 +1715,10 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             self.measuring_start_s = message.loop_slice_times.measuring_start_s
             self.run_stop = message.loop_slice_times.run_stop
             self.loop_run = message.loop_slice_times.loop_run
+            if self.loop_run is not None:
+                self.loop_run.requests = (
+                    message.stats.requests_sent - message.stats.requests_cancelled
+                )
             for target in self._metric_record_accumulators:
                 set_loop_slice_times = getattr(target, "set_loop_slice_times", None)
                 if callable(set_loop_slice_times):
@@ -2845,6 +2849,11 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             error_results,
             summary_ctx,
         ) = await self._summarize_metric_record_accumulators(phase, cancelled)
+        if self.loop_run and error_results and not records_results:
+            # The controller writes a loop run's results all the same.
+            self._incomplete_reason = self._incomplete_reason or (
+                f"The metrics could not be summarized: {error_results[0].message}"
+            )
         error_results.extend(artifact_finalize_errors)
         error_results.extend(telemetry_drain_errors)
 

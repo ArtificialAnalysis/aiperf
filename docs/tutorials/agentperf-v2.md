@@ -116,6 +116,11 @@ The same file says how the run went:
 - `loop_run.window.ended_by` is what ended measuring: `time` (the 45 minutes), `slices` (every user finished), `stop`
   (see `run_stop`) or `run_limit` (`--benchmark-duration`, or the run was cancelled). Do not compare a `run_limit` run
   with a finished one.
+- `is_complete` is false when AIPerf could not finish its own summary, for example because it ran out of time
+  (`AIPERF_RECORD_PROCESS_RECORDS_TIMEOUT`). `incomplete_reason` says why. The latency and token figures are then
+  missing, and the AgentPerf figures are there, as they come from `profile_export.jsonl`.
+- `loop_run.requests` is how many requests were sent, without cancelled ones. `profile_export.jsonl` has one line for
+  each that came back. Fewer lines mean that a request was lost.
 - `measuring_start_s` is the time from the first request to the start of measuring.
 - `loop_run.first_replies_ns` is when every user had had a successful first reply. The 15-minute wait counts from it.
 - `metadata.dataset.hf_revision` is the dataset version the run replayed.
