@@ -70,7 +70,7 @@ class FullDecodeDurationMetric(BaseRecordMetric[int]):
                 "Full decode duration requires an explicit request end timestamp."
             )
 
-        first_content_ts = record.content_responses[0].perf_ns
+        first_content_ts = record.token_responses[0].perf_ns
         duration = record.request.end_perf_ns - first_content_ts
         if duration < 0:
             raise ValueError("Request end timestamp is before first content response.")

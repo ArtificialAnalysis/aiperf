@@ -1519,6 +1519,31 @@ class TestMakeContentCallback:
         assert sample_credit_context.first_token_sent is False
         mock_worker.credit_return_push_client.send.assert_not_called()
 
+    async def test_callback_waits_for_more_than_white_space(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_worker: Worker,
+        sample_credit_context: CreditContext,
+    ) -> None:
+        mock_worker._prefill_concurrency_enabled = True
+        mock_worker.credit_return_push_client = AsyncMock()
+        setup_mock_endpoint(
+            mock_worker,
+            monkeypatch,
+            [
+                ParsedResponse(perf_ns=at, data=TextResponseData(text=text))
+                for at, text in ((1, " "), (2, "\n\n"), (3, "Hi"))
+            ],
+        )
+        callback = mock_worker._make_content_callback(sample_credit_context)
+        assert callback is not None
+
+        ended = [await callback(at, SSEMessage(perf_ns=at)) for at in (1, 2, 3)]
+
+        assert ended == [False, False, True]
+        (sent,) = mock_worker.credit_return_push_client.send.await_args.args
+        assert sent.ttft_ns == 3
+
     async def test_callback_sends_first_token_on_meaningful_content(
         self, monkeypatch, mock_worker, sample_credit_context
     ):

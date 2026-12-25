@@ -1795,13 +1795,25 @@ def first_content_chunk_completion_tokens(
     first chunk. An explicit empty first chunk (``--allow-empty-content``) sets
     TTFT without delivering a token, so its count is 0 with or without usage.
     """
-    content = [response for response in responses if response.data]
+    content = from_first_token([response for response in responses if response.data])
     if content and is_explicit_empty_chunk(content[0]):
         return 0
     for response in content:
         if response.usage:
             return response.usage.completion_tokens
     return None
+
+
+def from_first_token(content: list[ParsedResponse]) -> list[ParsedResponse]:
+    """The content chunks from the first token on.
+
+    A server can send a space or a line break before the model has written anything, so a chunk of white space alone is
+    not the first token. In a reply that holds nothing else, the first chunk is.
+    """
+    for index, response in enumerate(content):
+        if not response.data.get_text().isspace():
+            return content[index:] if index else content
+    return content
 
 
 def is_explicit_empty_chunk(response: ParsedResponse) -> bool:
@@ -2001,6 +2013,11 @@ class ParsedResponseRecord:
         [DONE] responses are excluded.
         """
         return [response for response in self.responses if response.data]
+
+    @cached_property
+    def token_responses(self) -> list[ParsedResponse]:
+        """The content responses from the first token on, which leaves out white space sent before it."""
+        return from_first_token(self.content_responses)
 
     @cached_property
     def asked_for_one_token(self) -> bool:

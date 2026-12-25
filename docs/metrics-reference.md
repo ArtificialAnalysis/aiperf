@@ -218,6 +218,8 @@ any knowledge of the individual request/response data.
 
 Qualifying responses form one shared response timeline. Enabling `--allow-empty-content` can therefore change TTFT, TTST, Request Latency, Decode Duration, ICL, ITL, Prefill Throughput Per User, and the per-user output-throughput metrics together. It does not change token accounting: token normalization remains Output Sequence Length (OSL)-based, and an empty decoded string adds no client output or reasoning tokens. When server usage is available, its reported token counts remain authoritative with `--allow-empty-content` enabled.
 
+The **first token** is the first qualifying response that is not white space alone. A server can send a space or a line break before the model has written anything, and TTFT would then hide the wait for the model. In a reply that holds only white space, it is the first qualifying response. `request.token_responses` below are the qualifying responses from the first token on.
+
 ### Time to First Token (TTFT)
 
 **Type:** [Record Metric](#record-metrics)
@@ -227,7 +229,7 @@ Measures how long it takes to receive the first token (or chunk of tokens) after
 **Formula:**
 ```python
 # nanoseconds
-ttft_ns = request.content_responses[0].perf_ns - request.start_perf_ns
+ttft_ns = request.token_responses[0].perf_ns - request.start_perf_ns
 
 # Convert to milliseconds for display
 ttft_ms = ttft_ns / 1e6
@@ -239,7 +241,7 @@ ttft_seconds = ttft_ns / 1e9
 **Notes:**
 - Includes network latency, queuing time, prompt processing, and generation of the first token (or chunk of tokens).
 - Raw timestamps are in nanoseconds; converted to milliseconds for display and seconds for rate calculations.
-- Uses the first qualifying parsed response on the shared response timeline. By default this is non-empty parsed content; with `--allow-empty-content`, an explicit empty Chat Completions content or reasoning string can be first.
+- Uses the first token on the shared response timeline. By default this is the first parsed content that is not white space alone; with `--allow-empty-content`, an explicit empty Chat Completions content or reasoning string can be first.
 
 ---
 
@@ -252,14 +254,14 @@ Measures the time gap between the first and second chunk of tokens. This metric 
 **Formula:**
 ```python
 # nanoseconds
-ttst_ns = request.content_responses[1].perf_ns - request.content_responses[0].perf_ns
+ttst_ns = request.token_responses[1].perf_ns - request.token_responses[0].perf_ns
 
 # Convert to milliseconds for display
 ttst_ms = ttst_ns / 1e6
 ```
 
 **Notes:**
-- Requires at least 2 qualifying parsed responses on the shared response timeline. With `--allow-empty-content`, either response can be an explicit empty Chat Completions content or reasoning string.
+- Requires at least 2 qualifying parsed responses from the first token on. With `--allow-empty-content`, either response can be an explicit empty Chat Completions content or reasoning string.
 - Raw timestamps are in nanoseconds; converted to milliseconds for display.
 
 ---
@@ -284,6 +286,7 @@ ttfo_ms = ttfo_ns / 1e6
 **Notes:**
 - TTFO vs TTFT: Time to First Output (TTFO) measures time to the first non-reasoning token, while Time to First Token (TTFT) measures time to any first token including reasoning tokens. For models without reasoning, TTFO and TTFT are equivalent.
 - Non-reasoning tokens include TextResponseData with non-empty text, or ReasoningResponseData with non-empty content field (regardless of reasoning field).
+- White space alone, such as a line break between the reasoning and the answer, counts only when the output holds nothing else.
 - Requires at least one non-empty non-reasoning response chunk. `--allow-empty-content` never makes an empty content or reasoning string satisfy TTFO.
 
 ---
@@ -314,14 +317,13 @@ decode_duration_ms = decode_duration_ns / 1e6
 
 **Type:** [Record Metric](#record-metrics)
 
-Measures the client-observed wall-clock interval from the first qualifying parsed
-response until the HTTP response is fully consumed. Unlike Decode
+Measures the client-observed wall-clock interval from the first token until the HTTP response is fully consumed. Unlike Decode
 Duration, it includes time after the last parsed content chunk, such as generation
 that a structured-output parser suppresses before the terminal usage response.
 
 **Formula:**
 ```python
-full_decode_duration_ns = request.end_perf_ns - first_qualifying_response.perf_ns
+full_decode_duration_ns = request.end_perf_ns - request.token_responses[0].perf_ns
 ```
 
 **Notes:**
@@ -353,7 +355,7 @@ inter_token_latency_ms = inter_token_latency_ns / 1e6
 ```
 
 **Notes:**
-- By default the divisor is `output_sequence_length - 1`, which is exact for servers that stream one token per chunk. This is the formula every run uses unless `--per-chunk-usage` is enabled, or the first qualifying response is an explicit empty chunk under `--allow-empty-content`. That chunk sets TTFT without carrying a token, so every output token falls in the decode window and the divisor is `output_sequence_length`.
+- By default the divisor is `output_sequence_length - 1`, which is exact for servers that stream one token per chunk. It is one less for each chunk of white space before the first token, as that chunk's token is not in the decode window. This is the formula every run uses unless `--per-chunk-usage` is enabled, or the first qualifying response is an explicit empty chunk under `--allow-empty-content`. That chunk sets TTFT without carrying a token, so every output token falls in the decode window and the divisor is `output_sequence_length`.
 - **Opt-in first-chunk correction (`--per-chunk-usage`).** The decode window (`request_latency - time_to_first_token`) covers only the tokens that arrive *after* the first content chunk. When a server bundles several tokens into the first streamed chunk (for example TRT-LLM's `stream-interval`), assuming a single token over-counts the decode tokens and inflates Output Token Throughput Per User (`1 / ITL`). Passing `--per-chunk-usage` (which also requires `--use-server-token-count`, a `chat` endpoint, and `--streaming`) makes the server report cumulative per-chunk usage via `stream_options.continuous_usage_stats`; the divisor then becomes `output_sequence_length - tokens_in_first_content_chunk`, where that count is the server-reported cumulative `completion_tokens` (reasoning included, matching OSL which is `output + reasoning = completion`) through the first content chunk. Requires a server that honors `continuous_usage_stats` (e.g. vLLM, TRT-LLM); otherwise the divisor stays `output_sequence_length - 1`.
 - Requires an output sequence length of at least 2, plus valid `time_to_first_token`, `request_latency`, and `output_sequence_length` metrics. If the first-chunk count is inconsistent with OSL (>= OSL), the divisor degrades to `output_sequence_length - 1` and a one-time warning is logged rather than dropping the metric.
 - ITL is generated-token-normalized decode duration on the shared response timeline. It is not the total wall-clock decode duration, and empty decoded strings do not add client tokens to OSL.
@@ -402,11 +404,11 @@ Captures the time gaps between all consecutive response chunks in a streaming re
 
 **Formula:**
 ```python
-inter_chunk_latency = [request.content_responses[i].perf_ns - request.content_responses[i-1].perf_ns for i in range(1, len(request.content_responses))]
+inter_chunk_latency = [request.token_responses[i].perf_ns - request.token_responses[i-1].perf_ns for i in range(1, len(request.token_responses))]
 ```
 
 **Notes:**
-- Requires at least 2 qualifying parsed responses on the shared response timeline. With `--allow-empty-content`, explicit empty Chat Completions content or reasoning strings are included.
+- Requires at least 2 qualifying parsed responses from the first token on. With `--allow-empty-content`, explicit empty Chat Completions content or reasoning strings are included.
 - Unlike ITL (which produces a single average), ICL provides the full distribution of inter-chunk times.
 - Useful for detecting variability, jitter, or issues in streaming delivery.
 - Analyzing ICL distributions can reveal batching behavior, scheduling issues, or network variability.

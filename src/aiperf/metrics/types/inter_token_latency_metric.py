@@ -53,10 +53,11 @@ def _decode_token_count(
     """
     # An explicit empty first chunk (--allow-empty-content) set TTFT without a
     # token, so every output token arrived in the decode window.
-    if record.content_responses and is_explicit_empty_chunk(
-        record.content_responses[0]
-    ):
+    if record.token_responses and is_explicit_empty_chunk(record.token_responses[0]):
         return osl  # type: ignore
+    # White space sent before the first token is in OSL, but not in the decode window.
+    sent_before = len(record.content_responses) - len(record.token_responses)
+    assumed_tokens = max(1, osl - 1 - sent_before)
     first_chunk_tokens = (
         record.token_counts.first_content_chunk_tokens
         if record.token_counts is not None
@@ -65,7 +66,7 @@ def _decode_token_count(
     if first_chunk_tokens is None:
         # Not reported (no --per-chunk-usage, or server sent no per-chunk usage):
         # legacy divisor, no warning -- this is the expected default path.
-        return osl - 1  # type: ignore
+        return assumed_tokens
 
     decode_tokens = osl - first_chunk_tokens  # type: ignore
     # A server-reported count that is non-positive or >= OSL is inconsistent
@@ -74,7 +75,7 @@ def _decode_token_count(
     # silently degrading a value the server actually reported.
     if first_chunk_tokens <= 0 or decode_tokens < 1:
         _mismatch_warnings.warn_once(metric_tag, first_chunk_tokens, osl)  # type: ignore
-        return osl - 1  # type: ignore
+        return assumed_tokens
     return decode_tokens
 
 

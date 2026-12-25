@@ -4,6 +4,7 @@ from aiperf.common.enums import MetricFlags, MetricTimeUnit
 from aiperf.common.exceptions import NoMetricValue
 from aiperf.common.models import ParsedResponseRecord
 from aiperf.common.models.record_models import (
+    BaseResponseData,
     ReasoningResponseData,
     TextResponseData,
     ToolCallResponseData,
@@ -26,7 +27,8 @@ class TimeToFirstOutputTokenMetric(BaseRecordMetric[int]):
           reasoning tokens. For models without reasoning, TTFO and TTFT are equivalent.
         - Non-reasoning tokens: Includes TextResponseData with non-empty text,
           ReasoningResponseData with non-empty content field (regardless of reasoning field),
-          or ToolCallResponseData with non-empty text.
+          or ToolCallResponseData with non-empty text. White space alone does not count, unless the output
+          holds nothing else.
 
     Formula:
         Time to First Output = First Non-Reasoning Token Timestamp - Request Start Timestamp
@@ -60,27 +62,29 @@ class TimeToFirstOutputTokenMetric(BaseRecordMetric[int]):
         Returns:
             The time to first output token in nanoseconds
         """
-        try:
-            # Try and find the first non-reasoning token output and extract the timestamp.
-            # This is done by checking for the first response that is either a TextResponseData or a ReasoningResponseData
-            # and has a non-empty text or content field. Note that ReasoningResponseData can have both reasoning and content.
-            first_non_reasoning_token_perf_ns: int = next(
-                response.perf_ns
-                for response in record.content_responses
-                if (isinstance(response.data, TextResponseData) and response.data.text)
-                or (
-                    isinstance(response.data, ReasoningResponseData)
-                    and response.data.content
-                )
-                or (
-                    isinstance(response.data, ToolCallResponseData)
-                    and response.data.tool_call_text
-                )
-            )
-        except StopIteration:
+        outputs = [
+            (text, response.perf_ns)
+            for response in record.content_responses
+            if (text := _output_text(response.data))
+        ]
+        if not outputs:
             raise NoMetricValue(
                 "Record must have at least one non-reasoning token to calculate Time to First Output Token."
-            ) from None
+            )
+        # White space alone counts only when the output holds nothing else, as in TTFT
+        first_output_perf_ns = next(
+            (perf_ns for text, perf_ns in outputs if not text.isspace()), outputs[0][1]
+        )
+        return first_output_perf_ns - record.request.start_perf_ns
 
-        request_perf_ns: int = record.request.start_perf_ns
-        return first_non_reasoning_token_perf_ns - request_perf_ns
+
+def _output_text(data: BaseResponseData) -> str | None:
+    """The text of a response that is not reasoning, which one can hold beside its reasoning."""
+    match data:
+        case TextResponseData():
+            return data.text
+        case ReasoningResponseData():
+            return data.content
+        case ToolCallResponseData():
+            return data.tool_call_text
+    return None

@@ -1539,6 +1539,27 @@ class TestFirstContentPerfNs:
 
         assert first == 30
 
+    @pytest.mark.parametrize("read_already", [False, True])
+    @pytest.mark.parametrize(
+        ("texts", "found_at"), [((" ", "\n", "Hi"), 30), ((" ", "\n", "\t"), 10)]
+    )
+    def test_white_space_gives_the_time_only_when_there_is_nothing_else(
+        self, texts: tuple[str, ...], found_at: int, read_already: bool
+    ) -> None:
+        parsed = {
+            at: ParsedResponse(perf_ns=at, data=TextResponseData(text=text))
+            for at, text in zip((10, 20, 30), texts, strict=True)
+        }
+        record = self.record_with_messages_at(*parsed)
+        if read_already:
+            record._parsed_responses_cache = list(parsed.values())
+
+        first = InferenceResultParser.first_content_perf_ns(
+            self.parser_reading(parsed), record
+        )
+
+        assert first == found_at
+
     def test_message_that_cannot_be_read_is_passed_over(self):
         parser = self.parser_reading(
             {

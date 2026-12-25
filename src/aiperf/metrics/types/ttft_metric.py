@@ -13,6 +13,8 @@ class TTFTMetric(BaseRecordMetric[int]):
 
     Formula:
         TTFT = First Response Timestamp - Request Start Timestamp
+
+    A first response of white space alone does not count, unless the reply holds nothing else.
     """
 
     tag = "time_to_first_token"
@@ -47,7 +49,7 @@ class TTFTMetric(BaseRecordMetric[int]):
             )
 
         request_ts: int = record.request.start_perf_ns
-        first_response_ts: int = record.content_responses[0].perf_ns
+        first_response_ts: int = record.token_responses[0].perf_ns
         if first_response_ts < request_ts:
             raise ValueError(
                 "First response timestamp is before request start timestamp, cannot compute TTFT."

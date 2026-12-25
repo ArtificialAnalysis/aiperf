@@ -1844,6 +1844,9 @@ class Worker(BaseComponentService, ProcessHealthMixin):
                         )
                     )
                     last_report_perf_ns = message.perf_ns
+            # White space alone is not the first token, as in the time to first token
+            if parsed.data.get_text().isspace():
+                return False
             if (
                 self._prefill_concurrency_enabled
                 and not credit_context.first_token_sent
