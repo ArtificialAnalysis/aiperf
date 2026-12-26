@@ -63,9 +63,9 @@ import asyncio
 import math
 import time
 import uuid
-from collections import Counter, deque
-from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING
+from collections import Counter, defaultdict, deque
+from collections.abc import Awaitable, Callable, Coroutine
+from typing import TYPE_CHECKING, Any
 
 from msgspec.structs import replace as _struct_replace
 
@@ -95,6 +95,8 @@ from aiperf.timing.trajectory_source import (
 
 _WARMUP_MAX_TOKENS = 10
 _IDLE_WATCHDOG_EPSILON_SECONDS = 1e-6
+# Its multiples, less their whole part, fill 0 to 1 evenly for any number of lanes, with neighbours far apart.
+_GOLDEN_FRACTION = 0.618034
 
 if TYPE_CHECKING:
     from aiperf.common.loop_scheduler import LoopScheduler
@@ -1146,13 +1148,39 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             answered = f"a first token, with {len(self.first_replies_open)} first replies still being written"
         # From here on, one that fails is a failed request like any other
         self.first_replies_open.clear()
+        spread_s = 0.0
+        if self._measures_for_a_set_time:
+            spread_s = self.conversation_source.loop_rules.spread_held_seconds
         self.info(
             f"Loop: every lane has had {answered}, "
             f"{time.monotonic() - self.phase_started_at:.0f} s into the phase; sending the {len(held)} turns held "
-            f"until then"
+            f"until then" + (f" over {spread_s:.0f} s" if spread_s else "")
         )
         self._measuring()
-        for send in held:
+        if not spread_s:
+            self._send_held([send for _, send in held])
+            return
+        source = self.conversation_source
+        held.sort(
+            key=lambda turn_and_send: source.turn_timestamp_ms(
+                turn_and_send[0].conversation_id, turn_and_send[0].turn_index
+            )
+            or 0
+        )
+        by_lane = defaultdict(list)
+        for turn, send in held:
+            lane = self._lane_of(
+                turn.effective_root_correlation_id, turn.x_correlation_id
+            )
+            by_lane[lane or 0].append(send)
+        for lane, sends in by_lane.items():
+            # Not on the scheduler: an idle skip would pull them forward.
+            asyncio.get_running_loop().call_later(
+                spread_s * (lane * _GOLDEN_FRACTION % 1), self._send_held, sends
+            )
+
+    def _send_held(self, sends: list[Callable[[], Coroutine[Any, Any, None]]]) -> None:
+        for send in sends:
             self.scheduler.execute_async(send())
 
     def _mark_outside_slice(self, turn: TurnToSend) -> TurnToSend:

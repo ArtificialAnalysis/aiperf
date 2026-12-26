@@ -8,9 +8,10 @@ import asyncio
 import math
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
 from aiperf.common.aiperf_logger import AIPerfLogger
 from aiperf.common.enums import ConversationBranchMode, ReplayDependencyEvent
@@ -153,9 +154,9 @@ def infer_cross_stream_predecessors(
     return dependencies
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, eq=False)
 class _PendingDispatch:
-    """A dispatch held back until its recorded predecessors complete."""
+    """A dispatch held back until its recorded predecessors complete, or until the gate lets it go."""
 
     turn: TurnToSend
     """The turn queued for dispatch once its barrier clears."""
@@ -1151,9 +1152,7 @@ class ReplayIssueGate:
         self._coordinator = coordinator
         self._child_refused: Callable[[str], Awaitable[None]] | None = None
         self._credit_issued: Callable[[Credit], Awaitable[None]] | None = None
-        self._held: list[Callable[[], Awaitable[bool | ChildDispatchResult]]] | None = (
-            None
-        )
+        self._held: list[_PendingDispatch] = []
         self._let_through: Callable[[TurnToSend], bool] | None = None
 
     @property
@@ -1173,12 +1172,28 @@ class ReplayIssueGate:
 
     def hold(self, let_through: Callable[[TurnToSend], bool]) -> None:
         """Queue, unsent, every turn submitted from now on that ``let_through`` refuses, until ``release``."""
-        self._held, self._let_through = [], let_through
+        self._let_through = let_through
 
-    def release(self) -> list[Callable[[], Awaitable[bool | ChildDispatchResult]]]:
-        """Stop holding, and return the sends of the queued turns in the order they were submitted."""
-        held, self._held, self._let_through = self._held or [], None, None
-        return held
+    def release(
+        self,
+    ) -> list[tuple[TurnToSend, Callable[[], Coroutine[Any, Any, None]]]]:
+        """Stop holding, and return the queued turns, each with its send, in the order they were submitted.
+
+        A turn stays queued until its send runs. ``cancel`` refuses those still queued, and their sends then do
+        nothing.
+        """
+        self._let_through = None
+        return [(held.turn, partial(self._send_held, held)) for held in self._held]
+
+    async def _send_held(self, held: _PendingDispatch) -> None:
+        if held not in self._held:
+            return
+        self._held.remove(held)
+        issued = await self.submit(held.turn, held.issue, on_refused=held.on_refused)
+        # The submitter was told that the turn is retained, so a refusal has to be cleaned up here.
+        rejected = issued is False or issued is ChildDispatchResult.REJECTED
+        if rejected and held.on_refused is not None:
+            await held.on_refused()
 
     async def submit(
         self,
@@ -1189,19 +1204,6 @@ class ReplayIssueGate:
         retained_result: bool | ChildDispatchResult = True,
         on_refused: Callable[[], Awaitable[None]] | None = None,
     ) -> bool | ChildDispatchResult:
-        if self._held is not None and not self._let_through(turn):
-            self._held.append(
-                lambda: self.submit(
-                    turn,
-                    issue,
-                    child_refusal_cleanup=child_refusal_cleanup,
-                    retained_result=retained_result,
-                    on_refused=on_refused,
-                )
-            )
-            return retained_result
-        if self._coordinator is None:
-            return await issue()
         if (
             on_refused is None
             and child_refusal_cleanup
@@ -1211,6 +1213,11 @@ class ReplayIssueGate:
             async def on_refused() -> None:
                 await self._child_refused(turn.x_correlation_id)
 
+        if self._let_through is not None and not self._let_through(turn):
+            self._held.append(_PendingDispatch(turn, issue, on_refused))
+            return retained_result
+        if self._coordinator is None:
+            return await issue()
         return await self._coordinator.submit(
             turn,
             issue,
@@ -1307,6 +1314,10 @@ class ReplayIssueGate:
         return self._coordinator.pending_turns_by_root()
 
     async def cancel(self, *, notify_refused: bool) -> None:
+        unsent, self._held, self._let_through = self._held, [], None
+        for held in unsent:
+            if notify_refused and held.on_refused is not None:
+                await held.on_refused()
         if self._coordinator is not None:
             await self._coordinator.cancel_pending(notify_refused=notify_refused)
 
