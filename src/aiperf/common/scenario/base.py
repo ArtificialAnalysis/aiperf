@@ -67,6 +67,13 @@ class LoopRules(AIPerfBaseModel):
         "still being written. Until then, a first request that fails after its first token is replaced as any other. "
         "When false, and in a run without a measuring time, the wait lasts until every first reply has ended.",
     )
+    spread_held_seconds: float = Field(
+        default=0,
+        ge=0,
+        description="In a run with a measuring time, the requests held until the first replies go out over this long, "
+        "each user's together at a moment that depends only on the user's number. Settling counts from the start of "
+        "it. 0 sends them all at once, as a run without a measuring time does.",
+    )
     pause_after_failure_seconds: float = Field(
         default=0,
         ge=0,

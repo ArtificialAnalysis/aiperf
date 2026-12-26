@@ -87,11 +87,12 @@ The sessions sit end to end on one timeline, and the users start evenly spaced a
    enough for that, as the server has then read the prompt. The rest of a long reply goes on being written. Below 16
    users, the whole reply has to end. A user whose first request fails during this wait, before or after its first
    token, sends its next request in its place.
-2. The held requests go out together, so the server is slow for a while. From 16 users, measuring starts 15 minutes
-   later, and every request sent in the next `AIPERF_LOOP_MEASURE_FOR_SECONDS` seconds is measured. Then no new requests
-   go out, and those in flight finish and count. One for which nothing arrives in the next 15 minutes is given up and
-   recorded as failed. Such a run takes 30 to 60 minutes longer than it measures, or more when a long reply is still
-   streaming, up to `--benchmark-duration`.
+2. The held requests go out, so the server is slow for a while. Below 16 users, they go out all at once. From 16 users,
+   they go out over 60 seconds, each user's at a moment that is the same in every run, and requests that become ready
+   meanwhile go out at once. Measuring starts 15 minutes after the wait ended, and every request sent in the next
+   `AIPERF_LOOP_MEASURE_FOR_SECONDS` seconds is measured. Then no new requests go out, and those in flight finish and
+   count. One for which nothing arrives in the next 15 minutes is given up and recorded as failed. Such a run takes 30 to
+   60 minutes longer than it measures, or more when a long reply is still streaming, up to `--benchmark-duration`.
 3. Below 16 users, measuring starts at once. Each user is measured over its own stretch, from its place on the timeline
    to the next user's, which can take hours. A user that finishes keeps replaying, so the load does not drop. What it
    sends after that counts in the speed and the throughput, as everything in flight does, and not in the latency
