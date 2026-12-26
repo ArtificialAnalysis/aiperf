@@ -117,6 +117,7 @@ async def test_first_replies_longer_than_the_cap_do_not_stop_a_timed_run(
 
     # The run is cut off while the server settles, before it measures, so only the log and the requests tell.
     assert "every lane has had a first token, with 16 first replies" in result.log
+    assert "turns held until then over 60 s" in result.log
     assert "not settled" not in result.log
     assert len(result.jsonl) >= 16
     assert all(row.error is None for row in result.jsonl)
