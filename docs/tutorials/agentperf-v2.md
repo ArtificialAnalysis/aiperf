@@ -59,24 +59,32 @@ uv run aiperf profile \
     --endpoint-type chat \
     --tokenizer builtin \
     --use-server-token-count \
-    --request-timeout-seconds 7200 \
+    --request-timeout-seconds <request limit> \
     --concurrency <users> \
-    --benchmark-duration 43200 \
-    --failed-request-threshold 0.01 \
+    --benchmark-duration <run limit> \
+    --failed-request-threshold 0.1 \
+    --extra-inputs '{"top_k": -1, "min_p": 0, "presence_penalty": 0, "frequency_penalty": 0,
+        "repetition_penalty": 1}' \
     --artifact-dir results/<model>-c<users>
 ```
 
 - AIPerf reads `<model>/rungs.json` to choose the sessions for your number of users. Any number of users runs.
 - AIPerf loads the latest version of the dataset. `--hf-revision <commit>` loads another one.
+- `<request limit>` and `<run limit>` are in seconds. From 16 users, aa-agentperf sets both to 18000, so that a slow
+  server can finish a very long reply. Below 16 users, it gives a request 7200 and the run 43200.
 - `--benchmark-duration` is only a time limit: the run ends on its own. Leave it out and AIPerf stops after 10
   requests.
-- `--failed-request-threshold 0.01` cancels the run once more than 1% of its requests have failed.
+- `--failed-request-threshold 0.1` cancels the run once more than 10% of its requests have failed.
+- `--extra-inputs` switches off every sampling setting that the recordings do not set, as your server may have defaults
+  of its own. The temperature and `top_p` come from the recordings. TensorRT-LLM refuses `"top_k": -1`: send 0 there.
+  A switch that your server needs to think goes in the same object.
 - `AIPERF_HTTP_TCP_USER_TIMEOUT=900000` gives the server 15 minutes, not 30 seconds, to acknowledge a long prompt
   before AIPerf drops the connection. It applies on Linux.
 - From 16 users, also set `AIPERF_LOOP_MEASURE_FOR_SECONDS` to how long to measure. aa-agentperf sets it to the time
-  its rules give for the model.
+  its rules give for the model, which is 3600 for all of them today.
 - From 128 users, also set `AIPERF_WORKER_SESSION_CACHE_MAX_ENTRIES` to a quarter of the users, so finished sessions
   do not fill the client's memory.
+- From 2,048 users, also set `AIPERF_RECORD_PROCESS_RECORDS_TIMEOUT=1800`, so that AIPerf can finish its summary.
 
 ## What a run does
 
@@ -133,8 +141,9 @@ The same file says how the run went:
 - `metadata.dataset.hf_revision` is the dataset version the run replayed.
 - `metadata.submission_valid` is not the AgentPerf verdict.
 
-The latency and token figures AIPerf prints count measured requests only, each one whole. `profile_export.jsonl` has one line per
-request: measured requests carry `slice_lane`, and the rest carry `outside_slice: true`.
+The latency and token figures AIPerf prints count measured requests only, each one whole. aa-agentperf works out its own
+over every request in flight in the measuring window, so below 16 users the two can be far apart.
+`profile_export.jsonl` has one line per request: measured requests carry `slice_lane`, and the rest carry `outside_slice: true`.
 [Working with profile exports](working-with-profile-exports.md) describes each field.
 
 ## Submit a result
