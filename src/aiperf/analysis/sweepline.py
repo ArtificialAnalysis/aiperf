@@ -259,7 +259,11 @@ def _sweep_line_cumsum(
     # Ends sort before starts at the same timestamp.
     event_type = (deltas > 0).astype(np.int8)
     order = np.lexsort((event_type, timestamps))
-    vals = np.cumsum(deltas[order])
+    del event_type
+    vals = deltas[order]
+    # In place only for floats: an integer or bool input keeps NumPy's widened
+    # cumsum result type.
+    vals = np.cumsum(vals, out=vals if vals.dtype.kind == "f" else None)
     # Snap FP roundoff to zero. All sweep curves represent physically
     # non-negative quantities (concurrency, tokens, throughput); imperfect
     # cancellation of large +/- pairs leaves residuals of relative size ~1e-12
@@ -280,8 +284,13 @@ def _step_lookup(
     query_ts: FloatArray,
 ) -> FloatArray:
     """Look up step-function values at query timestamps (0 before first event)."""
-    idx = np.searchsorted(event_ts, query_ts, side="right").astype(np.intp) - 1
-    return np.where(idx >= 0, event_vals[np.clip(idx, 0, len(event_vals) - 1)], 0.0)
+    idx = np.searchsorted(event_ts, query_ts, side="right")
+    idx -= 1
+    # idx == -1 (before the first event) reads the last value here and is then
+    # set to 0, which avoids the clip and select copies of the query grid.
+    out = np.asarray(event_vals[idx], dtype=np.result_type(event_vals, 0.0))
+    out[idx < 0] = 0.0
+    return out
 
 
 def _merge_sorted_unique(a: FloatArray, b: FloatArray) -> FloatArray:
