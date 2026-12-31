@@ -144,6 +144,10 @@ The failure-aware view is `adj_effective_latency`, rendered as **Effective Laten
 
 In the standard end-of-run output, AIPerf renders one table per non-empty `MetricConsoleGroup` in the order `EFFECTIVE`, `ACTIVE`, `USAGE`, `CACHE`, `PREDICTION`, `AUDIO`, `REASONING`, `DEFAULT`. A vanilla LLM run typically shows three: `NVIDIA AIPerf | LLM Metrics: Effective`, `NVIDIA AIPerf | LLM Metrics: Active`, and the legacy/default `NVIDIA AIPerf | LLM Metrics` table containing record-level distributions (TTFT, ITL, request latency, OSL, ISL). Endpoint types that emit usage, cache, prediction, audio, or reasoning tokens add intermediate tables. The grouping is driven by the `console_group` class attribute on each metric.
 
+## Memory use when computing these metrics
+
+With streamed responses the decode-throughput curve has two events for every gap between chunks, so a large run builds arrays with tens of millions of entries. On Linux the records manager turns off NumPy's transparent huge-page advice (`NUMPY_MADVISE_HUGEPAGE=0`) for its whole process. On a host whose memory is fragmented, for example by an inference server on the same host that holds most of the memory, the first write to an advised array can make the kernel compact memory before the write goes on, and the summary can then run past its time limit. On a host with plenty of free memory the summary can instead get somewhat slower without the advice, because it takes more page faults. Set `NUMPY_MADVISE_HUGEPAGE=1` before starting AIPerf to keep NumPy's advice. This does not change the host's kernel settings.
+
 ## References
 
 - Definitions and formulas for the record-level metrics referenced here (TTFT, ITL, request latency, ISL/OSL): [`docs/metrics-reference.md`](../metrics-reference.md). The Effective/Active families themselves are defined only in this brief.

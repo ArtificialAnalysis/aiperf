@@ -55,6 +55,32 @@ def register_sigusr1_faulthandler() -> None:
         faulthandler.register(signal.SIGUSR1, all_threads=True, chain=False)
 
 
+def disable_numpy_huge_page_advice() -> None:
+    """Turn off NumPy's huge-page advice for the large arrays of the metric summary.
+
+    On a host whose memory is fragmented, for example by an inference server on
+    the same host, the first write to an advised array can make the kernel compact
+    memory synchronously, and the metric export can then run past its time limit.
+    An explicit ``NUMPY_MADVISE_HUGEPAGE`` setting is kept. If NumPy was imported
+    before this runs, its setting is changed directly.
+    """
+    if os.environ.setdefault("NUMPY_MADVISE_HUGEPAGE", "0") != "0":
+        return
+    numpy = sys.modules.get("numpy")
+    if numpy is None:
+        return
+    core = getattr(numpy, "_core", None) or getattr(numpy, "core", None)
+    set_advice = getattr(
+        getattr(core, "multiarray", None), "_set_madvise_hugepage", None
+    )
+    if set_advice is None:
+        _logger.warning(
+            "This NumPy has no _set_madvise_hugepage hook; its huge-page advice stays on."
+        )
+        return
+    set_advice(False)
+
+
 def bootstrap_and_run_service(
     service_type: ServiceType,
     *,
@@ -120,6 +146,9 @@ def bootstrap_and_run_service(
     # non-cooperative subprocess pool. The SystemController registers the same
     # handler so the whole process tree is poke-able.
     register_sigusr1_faulthandler()
+
+    if IS_LINUX and service_type == ServiceType.RECORDS_MANAGER:
+        disable_numpy_huge_page_advice()
 
     from aiperf.plugin import plugins
     from aiperf.plugin.enums import PluginType
