@@ -34,6 +34,8 @@ avg = Σ (v_i × Δt_i) / (run_end − run_start)
 
 Percentiles (p50, p90, p95, p99) are also duration-weighted: AIPerf sorts the `(v_i, Δt_i)` pairs by value, takes a cumulative duration fraction, and reads off the quantile. A "p99 of 920 tok/s" therefore means *"99% of the run-window time, decode throughput was at or below 920 tok/s"* — not "99% of the records had throughput at or below 920 tok/s".
 
+With streamed responses the decode-throughput curve has two events for every gap between chunks and the tokens-in-flight curve about one, so a large run sorts tens of millions of events. To keep memory down, AIPerf releases the per-chunk intermediate arrays before that sort, accumulates the sorted deltas in place, and reads only the four percentile values from the sorted order. The events, their order and every resulting value are the same as without these steps.
+
 ```mermaid
 xychart-beta
     title "Effective: time-weighted average over the full run window"

@@ -183,7 +183,12 @@ def tokens_in_flight_sweep_line_icl(
     if len(parts_ts) == 0:
         return np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64)
 
-    return _sweep_line_cumsum(np.concatenate(parts_ts), np.concatenate(parts_delta))
+    timestamps = np.concatenate(parts_ts)
+    deltas = np.concatenate(parts_delta)
+    # The per-chunk inputs are now copied into the event arrays; release them
+    # before the sort, which allocates several event-sized arrays of its own.
+    del parts_ts, parts_delta, chunk_ts, chunk_delta
+    return _sweep_line_cumsum(timestamps, deltas)
 
 
 def _icl_chunk_events(
@@ -293,6 +298,29 @@ def throughput_sweep_line_icl(
     if len(icl_values) == 0:
         return np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64)
 
+    # The events are built in a helper so that its chunk-sized intermediates
+    # are released before the sort, which allocates several event-sized arrays.
+    events = _throughput_icl_events(
+        generation_start_ns=generation_start_ns,
+        output_tokens=output_tokens,
+        icl_values=icl_values,
+        icl_record_indices=icl_record_indices,
+        icl_offsets=icl_offsets,
+    )
+    if events is None:
+        return np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64)
+    return _sweep_line_cumsum(*events)
+
+
+def _throughput_icl_events(
+    *,
+    generation_start_ns: FloatArray,
+    output_tokens: FloatArray,
+    icl_values: FloatArray,
+    icl_record_indices: Int32Array,
+    icl_offsets: Int64Array,
+) -> tuple[FloatArray, FloatArray] | None:
+    """Build the +rate/-rate events of ``throughput_sweep_line_icl``, or None if no interval is valid."""
     rec_idx = icl_record_indices
 
     # Per-request cumulative ICL — vectorized grouped cumsum
@@ -344,10 +372,9 @@ def throughput_sweep_line_icl(
         & (per_req_tokens >= 1)
     )
     if not valid.any():
-        return np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64)
+        return None
 
+    rates = rates[valid]
     timestamps = np.concatenate([interval_start[valid], interval_end[valid]])
-    deltas = np.concatenate([rates[valid], -rates[valid]])
-
-    sorted_ts, throughput = _sweep_line_cumsum(timestamps, deltas)
-    return sorted_ts, throughput
+    deltas = np.concatenate([rates, -rates])
+    return timestamps, deltas

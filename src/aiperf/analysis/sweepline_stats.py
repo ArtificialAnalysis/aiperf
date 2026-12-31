@@ -73,24 +73,24 @@ def _segment_stats(
     mn = float(np.min(val))
     mx = float(np.max(val))
     # The run-level window spans every event, so square and weight the
-    # deviations in place, drop the permutation once applied and turn the
-    # cumulative duration into the CDF in place rather than holding a chain of
-    # full-length temporaries.
+    # deviations in place and turn the cumulative duration into the CDF in
+    # place rather than holding a chain of full-length temporaries.
     dev = val - avg
     np.square(dev, out=dev)
     np.multiply(dev, dur, out=dev)
     std = float(np.sqrt(np.sum(dev) / total_dur))
     del dev
 
+    # Only four sorted values are needed, so gather those through the
+    # permutation instead of materializing the whole sorted array.
     order = np.argsort(val)
-    sorted_val = val[order]
-    cum_dur = np.cumsum(dur[order])
-    del order
+    cum_dur = dur[order]
+    np.cumsum(cum_dur, out=cum_dur)
     cum_dur /= cum_dur[-1]
 
     indices = np.searchsorted(cum_dur, [0.50, 0.90, 0.95, 0.99])
-    np.minimum(indices, len(sorted_val) - 1, out=indices)
-    p50, p90, p95, p99 = sorted_val[indices].tolist()
+    np.minimum(indices, len(order) - 1, out=indices)
+    p50, p90, p95, p99 = val[order[indices]].tolist()
 
     return SweepLineStats(
         avg=avg, min=mn, max=mx, p50=p50, p90=p90, p95=p95, p99=p99, std=std
