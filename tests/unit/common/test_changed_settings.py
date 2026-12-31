@@ -37,23 +37,31 @@ def test_changed_settings_names_a_setting_with_its_value_and_default(
     }
 
 
-def test_changed_settings_gives_the_scenarios_start_limit_as_the_one_that_was_replaced(
-    no_aiperf_settings: None, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "name, scenarios_own",
+    [
+        ("AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS", 1800),
+        ("AIPERF_LOOP_FIRST_TOKEN_WAIT_CAP_SECONDS", 900),
+    ],
+)
+def test_changed_settings_gives_the_scenarios_limit_as_the_one_that_was_replaced(
+    no_aiperf_settings: None,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    scenarios_own: int,
 ) -> None:
     # The setting has no default of its own. A run that tripled the scenario's limit must not read as one that
     # brought a limit in.
     from aiperf.common.scenario.registry import SCENARIOS
 
-    monkeypatch.setenv("AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS", "5400")
+    monkeypatch.setenv(name, "5400")
     scenario = SCENARIOS["agentperf-v2"]
     environment = _Environment()
 
     with environment.defaults(scenario.environment_defaults):
         changed = changed_settings(environment, scenario)
 
-    assert changed == {
-        "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS": {"value": 5400.0, "default": 1800}
-    }
+    assert changed == {name: {"value": 5400.0, "default": scenarios_own}}
 
 
 def test_changed_settings_leaves_out_a_start_limit_set_to_the_scenarios_own(

@@ -31,6 +31,7 @@ AGENTPERF_V2 = ScenarioSpec(
         spread_held_seconds=60,
         measure_for_from_users=16,
         measure_wait_cap_seconds=1800,
+        first_token_wait_cap_seconds=900,
         open_request_silence_seconds=900,
         pause_after_failure_seconds=1,
         # A server that cannot take the dataset's prompts is not allowed.

@@ -60,6 +60,13 @@ class LoopRules(AIPerfBaseModel):
         "AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS overrides "
         "it; none waits as long as it takes.",
     )
+    first_token_wait_cap_seconds: float | None = Field(
+        default=None,
+        gt=0,
+        description="When set, the longest a request may wait for its first token while measuring. Past it, the run is "
+        "stopped. A wait from before measuring counts from the start of measuring, and a silence after the first token "
+        "does not count. AIPERF_LOOP_FIRST_TOKEN_WAIT_CAP_SECONDS overrides it; none waits as long as it takes.",
+    )
     settle_from_first_tokens: bool = Field(
         default=False,
         description="In a run with a measuring time, a lane's first request counts as answered at its first token: the "
@@ -108,6 +115,7 @@ class LoopRules(AIPerfBaseModel):
         longest_pass_seconds: float | None,
         measure_for_seconds: float | None,
         measure_wait_cap_seconds: float | None,
+        first_token_wait_cap_seconds: float | None,
     ) -> LoopRules:
         """The rules for one run.
 
@@ -122,6 +130,8 @@ class LoopRules(AIPerfBaseModel):
             updates["measure_for_seconds"] = measure_for_seconds
         if measure_wait_cap_seconds is not None:
             updates["measure_wait_cap_seconds"] = measure_wait_cap_seconds
+        if first_token_wait_cap_seconds is not None:
+            updates["first_token_wait_cap_seconds"] = first_token_wait_cap_seconds
         if rung_hours is None:
             if set_hours is not None:
                 updates["set_hours"] = (set_hours,)

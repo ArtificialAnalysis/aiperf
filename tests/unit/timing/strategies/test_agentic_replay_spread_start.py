@@ -112,6 +112,8 @@ class ScriptedServer:
     def __init__(self, first_tokens_s: dict[int, float]) -> None:
         self.clock = MonotonicClock()
         self.first_tokens_s = first_tokens_s
+        # How long some turns wait for their first token, None for one that never comes, and then for their end.
+        self.slow_turns: dict[tuple[str, int], tuple[float | None, float]] = {}
         self.sent: list[tuple[float, int, str, int]] = []
         self.answers: list[asyncio.Task] = []
         self.handler: CreditCallbackHandler | None = None
@@ -127,9 +129,13 @@ class ScriptedServer:
 
     async def _answer(self, credit: Credit) -> None:
         cancelled = False
+        turn = (credit.conversation_id, credit.turn_index)
+        first_token_s, rest_s = self.slow_turns.pop(
+            turn, (self.first_tokens_s.pop(credit.lane, 0), REPLY_S)
+        )
         try:
-            await asyncio.sleep(self.first_tokens_s.pop(credit.lane, 0))
-            if credit.reports_first_token:
+            await asyncio.sleep(first_token_s or 0)
+            if credit.reports_first_token and first_token_s is not None:
                 await self.handler.on_first_token(
                     FirstToken(
                         credit_id=credit.id,
@@ -139,7 +145,7 @@ class ScriptedServer:
                         turn_index=credit.turn_index,
                     )
                 )
-            await asyncio.sleep(REPLY_S)
+            await asyncio.sleep(rest_s)
         except asyncio.CancelledError:
             cancelled = True
         await self.handler.on_credit_return(
@@ -147,7 +153,9 @@ class ScriptedServer:
             CreditReturn(
                 credit=credit,
                 cancelled=cancelled,
-                first_token_sent=credit.reports_first_token,
+                first_token_sent=credit.reports_first_token
+                and first_token_s is not None,
+                error="failed" if first_token_s is None else None,
             ),
         )
 

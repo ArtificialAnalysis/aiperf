@@ -95,6 +95,8 @@ from aiperf.timing.trajectory_source import (
 
 _WARMUP_MAX_TOKENS = 10
 _IDLE_WATCHDOG_EPSILON_SECONDS = 1e-6
+# How often waits for a first token are looked at, and how far past the cap one must be: word of a token takes a moment.
+_FIRST_TOKEN_CHECK_SECONDS = 10
 # Its multiples, less their whole part, fill 0 to 1 evenly for any number of lanes, with neighbours far apart.
 _GOLDEN_FRACTION = 0.618034
 
@@ -285,6 +287,11 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         self._settle_timer: asyncio.TimerHandle | None = None
         self._settled = False
         self._stop_on_length_refusal = False
+        # When each request with no first token yet was sent, and its lane, in the order they were sent
+        self._waiting_for_first_token: dict[
+            tuple[str, int], tuple[float, int | None]
+        ] = {}
+        self._first_token_wait_cap: float | None = None
         self._is_loop = getattr(conversation_source, "is_loop", False) is True
         if self._is_loop and config.phase == CreditPhase.PROFILING:
             rules = conversation_source.loop_rules
@@ -299,10 +306,11 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             if not self._measures_for_a_set_time:
                 self._lanes_in_slice = set(range(lanes))
             self._stop_on_length_refusal = rules.stop_on_length_refusal
+            self._first_token_wait_cap = rules.first_token_wait_cap_seconds
             if rules.measure_after_first_replies:
                 self.dispatching_first_requests = True
                 credit_issuer.replay_gate.hold(self._sent_at_start)
-            credit_issuer.set_turn_annotator(self._mark_outside_slice)
+            credit_issuer.set_turn_annotator(self._annotate_turn)
         self._cache_bust_target: CacheBustTarget = (
             run.cfg.get_cache_bust_target() if run is not None else CacheBustTarget.NONE
         )
@@ -1119,17 +1127,19 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         return True
 
     async def handle_first_token(self, first_token: FirstToken) -> None:
-        """Count a first request as answered at its first token, in a run that settles from there: the server has
-        read it. Its reply stays noted until the wait ends, so that one that fails before then is replaced."""
-        first_request = (first_token.x_correlation_id, first_token.turn_index)
+        """Note that a request no longer waits for its first token. A first request then counts as answered, in a run
+        that settles from there: the server has read it. Its reply stays noted until the wait ends, so that one that
+        fails before then is replaced."""
+        request = (first_token.x_correlation_id, first_token.turn_index)
+        self._waiting_for_first_token.pop(request, None)
         if (
             not self._settles_from_first_tokens
-            or first_request not in self.first_requests_out
+            or request not in self.first_requests_out
             or self.run_stop is not None
         ):
             return
-        self.first_requests_out.discard(first_request)
-        self.first_replies_open.add(first_request)
+        self.first_requests_out.discard(request)
+        self.first_replies_open.add(request)
         self._release_if_first_requests_back()
 
     def _release_if_first_requests_back(self) -> None:
@@ -1182,6 +1192,18 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
     def _send_held(self, sends: list[Callable[[], Coroutine[Any, Any, None]]]) -> None:
         for send in sends:
             self.scheduler.execute_async(send())
+
+    def _annotate_turn(self, turn: TurnToSend) -> TurnToSend:
+        """Stamp a turn about to be sent. Where the loop caps the wait for a first token, note the turn as waiting and
+        have the worker report its first token."""
+        turn = self._mark_outside_slice(turn)
+        if self._first_token_wait_cap is None or turn.no_request:
+            return turn
+        self._waiting_for_first_token[(turn.x_correlation_id, turn.turn_index)] = (
+            time.monotonic(),
+            turn.lane,
+        )
+        return _struct_replace(turn, reports_first_token=True)
 
     def _mark_outside_slice(self, turn: TurnToSend) -> TurnToSend:
         """Stamp a turn with the lane that sends it, and flag one that is not measured, so metrics leave it out: one
@@ -1266,7 +1288,34 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             f"Loop: measuring starts {self.measuring_started_at - self.phase_started_at:.0f} s into the phase, "
             f"{measuring_until}"
         )
+        if self._first_token_wait_cap is not None:
+            self._check_first_token_wait()
         return True
+
+    def _check_first_token_wait(self) -> None:
+        """Stop the run once a request has waited past the loop's cap for its first token while measuring. Looks again
+        every few seconds until measuring ends or the run is cancelled."""
+        if (
+            self.measuring_ended is not None
+            or self.lifecycle.is_sending_complete
+            or self.lifecycle.was_cancelled
+        ):
+            return
+        now = time.monotonic()
+        # The first one in the dict was sent first, so it has waited longest.
+        sent_at, lane = next(iter(self._waiting_for_first_token.values()), (now, None))
+        waited_s = now - max(sent_at, self.measuring_started_at)
+        if waited_s >= self._first_token_wait_cap + _FIRST_TOKEN_CHECK_SECONDS:
+            self.stop_run(
+                "first_token_wait_cap",
+                f"Loop: a request of lane {lane} has waited {waited_s:.0f} s for its first token while measuring, over "
+                f"the limit of {self._first_token_wait_cap:.0f} s; ending the run "
+                f"(raise AIPERF_LOOP_FIRST_TOKEN_WAIT_CAP_SECONDS to wait longer)",
+            )
+            return
+        asyncio.get_running_loop().call_later(
+            _FIRST_TOKEN_CHECK_SECONDS, self._check_first_token_wait
+        )
 
     def _end_settling(self) -> None:
         """Start measuring now that the run has settled, whether or not a turn goes out at this moment."""
@@ -1488,6 +1537,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                 f"run. The server said: {error[:200]}",
             )
         first_request = (credit.x_correlation_id, credit.turn_index)
+        # A request can end without a first token.
+        self._waiting_for_first_token.pop(first_request, None)
         # After a stop, no first request is retried.
         if self.run_stop is None and (
             first_request in self.first_requests_out

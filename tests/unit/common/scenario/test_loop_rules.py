@@ -16,6 +16,7 @@ NO_SETTINGS = {
     "longest_pass_seconds": None,
     "measure_for_seconds": None,
     "measure_wait_cap_seconds": None,
+    "first_token_wait_cap_seconds": None,
 }
 
 
@@ -66,7 +67,11 @@ def test_for_run_dataset_without_rungs_or_settings_keeps_the_scenario_rules() ->
 def test_for_run_time_settings_apply_with_or_without_a_rung(
     rung_hours: float | None,
 ) -> None:
-    times = {"measure_wait_cap_seconds": 7200, "measure_for_seconds": 600}
+    times = {
+        "measure_wait_cap_seconds": 7200,
+        "measure_for_seconds": 600,
+        "first_token_wait_cap_seconds": 60,
+    }
 
     rules = RULES.for_run(users=16, rung_hours=rung_hours, **NO_SETTINGS | times)
 

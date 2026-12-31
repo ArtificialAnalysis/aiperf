@@ -101,7 +101,10 @@ The sessions sit end to end on one timeline, and the users start evenly spaced a
 The run stops early, still writes its results, and exits with an error if:
 
 - the first request of some user is still not answered, as in step 1, 30 minutes into the run
-  (`AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` changes the limit), or
+  (`AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` changes the limit),
+- while measuring, a request of any user or subagent waits more than 15 minutes for its first token
+  (`AIPERF_LOOP_FIRST_TOKEN_WAIT_CAP_SECONDS` changes the limit). Only the part of the wait inside measuring counts, and
+  a pause in the middle of a reply does not, or
 - the server refuses a prompt as too long for its context.
 
 With `--failed-request-threshold`, the run is also cancelled once more requests have failed than it allows. It still

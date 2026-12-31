@@ -1117,6 +1117,12 @@ class _LoopSettings(BaseSettings):
         description="Longest wait for the first replies, or for their first tokens in an agentperf-v2 run of 16 users "
         "or more, before the run is stopped and written as an invalid submission. Replaces the scenario's.",
     )
+    FIRST_TOKEN_WAIT_CAP_SECONDS: float | None = Field(
+        default=None,
+        gt=0,
+        description="Longest wait of a request for its first token while measuring, before the run is stopped and "
+        "written as an invalid submission. Replaces the scenario's.",
+    )
 
 
 class _MetricsSettings(BaseSettings):
