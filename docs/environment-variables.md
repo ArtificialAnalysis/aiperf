@@ -540,6 +540,7 @@ Per-run settings for scenarios that replay a loop of sessions, such as agentperf
 | `AIPERF_LOOP_LONGEST_PASS_SECONDS` | `None` | > 0 | Longest loop time one lane may have to replay, for a dataset with no rungs.json. Replaces the scenario's. With a rungs.json it comes from the rung, and a value that differs is refused. |
 | `AIPERF_LOOP_MEASURE_FOR_SECONDS` | `None` | > 0 | How long to measure, in a run with enough users to measure for a set time (16 for agentperf-v2). Such a run does not start without it. Smaller runs do not use it. |
 | `AIPERF_LOOP_MEASURE_WAIT_CAP_SECONDS` | `None` | > 0 | Longest wait for the first replies, or for their first tokens in an agentperf-v2 run of 16 users or more, before the run is stopped and written as an invalid submission. Replaces the scenario's. |
+| `AIPERF_LOOP_FIRST_TOKEN_WAIT_CAP_SECONDS` | `None` | > 0 | Longest wait of a request for its first token while measuring, before the run is stopped and written as an invalid submission. Replaces the scenario's. |
 
 ## METRICS
 

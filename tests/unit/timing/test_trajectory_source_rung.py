@@ -48,6 +48,7 @@ def loop_for_rung(requests: int | None) -> TrajectorySource:
             longest_pass_seconds=None,
             measure_for_seconds=None,
             measure_wait_cap_seconds=None,
+            first_token_wait_cap_seconds=None,
         ),
         loop_requests=requests,
     )
